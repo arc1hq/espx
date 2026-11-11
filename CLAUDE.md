@@ -60,12 +60,11 @@ all behavior; each interface is a thin crate on top of it.
 
 ```
 crates/espx-core      library: every behavior, as data; never prints, never reads stdin
-crates/espx-daemon    library: the JSON-RPC server (`espx serve`), an interface over the core
 crates/espx-cli       binary `espx`: clap, terminal prompts, every line of output
 ```
 
 A future UI (also Rust) is another interface crate beside `espx-cli`,
-depending on `espx-core` (and on `espx-daemon` only if it wants the wire).
+depending on `espx-core` and sharing one `hub::Hub` between its views.
 It must never need code from `espx-cli`: if the UI would have to copy
 something from `crates/espx-cli`, that thing belongs in the core.
 
@@ -76,30 +75,33 @@ crates/espx-core/
   src/
     lib.rs         pub mod for each module below, pub use error::Error
     error.rs       the one Error enum (thiserror), ErrorCode, ErrorReport
-    event.rs       the Event enum every streaming command and the daemon emit
+    event.rs       the Event enum every streaming command and the hub emit
     doctor.rs      Check and Status, plus checks() that fills them in
     schema.rs      document(): every wire type as one JSON Schema
     chips.rs       Chip table and lookups (id, name, arch, rust_target, stable)
     boards.rs      board table, pin facts, USB identification
     deps.rs        Cargo.lock reader for the esp-hal crate family
     examples.rs    version-matched esp-hal examples from the release tag
-    paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, socket, resolve_dir
+    paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy
     audit.rs       the agent audit log: Entry, Outcome, Call, record, read
-    rpc.rs         JSON-RPC envelope, Method, the *Params structs, Session
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
     fetch.rs       curl + sha256 + tar + rename, shared by update and tools
-    lease.rs       Lease (wire) and Leases, the daemon's port table
+    lease.rs       Lease (wire) and Leases, the hub's table of board leases
     tools.rs       Tool enum, versions, install, esp-generate and espup calls
     rustup.rs      toolchain/target/component lists, add, version parsers
     cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash
     size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml
-    espflash.rs    list-ports / board-info parsers, Device, monitor/erase/info calls
+    espflash.rs    Usb, Port, Device, board-info and flash-output parsers, monitor/erase/info calls
+    board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
-    monitor.rs     the owned monitor: open (serialport), reset, reader thread, Session, Recorder, replay
-    watch.rs       Watch (until, timeout, cancel), open_board, observe: the --until/--timeout loop
+    monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder, replay
+    hub/           the board hub: mod.rs (Hub, Backend, System, options, stream),
+                   ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
+                   per-board reader thread), tests.rs (fake backend over the fixtures)
+    watch.rs       Watch (expect, reject, timeout, cancel), open_board, flash_and_open, observe
     decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, boots, symbolization)
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
     backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker, exception parsing
@@ -108,10 +110,6 @@ crates/espx-core/
     setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork
     uninstall.rs   Item, Inventory, remove with typed Progress
     shell.rs       the `eval "$(espx env)"` rc line: find, add, remove
-crates/espx-daemon/
-  src/
-    lib.rs         run(): stdio and socket transports, one thread per connection
-    methods.rs     the JSON-RPC methods, one function each, and the Held lease guard
 crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -122,8 +120,6 @@ crates/espx-cli/
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
       boards.rs (`boards name`) log.rs
   tests/
-    common/mod.rs  the Rpc test client and Daemon spawner shared by rpc.rs and e2e.rs
-    rpc.rs         conformance suite: espx serve against shell-script tools
     e2e.rs         ignored-by-default hardware suite
 tests/
   fixtures/        captured tool output, shared by every crate's tests;
@@ -154,17 +150,15 @@ crate.
 One direction only:
 
 ```
-espx-cli:     main → ops → output              (and → espx-daemon for `espx serve`)
+espx-cli:     main → ops → output
                       ↓
-espx-daemon:  methods ─┐
-                       ↓
-espx-core:    (scaffold, setup, uninstall, watch) → (config, audit, tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, board, tools, cargo, espflash, rustup, update, chips, lease, monitor) → (env, fetch, exec)
                                                           ↓                                                   ↓
                                                  error, paths, manifest, shell, size             decode → (defmt, backtrace, boot)
 ```
 
 Interfaces depend on the core; the core knows nothing about any interface,
-and interfaces never depend on each other except the CLI starting the daemon.
+and interfaces never depend on each other.
 
 - `ops/*` translate flags into core calls and core results into terminal
   output. They hold TTY checks, `-i` prompts and wording, nothing else. Ops
@@ -173,16 +167,14 @@ and interfaces never depend on each other except the CLI starting the daemon.
   live in the core and report through a typed callback (`setup::Progress`,
   `uninstall::Progress`, `Event`) instead of printing. The CLI turns each
   value into a line; a UI renders the same values its own way.
-- `espx-daemon` is an interface beside `espx-cli`: it calls the same core
-  functions with a `Sink` that turns output into notifications. Its stdout
-  is the wire; the one human message ("listening on") goes through the
-  `on_listening` callback the CLI passes in.
 - Domain modules return data and never print.
 - `output.rs` is the only module that writes to stdout/stderr, apart from
-  `main.rs`'s final `error:` line and the daemon's transport. If you need new
+  `main.rs`'s final `error:` line. If you need new
   output, add a function there.
-- `exec.rs` is the only module that spawns processes, and `monitor.rs` the
-  only one that opens a serial port. Child output goes
+- `exec.rs` is the only module that spawns processes, `monitor.rs` the only
+  one that opens a serial port and `board.rs` the only one that enumerates
+  them (decision 2 in ROADMAP: a Windows port stays inside these and `hub/`).
+  Child output goes
   where the caller's `Sink` says: `Inherit`, `Stderr` (the `--json` path) or
   `Lines(&mut FnMut(String))`, which pipes stdout and stderr, merges them
   line by line through one channel and calls back on the caller's thread.
@@ -193,8 +185,8 @@ and interfaces never depend on each other except the CLI starting the daemon.
   `Project` in `cargo.rs`, `BoardInfo` and `Port` in `espflash.rs`, `Tool` in
   `tools.rs`, `Artifact` in `fetch.rs`, `Check` and `Status` in `doctor.rs`,
   `Event` in `event.rs`, `Lease` in `lease.rs`, `Device` (port + board +
-  error + lease) in `espflash.rs`, the JSON-RPC envelope and every `*Params`
-  in `rpc.rs`. All of them are in the core; the binary defines no type that
+  error + lease) in `espflash.rs`, `BoardId` in `board.rs`, `BoardState`,
+  `Batch`, `Sequenced`, `Cursor` and `SessionId` in `hub/`. All of them are in the core; the binary defines no type that
   crosses the wire.
 
 ## Boards and grounding
@@ -202,8 +194,7 @@ and interfaces never depend on each other except the CLI starting the daemon.
 `boards.rs` owns a static board table, revision-specific pin facts and
 conservative USB identification. `Port.board_id` is omitted when unknown;
 the existing `Device.board` remains probed silicon information. Shared
-native and bridge USB IDs do not identify a model. `new --board` and RPC
-`new {board}` select the chip and add the board ID to the README, with no
+native and bridge USB IDs do not identify a model. `new --board` selects the chip and add the board ID to the README, with no
 pin code generation.
 
 `deps.rs` reads repeated Cargo.lock package sections with `cargo::toml_string`
@@ -214,8 +205,8 @@ under ESPX_HOME/cache and renamed only after extraction, with a completion
 marker. Concurrent callers use separate staging directories; a completed
 tag is never fetched again. Example traversal ignores symlinks and only
 selects listed source files. Both legacy CHIPS comments and newer manifest
-chip features restrict results. These four data commands are also RPC
-methods and their new wire types are part of the generated schema.
+chip features restrict results. Their wire types are part of the generated
+schema.
 
 ## Conventions
 
@@ -272,49 +263,116 @@ espflash may ask which board when several are attached and no `--port` was
 given. Keep new commands on this rule: flags for choices, `-i` for prompts,
 TTY detection only for terminal features.
 
-**Watching the monitor.** `--until <regex>`, `--expect <regex>`,
-`--reject <regex>`, `--timeout <duration>`, `--json` and `--record <path>` on
-`monitor` (all but `--record` on `run` and `replay`, `--json` on `flash
---monitor`) switch from `espflash monitor` to the owned monitor:
-`ops::monitor::observe_board` picks the port, opens a session with
-`watch::open_board` and hands it to `watch::observe`, which passes each
-`Event` to the caller's sink (the CLI prints or emits it) and tests each
-`Line.text`. `Watch.expect` is an ordered list: only the next pending regex is
-tried, a match sends `Expected { pattern, index }` and advances, and the last
-one stops the session with `Matched`. `--until` is a one-pattern expect,
-appended after the `--expect`s (`main::script`). `Watch.reject` is tried
-first on every line; a match sends `Rejected` and fails with
-`Error::Rejected`. The session also stops at the deadline, or when
-`Watch.cancel` is set (the daemon sets it to the client's `closed` flag so a
-disconnect stops a quiet monitor). `Watch::new(until, timeout)` stays as the
-one-pattern constructor; `Watch::script(expect, reject, timeout)` is the
-general one. `run` and `flash --monitor` become two steps, `cargo espflash
-flash` then the owned monitor, so the timeout clock starts at boot. Exit
-codes: the last expectation met `0`, `Error::Timeout` `124`, killed by a
-signal `130`, a rejected line `Rejected` (`1`), the stream ending with an
-expectation pending `MonitorClosed` (`1`), naming the pending pattern. `Watch` lives in `core::watch`; its unit
-tests replay `tests/fixtures/recording-c6-hello.jsonl`, so they need no
-board. The interactive path (a terminal, none of those flags) still runs
-`espflash monitor` because it has key handling (`Ctrl+R`, `Ctrl+C`) that the
-owned monitor does not; that is the remaining parity gap before the CLI can
-drop espflash for monitoring entirely. Everything after `--` on `monitor` is
-for espflash, so combining it with the owned-monitor flags is
-`Error::MonitorExtraArgs`.
+**Watching the monitor.** `monitor`, `run` and `flash --monitor` run on an
+in-process `hub::Hub` whenever `--until`, `--expect`, `--reject`,
+`--timeout`, `--json`, `--record` or `--input` is given (`--record` and
+`--input` are `monitor`'s, `--json` alone on `flash --monitor`), or stdin is
+not a terminal. The ops resolve the board with `config::resolve_board`, then
+`watch::open_board` (attach with a reset, stream from `Cursor::START`) or
+`watch::flash_and_open` (attach without a reset, remember `hub.end`,
+`hub.flash`, stream from there) hands a channel `Session` to
+`watch::observe`, which passes each `Event` to the caller's sink (the CLI
+prints or emits it) and tests each `Line.text`. `Watch.expect` is an ordered
+list: only the next pending regex is tried, a match sends `Expected {
+pattern, index }` and advances, and the last one stops the session with
+`Matched`. `--until` is a one-pattern expect, appended after the
+`--expect`s (`main::script`). `Watch.reject` is tried first on every line; a
+match sends `Rejected` and fails with `Error::Rejected`. The session also
+stops at the deadline, or when `Watch.cancel` is set. `Watch::new(until,
+timeout)` stays as the one-pattern constructor; `Watch::script(expect,
+reject, timeout)` is the general one. Because the stream starts after
+`hub.flash` returns, the timeout clock starts at boot. Exit codes: the last
+expectation met `0`, `Error::Timeout` `124`, killed by a signal `130`, a
+rejected line `Rejected` (`1`), the stream ending with an expectation
+pending `MonitorClosed` (`1`), naming the pending pattern. `Watch` lives in
+`core::watch`; its unit tests replay `tests/fixtures/recording-c6-hello.jsonl`,
+so they need no board. The interactive path (a terminal, none of those
+flags) still runs `espflash monitor` (and `cargo espflash flash --monitor`
+for `run`) because it has key handling (`Ctrl+R`, `Ctrl+C`) that the hub
+does not; that is the remaining parity gap. Everything after `--` on
+`monitor` is for espflash, so combining it with the owned-monitor flags is
+`Error::MonitorExtraArgs`. `monitor --input` forwards each stdin line plus
+`\n` through `hub.write`; `output::forward_stdin` is the one other function
+besides `confirm` that reads stdin, and only behind that flag.
 
-**The owned monitor.** `core::monitor::open` opens the port with `serialport`
-(100 ms read timeout, retried for 2 s unless the device does not exist, then
-`BoardUnreachable`), resets the board through DTR/RTS the way espflash's
-`reset_after_flash` does (input buffer cleared first, so stale bytes from a
-previous boot are dropped), and spawns one reader thread. The thread reads
-chunks, records them, runs them through `decode::Decoder`, records and sends
-the resulting `Event`s over an `mpsc` channel, and exits when the `stop` flag
-is set or the receiver is gone. A read error other than a timeout means the
-port went away (native USB re-enumerating); the thread reopens it in a loop
-and emits `Event::Reset` when it succeeds. `Session::stop` sets the flag and
-joins; `Drop` does the same. The port is opened exclusively, so two monitors
-on one port fail fast. `MONITOR_BAUD` is honoured when `--baud` is absent.
-`Options.root` is the project directory; file paths under it are made
-relative in `location` and in panic frames.
+**Board identity.** `board::ports(all)` enumerates with
+`serialport::available_ports`; `board::port` turns each entry into a `Port`
+whose `Usb` carries `serial_number`, `manufacturer` and `product` (omitted
+when absent, so a bare `{vid, pid}` still serializes as before). On macOS
+only `/dev/cu.*` is listed, never its `/dev/tty.*` twin; without `all` only
+ports whose VID has a `Usb::interface` are. `BoardId::of(port)` is the USB
+serial number when present (the MAC, on native-USB chips) and else the
+path; `config::board_id` returns it, so names, `[board] id` and leases all
+key on it. `board::find` matches a path, the `/dev/cu.` twin of a
+`/dev/tty.` path, or a board id. `board::watch(interval, sink)` polls the
+ports and emits `Attached { port }` / `Detached { path }` from
+`board::changes`; `devices --watch` prints them (`--json`: one event per
+line) until Ctrl+C.
+
+**The hub.** `hub::Hub` is `Send + Sync` and shared by `Arc`; its state is
+one `Slot` per `BoardId` (last known `Port`, an `Arc<Ring>`, an optional open
+reader) plus `lease::Leases`. A slot's ring outlives its sessions, so a flash
+before `attach` still leaves `Flashing`/`Flashed` for the reader. `attach`
+is idempotent per board (a second call returns the same `SessionId`), opens
+the port through the `Backend` at `monitor::baud_or_default(baud)` and starts
+one `hub::reader::Reader` thread. That thread owns the `monitor::Link`; it
+reads chunks (100 ms timeout), records `bytes`, runs `decode::Decoder`,
+records and pushes the events into the ring. Writes, resets, flashes and
+reconnects go to it over a command channel (`Write`, `Reset`, `Release`,
+`Reacquire`), so nothing else touches the port. A read error means the port
+went away: the thread pushes `Detached { path }`, polls `Backend::ports` for
+the same `BoardId` (the path may change), reopens at the same baud and pushes
+`Reconnected { path }`, forever until detached. `hub.flash` takes the lease,
+sends `Release`, pushes `Flashing { percent: 0 }`, runs `Backend::flash`
+(`cargo espflash flash` with the port) feeding each line to
+`espflash::parse_flash_line` (the `App/part. size` line gives `bytes`,
+`Flashing has completed` and progress bars give `percent`), pushes `Flashing
+{ percent: 100 }` and `Flashed { bytes, ms }`, then `Reacquire` with the
+project's fresh ELF: the thread waits up to `RECONNECT` (10 s) for the board,
+reopens, clears the input and resets it so the boot log is complete, and
+answers once the link has been up for 500 ms; a board that never returns is
+`Error::BoardGone` (the thread keeps looking). `hub.reset` does the same
+settle-then-answer through `Reset`, or opens, resets and closes when nothing
+is attached. `hub.write` needs an attached board (`NotAttached`). `detach`
+closes the ring for that session (`read` is then `SessionClosed`) and joins
+the thread; dropping the hub detaches everything. `hub::stream` adapts a
+session to the channel `monitor::Session` that `watch::observe` and the
+recorder tests use, turning `dropped` into a `Warning`. The hub's tests
+(`hub/tests.rs`) drive it through a fake `Backend` whose links replay the
+`bytes` of `recording-c6-hello.jsonl`, unplug and replug, and fake a flash
+that re-enumerates the board.
+
+**The ring.** `hub::Ring` is a `VecDeque` behind a `Mutex` + `Condvar`,
+bounded by `LIMITS` (50,000 events or 8 MiB of their JSON, whichever comes
+first; the oldest go). Every event gets a `seq` from 0 and a host `ts`.
+Readers own their `Cursor` (the next `seq` wanted): `read(session, cursor,
+max, wait, filter)` returns up to `max` matching events, `next` to pass
+back, and `dropped`, the events evicted before this reader saw them. It
+blocks up to `wait` for the first match. `Cursor::START` is the oldest kept,
+`Cursor::END` clamps to the end (with `max == 0` it returns the current end
+and nothing else). `Filter` applies to `Line`s only: `min_level` drops lines
+below it (lines without a level pass), `module` keeps lines whose module
+starts with it, `pattern` matches `text`; every other event passes.
+`since_boot` starts at the last boot marker, `Event::is_boot` (`Reset`,
+`Reconnected`, `Boot`). A `Boot` (the ROM's `rst:` line, a few lines into the
+banner) right after a `Reset` or `Reconnected` belongs to that same boot and
+does not move the marker, so the `ESP-ROM` lines before it stay in; a `Boot`
+on its own (a software or watchdog reset with the port still open) is the
+marker.
+
+**Leases.** `lease::Leases` maps a `BoardId` to a holder name. `hub.lease`
+fails with `BoardLeased` when another holder has it and is idempotent for
+the same holder; `hub.release` refuses another holder's lease. `flash` and
+`reset` are exclusive: they take the lease for the call under
+`FlashOptions.holder` (or `hub::HOLDER`, `espx`, when none is given, which is
+also what `reset` uses) and release it afterwards only if they acquired it.
+An explicit lease therefore blocks every other holder's flash and every
+anonymous reset. Reads and `write` take no lease. `BoardState.lease` shows
+the holder.
+
+**Session recordings.** `MonitorOptions.record` is the recorder's path; the
+CLI passes `--record`, an agent interface can use `hub::session_file(&id)`,
+`~/.espx/sessions/<board id as a file name>/<ms>.jsonl`.
 
 `decode::Decoder` is the only stage that knows about content. Plain bytes are
 split at `\n` (`\r` stripped, lossy UTF-8); a partial line is flushed when the
@@ -365,53 +423,17 @@ is byte-exact and readable. `core::monitor::replay` reads it back and sends
 the decoded events (never `bytes`) over the same channel with the original
 gaps (`fast` skips them; the sleep is sliced so `stop` is prompt). Replay does
 not re-decode, so it needs no ELF and a defmt recording plays back decoded
-anywhere. `espx replay` and the daemon's `replay` method use `observe`
-unchanged, so `--until`, `--timeout`, `--json` and the exit codes match
-`monitor`. The conformance suite streams through `replay` because a fake
-espflash cannot stand in for a serial port; its `monitor` and `run` calls use
-a port that never exists and expect `board_unreachable`.
-
-**The daemon.** `espx serve` is JSON-RPC 2.0, one object per line, no
-batches. Without a flag it serves stdin/stdout (one client, the process that
-spawned it); `--socket [PATH]` listens on `paths::socket()` for many. Sync
-only: an accept loop, one reader thread per connection, one writer thread
-fed by an `mpsc::Sender<String>`, and one handler thread per request, so a
-client can call `devices` while its `monitor` streams. Methods are the
-commands with the CLI flags as parameter names (`rpc::Method`, the `*Params`
-structs, `deny_unknown_fields`); `dir` and `port` are required where the CLI
-defaults them, because the daemon has no cwd of the client's and must know
-which port to lease. `setup`, `update` and `uninstall` are not methods: they
-change the installation the daemon runs from. Results are the core types
-serialized with `serde_json::to_value`; errors are `Response::from_error`,
-code `-32000` with the `ErrorReport` as `data`, and the standard codes for a
-bad envelope (`rpc::parse_request`, `rpc::params`). Streaming methods send
-`Notification::event(id, event)` (`method: "event"`, params `Notice {id, ts,
-..Event}`) through `Client::notify` before the response; the `Event`
-variants are shared with `--json`. `Client::send` fails with
-`Error::Interrupted` once the peer is gone (reader saw EOF, or the writer's
-receiver was dropped after a write error), and `watch::observe` kills
-espflash when its sink fails, so a disconnect stops a running monitor.
-`main.rs` skips the update announce for `Command::Serve`.
-
-**Leases.** `lease::Leases` is the daemon's only state: a `Mutex<Vec>` of
-`{owner: connection id, Lease {port, client name}}`. `port.lease` and
-`port.release` are explicit; `flash`, `run`, `monitor`, `info`, `erase` and
-each probe in `devices` take one implicitly through `methods::Held`, whose
-`Drop` releases it only if the call acquired it (an explicit lease survives
-the call). `connection()` calls `release_all(id)` on EOF. Ports are compared
-as the strings the client passed; `/dev/cu.X` and `/dev/tty.X` are two
-leases. No queues, no timeouts, no priorities: a busy port is
-`Error::PortLeased` naming the holder, and `devices` shows every lease in
-`Device.lease`. The CLI's `devices --probe --json` prints the same `Device`
-rows with `lease: null`.
+anywhere. `espx replay` uses `observe` unchanged, so `--until`, `--timeout`, `--json`
+and the exit codes match `monitor`.
 
 **`--json`.** Data commands (`devices`, `info`, `chips`, `doctor`, `log`) print one
 pretty JSON document through `output::print_json`; streaming commands
 (`build`, `flash`, `run`, `monitor`, `replay`) print one `event::Stamped` per
 line through `output::emit` (`Event` plus `ts`, host milliseconds). `Event` is
-also what the daemon sends as notifications and what a recording holds:
-variants are named for what happened (`line`, `reset`, `warning`, `panic`,
-`bytes`, `matched`, `timeout`, `done`), never for who printed them. `Line`'s
+also what the hub's ring and a recording hold: variants are named for what
+happened (`line`, `reset`, `warning`, `panic`, `bytes`, `matched`,
+`timeout`, `done`, `attached`, `detached`, `reconnected`, `flashing`,
+`flashed`), never for who printed them. `Line`'s
 `level`, `module` and `location` are omitted when null, so a plain line is
 still `{"event":"line","text":..}`. Human output for these lives in
 `output::print_event`: `[INFO ] text (location)` for decoded lines, a red
@@ -492,30 +514,32 @@ Everything else still lives where its tool reads it: the target in
 `.cargo/config.toml`, the port in `espflash_ports.toml`, espflash's own flash
 settings in `espflash.toml`, the monitor baud on `--baud` or `MONITOR_BAUD`
 (`--monitor-baud` is only passed when `--baud` was given, so the variable is
-honoured; the owned monitor reads the variable itself). For espflash-run
-commands `--port` is passed through when given and espflash otherwise reads
-its files or auto-picks the single known dev board. The owned monitor has to
-pick a port itself when `--port` is absent: `espflash::pick_port` reads
-`[connection] serial` from the project's `espflash_ports.toml`, else takes the
-single USB port from `list-ports` (`/dev/tty.X` dropped when `/dev/cu.X`
-exists), else `Error::PortRequired` listing the candidates. `espx new --port`
-writes `espflash_ports.toml`; espx never edits files esp-generate wrote.
+honoured; the owned monitor reads the variable itself). `flash`, `run` and
+`monitor` pick their board through `config::resolve_board` and pass its
+`port` to espflash on the espflash-run paths too; `flash -i` alone falls back
+to letting espflash ask when several boards are attached. `flash` and `run`
+take `[board] baud` from `espx.toml` when `--baud` is absent. `espx new
+--port` writes `espflash_ports.toml`; espx never edits files esp-generate
+wrote.
 
 **Board resolution.** `config::resolve_board(project_dir, explicit)` is the
 one place that turns "which board?" into a `BoardTarget { id, port, name,
-selected_by }`, and supersedes `pick_port` once the hub calls it. The
+selected_by }`; `flash`, `run` and `monitor` call it, and the hub's
+`BoardId(target.id)` is what they attach to and flash. The
 contract is two strings: `id` is the board id (the USB serial number when
 the port has one, else the port path) and `port` is the path to open now.
 `config::board_id(&Port)` is the only function that derives an id from a
-port; today it returns the path, and the hub's `BoardId` replaces its body.
+port; it returns `board::BoardId::of`, and `config::attached` lists the dev
+boards through `board::ports(false)`.
 `config::resolve` is the pure half, over `Sources { explicit, project,
 pinned, names, attached: &[Attached { id, port }] }`, and the order is: the
 explicit value (`--port`: a name in `boards.toml` is `Selection::Name`, an
 id or port is `Selection::Flag`), then `[board] id` from `espx.toml`, then
 `espflash_ports.toml` (both `Selection::Project`), then the single attached
 board (`Selection::Single`). A value matches an attached board by id or by
-port. A value that matches nothing is used as-is when it is a path (a port
-`list-ports` does not show), and is `Error::BoardNotAttached` otherwise:
+port. A value that matches nothing is used as-is when it is a path (espflash
+may still open it; the hub reports `BoardNotAttached` when it is not
+enumerated), and is `Error::BoardNotAttached` otherwise:
 espx never falls through from a binding that names a missing board to
 whichever board happens to be attached. No board or several is
 `Error::PortRequired`, the candidates labelled with their names.
@@ -553,7 +577,7 @@ capture keeps `espx devices` from spawning bash.
 
 **Structured builds.** `cargo::build` runs `cargo build --release
 --message-format=json-diagnostic-rendered-ansi` (`=json` when the caller says
-no colour: `--json`, the daemon, or stderr not a terminal) through
+no colour: `--json`, or stderr not a terminal) through
 `exec::run_split`, which pipes stdout to a callback and leaves stderr to the
 `Sink`, so cargo's own progress bar and status lines reach the terminal
 untouched. `cargo::parse_message` turns each stdout line into a `Diagnostic`
@@ -633,9 +657,7 @@ three targets the mirror ships (no Intel mac).
 returns data, or takes a typed progress callback if it has steps). Then add
 the variant to `cli.rs`, a `run()` in `crates/espx-cli/src/ops/` that calls
 it, wire it in `main.rs`'s `match`, and add printing to `output.rs` if it
-reports anything structured. If the daemon should offer it, add a `Method`
-and a function in `crates/espx-daemon/src/methods.rs` calling the same core
-function. Follow `ops/flash.rs` for the project shape and
+reports anything structured. Follow `ops/flash.rs` for the project shape and
 `ops/info.rs` for the "ensure tool, call, print" shape.
 
 **A new chip:** the table in `chips.rs`. Mark preview silicon `stable: false`,
@@ -679,13 +701,11 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   `cargo::flash` add it via `IsTerminal`.
 - `espflash board-info` and `erase-flash` reset the board. So does `espx
   devices --probe`; plain `espx devices` only lists ports.
-- `espflash list-ports` prints `<path>  <PID>:<VID>  <manufacturer><product>`
-  for a USB port — PID first, VID second, both `{:04X}` — and `<path>  PCI serial
-  port` (or `Bluetooth serial port`, `Unknown type of port`) with no hex pair for
-  everything else. That pair is what `split_usb` keys on to fill `Port.usb`;
-  a line without it keeps its whole description. It prints `No known serial
-  ports found.` (exit 0) when nothing is attached, and `--list-all-ports`
-  includes non-dev-board ports.
+- `serialport::available_ports` on macOS lists every device twice, as
+  `/dev/cu.X` and `/dev/tty.X`; only the `cu` callout device is usable without
+  waiting for carrier, which is why `board::select` drops the `tty` twin.
+  Built-in ports (`debug-console`, `Bluetooth-Incoming-Port`) come back as
+  `PciPort` and are listed only with `--all`.
 - `Usb::interface` maps the VID to the serial interface: `303A` is Espressif's
   own USB (no bridge, no auto-reset quirks), `10C4`/`1A86`/`0403`/`067B` are
   CP210x, CH34x, FTDI and PL2303 bridges. The VID is all that pair can tell you:
@@ -718,19 +738,11 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 - `espx monitor` on a defmt board without `--dir` pointing at the project
   prints the boot log and then raw frame bytes after a `warning`: without the
   release binary there is nothing to decode with. Pass `--dir`.
-- The conformance suite in `tests/rpc.rs` points `ESPX_HOME` at a temp dir
-  whose `bin/` holds shell scripts named `espflash`, `cargo`, `rustup` and
-  `esp-generate` that `cat` fixtures and record their arguments. `env::get`
-  prepends that `bin/` to `PATH`, so the fake `cargo` and `rustup` win over
-  the real ones inside the daemon. Streaming is tested through `replay` of
-  the recorded fixtures; board-touching methods use `/dev/cu.espx-conformance`,
-  a port that never exists, never the fixture's `/dev/cu.usbmodem101`, which
-  may be a real board on the developer's machine. The e2e suite's
-  `rpc_drives_the_board` uses the real home (`Daemon::stdio(None, ..)`).
-- A stale `espx.sock` (daemon killed) is removed and rebound on the next
-  `serve --socket`; a live one is `Error::SocketBusy`. The test client in
-  `tests/common` must `shutdown()` its socket on drop, or the reader clone
-  keeps the daemon from seeing EOF.
+- Native USB re-enumerates whenever the chip resets (espflash's hard reset
+  after flashing, a panic reset, a watchdog): the port vanishes for a moment
+  and may come back under another path. The hub follows the `BoardId`, not
+  the path, and resets the board itself after reacquiring it so the boot log
+  of the new firmware is complete, so a flashed board boots twice.
 - No async, no tokio. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
   `toml` for espx's own config files, and

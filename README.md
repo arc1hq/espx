@@ -69,19 +69,18 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx new <name> [--chip esp32c6] [--dir .] [--port P] [--board-id ID] [-o <opt>]... [-i]` | `esp-generate --headless -o log`, plus `espflash_ports.toml` when `--port` is given, `espx.toml` binding the project to a board when `--board-id` is, and a README. `-o` passes esp-generate options through (`wifi`, `embassy`, `alloc`, `defmt`, `probe-rs`, ...); `-o defmt` replaces `log`. `-i` opens esp-generate's terminal UI instead |
 | `espx build [--dir .] [--json] [-- <cargo args>]` | `cargo build --release --message-format=json…`: cargo's own output as usual, then the image and RAM size; fails when the image does not fit the app partition |
 | `espx flash [--dir .] [--port P] [--baud B] [--monitor] [-i] [--json] [-- <args>]` | `cargo espflash flash --release`; `-i` lets espflash ask which board when several are connected |
-| `espx run [--dir .] [--port P] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [-- <args>]` | `cargo espflash flash --release --monitor`; with `--until`, `--expect`, `--reject`, `--timeout` or `--json`, flash first and then read the port with espx's own monitor |
-| `espx monitor [--dir .] [--port P] [--baud B] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [--record PATH] [-- <args>]` | in a terminal, `espflash monitor` with `--elf` and `--log-format defmt` as the project calls for. With `--until`, `--expect`, `--reject`, `--timeout`, `--json` or `--record`, espx reads the port itself: resets the board, reports why it booted, decodes defmt frames against the release binary, resolves esp-backtrace panics and CPU exceptions, and records. Works outside a project |
+| `espx run [--dir .] [--port P] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [-- <args>]` | in a terminal, `cargo espflash flash --release --monitor`; with `--until`, `--expect`, `--reject`, `--timeout`, `--json` or piped, espx builds, attaches to the board, flashes, follows it through the reset and reads the port itself |
+| `espx monitor [--dir .] [--port P] [--baud B] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [--record PATH] [--input] [-- <args>]` | in a terminal, `espflash monitor` with `--elf` and `--log-format defmt` as the project calls for. With `--until`, `--expect`, `--reject`, `--timeout`, `--json`, `--record` or `--input`, or piped, espx reads the port itself: resets the board, reports why it booted, decodes defmt frames against the release binary, resolves esp-backtrace panics and CPU exceptions, records, follows the board when it re-enumerates, and with `--input` sends each stdin line to the board. Works outside a project |
 | `espx replay <PATH> [--fast] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json]` | play a recording back with its original timing (`--fast` to skip the waits); the same events, exit codes and flags as `monitor` |
 | `espx erase [--port P]` | `espflash erase-flash` |
 | `espx clean [--dir .]` | `cargo clean` |
-| `espx devices [--all] [--probe] [--json]` | `espflash list-ports`, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge) and any name from `espx boards name`; `--probe` adds `board-info` per port, which resets each board |
+| `espx devices [--all] [--probe] [--watch] [--json]` | the serial ports with a dev board on them, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge), the USB serial number and any name from `espx boards name`; `--probe` adds `espflash board-info` per port, which resets each board; `--watch` keeps running and prints `attached`/`detached` as boards come and go |
 | `espx boards name <id-or-port> <name>` | name a physical board in `~/.espx/boards.toml` |
 | `espx log [--json] [--tail N]` | the agent audit log, `~/.espx/agent.log`: every tool call an agent made, with its board, outcome and duration |
 | `espx info [--port P] [--json]` | `espflash board-info` |
 | `espx chips [--json]` | the chip table: id, name, architecture, Rust target, stable or preview |
 | `espx doctor [--json]` | offline check of rustup, cargo, the tools, the RISC-V targets and the optional Xtensa rows |
 | `espx env` | the `export` lines that put the tools (and, for Xtensa, the fork) on your PATH: `eval "$(espx env)"` |
-| `espx serve [--socket [PATH]]` | JSON-RPC 2.0, one message per line, on stdio or on a Unix socket (`~/.espx/espx.sock`). Every command above is a method; board methods take an exclusive lease on the port |
 | `espx update [--check] [--force]` | update espx itself. Tools are updated by re-running `espx setup` |
 | `espx uninstall [--home] [--xtensa] [--targets] [--shell] [--self] [--all] [-i]` | remove what `setup` installed: `~/.espx`, the `esp` toolchain (`espup uninstall`), the RISC-V targets, the shell line, the binary. Flags say what; `-i` asks per item |
 
@@ -98,8 +97,8 @@ opens esp-generate's UI, `espx flash -i` lets espflash ask which board,
 `espx uninstall -i` confirms each item. `-i` without a terminal is an error.
 The one thing detected rather than requested is the serial monitor: `run`,
 `monitor` and `flash --monitor` keep espflash's key handling (`Ctrl+R` resets,
-`Ctrl+C` exits) when stdin is a terminal, and turn it off when piped, so
-`espx run | grep` works.
+`Ctrl+C` exits) when stdin is a terminal, and read the port themselves when
+piped, so `espx run | grep` works.
 
 Uninstall is `espx uninstall --all`, or `rm -rf ~/.espx` if you only want
 the tools gone.
@@ -125,10 +124,15 @@ one-pattern `--expect`, appended after any `--expect`s). `--reject`
 and exit `1`. `--timeout` takes `30s`, `2m` or `1h` and exits `124` when it
 runs out (the coreutils convention), with the output up to that point still
 printed. All of them work on `run`, `monitor` and `replay`. With any of those
-flags, or with
-`--json` or `--record`, espx reads the serial port itself instead of running
-`espflash monitor`: `run` flashes first and then opens the port, so the clock
-starts when the board boots, not when the build does.
+flags, with `--json`, `--record` or `--input`, or without a terminal, espx
+reads the serial port itself instead of running `espflash monitor`, through
+an in-process board hub. `run` attaches to the board, releases the port for
+`cargo espflash flash`, and the clock starts when the flashed board boots,
+not when the build does. The events show each step: `flashing` (`percent`),
+`flashed` (`bytes`, `ms`), `reconnected` once the board is back, then
+`reset` and the boot log. When the board drops off USB (deep sleep, a
+replug), the monitor reports `detached` and `reconnected` and keeps going,
+following the board by its USB serial number even if the port path changes.
 
 That owned monitor resets the board on open (an `event: reset`), turns bytes
 into `line` events, and when the project has a release binary it decodes
@@ -155,7 +159,8 @@ the build step of `flash` and `run`) emits a `diagnostic` per compiler message
 (`level`, `code`, `message`, `file`, `line`, `column`, and cargo's `rendered`
 text) and a `size` event (`flash` bytes in the image, static `ram`,
 `app_partition`) when it succeeds. Without `--json` the rendered diagnostics
-print exactly as cargo would. `ts` is host milliseconds
+print exactly as cargo would. `devices --watch --json` prints
+`{"ts":..,"event":"attached","port":{..}}` and `detached` events. `ts` is host milliseconds
 since the epoch. Progress and warnings stay on stderr either way, and child
 processes never get stdout in `--json` mode, so stdout parses line by line.
 
@@ -163,59 +168,11 @@ Everything after `--` on `build`, `flash`, `run` and `monitor` is appended to
 the underlying tool's command line unchanged (`espx flash -- --erase-parts
 otadata`). espx validates none of it; cargo or espflash reports mistakes.
 The owned monitor runs no espflash, so `monitor -- <args>` together with
-`--until`, `--expect`, `--reject`, `--timeout`, `--json` or `--record` is an
-error. `flash` and `run` build through espx first (so diagnostics and the
-partition check apply) only when nothing follows `--`; with extra arguments
-`cargo espflash` builds on its own and espflash does its own size check.
-
-## Daemon
-
-`espx serve` speaks JSON-RPC 2.0, one message per line. On stdio it serves
-the process that launched it, the way an editor or agent runtime starts a
-language server. With `--socket` it listens on `~/.espx/espx.sock` (or the
-path you give) for any number of clients on the machine, and that is where
-port leases matter: several agents sharing one board stop fighting over it.
-
-```sh
-espx serve --socket &
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"agent-a"}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"run","params":{"dir":"/work/blinky","port":"/dev/cu.usbmodem101","until":"ready","timeout":"2m"}}' \
-  | nc -U ~/.espx/espx.sock
-```
-
-The methods are the commands, with the CLI flags as parameter names: `chips`,
-`doctor`, `devices {all, probe}`, `info {port}`, `new {name, chip, dir, port,
-options}`, `build {dir, extra}`, `flash {dir, port, baud, monitor, extra}`,
-`run {dir, port, until, timeout, extra}`, `monitor {dir, port, baud, until,
-timeout, record}`, `replay {path, fast, until, timeout}`, `erase {port}`,
-`clean {dir}`, `env`, plus `hello {client}` to name the connection and
-`port.lease {port}` / `port.release {port}`. The daemon's `monitor` is always
-the owned one.
-`dir` and `port` are required where the CLI would default to `.` or let
-espflash pick, because the daemon has no working directory of yours and must
-know which port to lease. `setup`, `update` and `uninstall` stay CLI-only:
-they change the installation the daemon runs from.
-
-Results are the same documents `--json` prints, described in
-`schema/espx.json`: `Project` from `new`, `build`, `flash` and `clean`,
-`BoardInfo` from `info`, a `Device` list (port, board, error, lease) from
-`devices`, and the closing `Event` (`matched` or `done`) from `run`,
-`monitor` and `replay`. While `build`, `flash`, `run`, `monitor`, `replay`,
-`new` and `erase` work they send notifications,
-`{"jsonrpc":"2.0","method":"event","params":{"id":<request
-id>,"ts":<ms>,"event":"line","text":"..."}}`, one per output line (plus
-`reset`, `warning` and `panic` from the monitor), ending in `matched`,
-`timeout` or `done`. Errors come back as JSON-RPC
-errors with code `-32000` and the CLI's `{"code","message"}` report in `data`;
-malformed requests get the standard `-32700`, `-32600`, `-32601` and `-32602`.
-
-`flash`, `run`, `monitor`, `info` and `erase` take a lease on their port for
-the duration of the call and release it after, unless the client already held
-one from `port.lease`, which lasts until `port.release` or the connection
-closes. A second client asking for a leased port gets `port_leased` naming the
-holder, and `devices` shows every lease. Closing the connection releases the
-client's leases and kills any monitor it had running. There are no queues and
-no timeouts. The CLI does not go through the daemon; both work side by side.
+`--until`, `--expect`, `--reject`, `--timeout`, `--json`, `--record` or
+`--input` is an error. `flash` and `run` build through espx first (so
+diagnostics and the partition check apply) only when nothing follows `--`;
+with extra arguments `cargo espflash` builds on its own and espflash does
+its own size check.
 
 ## Boards and the project API
 
@@ -253,17 +210,15 @@ Chip restrictions in upstream comments and manifest features filter both
 listing and selection. Git/path dependencies and multiple esp-hal versions
 are errors because a release tag cannot reliably represent them.
 
-The daemon exposes `boards`, `board {id}`, `deps {dir}` and
-`examples {dir, name?}`; `new` also accepts `board`. Examples return the
-same text as the CLI in a JSON string. Board and dependency results are
-covered by the generated schema.
+Board and dependency results are covered by the generated schema.
 
 ## Ports and baud rates
 
-espflash reads `espflash_ports.toml` from the project directory or a parent
-(`[connection] serial = "/dev/cu.usbmodem101"`) and picks the single
-connected dev board when there is no file; `espx new --port` writes that file
-for you. Flash speed lives in `espflash.toml` (`baudrate = 460800`, plus an
+espx reads `espflash_ports.toml` in the project directory
+(`[connection] serial = "/dev/cu.usbmodem101"`) as one step of its board
+choice (below) and passes the chosen port to espflash; `espx new --port`
+writes that file for you. `erase` and `info` still leave the choice to
+espflash. Flash speed lives in `espflash.toml` (`baudrate = 460800`, plus an
 optional `[flash]` table for mode, size and frequency). `ESPFLASH_PORT`,
 `ESPFLASH_BAUD` and `MONITOR_BAUD` override the files, and command-line flags
 override everything.
@@ -305,9 +260,9 @@ espx devices                                      # shows bench-c6 next to the p
 espx picks a board in this order: the flag (a port, an id or a name), then
 `[board] id` in `espx.toml`, then `espflash_ports.toml`, then the single
 connected board. A bound board that is not connected is an error, never a
-silent switch to another one. (`flash`, `run` and `monitor` move to this
-order with the board hub; until then they follow espflash's rules above,
-and ids are port paths.)
+silent switch to another one. `flash`, `run` and `monitor` pick their board
+this way, so `[board] id` is the board they flash and watch, not only the
+board an agent may touch; `flash` and `run` also take `[board] baud`.
 
 ### Agents
 
@@ -400,9 +355,9 @@ cargo fmt
 ```
 
 The repository is a cargo workspace. `crates/espx-core` holds every
-behavior and never prints; the interfaces sit on top of it:
-`crates/espx-daemon` (the JSON-RPC server) and `crates/espx-cli` (the `espx`
-binary). The desktop UI will be another crate on the same core.
+behavior and never prints; `crates/espx-cli` (the `espx` binary) sits on
+top of it. The desktop UI and the MCP server will be other crates on the
+same core, sharing its board hub.
 The unit tests run every parser against output captured from the real tools
 under `tests/fixtures/`, so the suite works without a board attached.
 
@@ -411,18 +366,19 @@ every `--json` document the CLI prints. It is generated from the Rust types:
 a unit test rewrites it when the types change and fails until the new file is
 committed, so never edit it by hand.
 
-`crates/espx-cli/tests/rpc.rs` drives `espx serve` over stdio and over a
-socket with every tool replaced by a shell script that prints a fixture, so
-the JSON-RPC surface, the streamed events and the lease rules are tested on
-every `cargo test` without hardware.
+The board hub is tested the same way: a fake backend replays the bytes of a
+recording captured on the C6, unplugs and replugs the board and fakes a
+flash, so several readers, a flash in the middle, a reconnect and a ring
+overflow are all checked by `cargo test` without hardware.
 
 `crates/espx-cli/tests/e2e.rs` needs a board and is `#[ignore]`d. It runs `espx setup` twice
 and checks the second run installs nothing, then scaffolds a project and
 builds, flashes, monitors `--until 'Hello world!'` as text and as `--json`,
 checks a `--timeout` exits 124, erases, re-flashes, runs `espx run --until`
-and cleans; scaffolds a `-o defmt` project and checks its frames decode;
-checks `devices`, `devices --probe` and `info` name the chip; and repeats the
-scaffold, run, probe, erase and flash cycle through `espx serve`:
+as text and as `--json` (checking `flashing`, `flashed` and `reconnected`
+come before the hello) and cleans; scaffolds a `-o defmt` project and checks
+its frames decode; and checks `devices` (with the USB serial number),
+`devices --probe` and `info` name the chip:
 
 ```sh
 ESPX_E2E_PORT=/dev/cu.usbmodem101 ESPX_E2E_CHIP=esp32c6 \
