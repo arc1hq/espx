@@ -370,6 +370,20 @@ mod tests {
     }
 
     #[test]
+    fn a_watchdog_reset_can_be_rejected() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/recording-c6-watchdog.jsonl");
+        let watch =
+            Watch::script(&strings(&["never printed"]), &strings(&[r"rst:0x7 "]), None).unwrap();
+        let result = observe(monitor::replay(&path, true).unwrap(), &watch, &mut |_| {
+            Ok(())
+        });
+        assert!(
+            matches!(result, Err(Error::Rejected { line, .. }) if line.starts_with("rst:0x7 (TG0_WDT_HPSYS)"))
+        );
+    }
+
+    #[test]
     fn a_failing_sink_stops_the_monitor() {
         let watch = Watch::new(None, Some("10s")).unwrap();
         let mut count = 0;

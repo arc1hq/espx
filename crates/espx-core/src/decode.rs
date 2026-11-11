@@ -39,7 +39,7 @@ pub struct Decoder {
     delimiter: Option<Delimiter>,
     frames: Option<Frames>,
     lines: Lines,
-    tracker: Signals,
+    signals: Signals,
     symbols: Option<Symbols>,
     elf: Option<PathBuf>,
     root: Option<PathBuf>,
@@ -83,7 +83,7 @@ impl Decoder {
             delimiter: frames.is_some().then(Delimiter::default),
             frames,
             lines: Lines::default(),
-            tracker: Signals::default(),
+            signals: Signals::default(),
             symbols,
             elf: elf.map(Path::to_path_buf),
             root: root.map(Path::to_path_buf),
@@ -94,23 +94,23 @@ impl Decoder {
         let root = self.root.as_deref();
         let Some(delimiter) = self.delimiter.as_mut() else {
             self.lines.feed(bytes, |text| {
-                push_line(&mut self.tracker, (self.symbols.as_ref(), root), text, out);
+                push_line(&mut self.signals, (self.symbols.as_ref(), root), text, out);
             });
             return;
         };
         let frames = self.frames.as_ref();
         let lines = &mut self.lines;
-        let tracker = &mut self.tracker;
+        let signals = &mut self.signals;
         let symbols = (self.symbols.as_ref(), root);
         let mut mismatch = false;
         delimiter.feed(bytes, |piece| match piece {
-            Piece::Raw(raw) => lines.feed(raw, |text| push_line(tracker, symbols, text, out)),
+            Piece::Raw(raw) => lines.feed(raw, |text| push_line(signals, symbols, text, out)),
             Piece::Frame(frame) => {
                 if let Some(event) = frames.and_then(|f| f.decode(frame, root)) {
-                    push_event(tracker, symbols, event, out);
+                    push_event(signals, symbols, event, out);
                 } else {
                     mismatch = true;
-                    lines.feed(frame, |text| push_line(tracker, symbols, text, out));
+                    lines.feed(frame, |text| push_line(signals, symbols, text, out));
                 }
             }
         });
@@ -124,7 +124,7 @@ impl Decoder {
             });
             delimiter.flush(|piece| {
                 let (Piece::Raw(raw) | Piece::Frame(raw)) = piece;
-                lines.feed(raw, |text| push_line(tracker, symbols, text, out));
+                lines.feed(raw, |text| push_line(signals, symbols, text, out));
             });
             self.delimiter = None;
             self.frames = None;
@@ -133,11 +133,11 @@ impl Decoder {
 
     pub fn tick(&mut self, out: &mut Vec<Event>) {
         let lines = &mut self.lines;
-        let tracker = &mut self.tracker;
+        let signals = &mut self.signals;
         let symbols = (self.symbols.as_ref(), self.root.as_deref());
-        lines.flush(|text| push_line(tracker, symbols, text, out));
-        if let Some(panicked) = tracker.panics.flush() {
-            out.push(tracker.crashed(symbols, &panicked));
+        lines.flush(|text| push_line(signals, symbols, text, out));
+        if let Some(panicked) = signals.panics.flush() {
+            out.push(signals.crashed(symbols, &panicked));
         }
     }
 }
@@ -173,21 +173,20 @@ impl Signals {
 
 type Resolver<'a> = (Option<&'a Symbols>, Option<&'a Path>);
 
-fn push_line(tracker: &mut Signals, symbols: Resolver, text: String, out: &mut Vec<Event>) {
-    push_event(tracker, symbols, Event::line(text), out);
+fn push_line(signals: &mut Signals, symbols: Resolver, text: String, out: &mut Vec<Event>) {
+    push_event(signals, symbols, Event::line(text), out);
 }
 
-fn push_event(tracker: &mut Signals, symbols: Resolver, event: Event, out: &mut Vec<Event>) {
+fn push_event(signals: &mut Signals, symbols: Resolver, event: Event, out: &mut Vec<Event>) {
     let Event::Line { text, .. } = &event else {
         out.push(event);
         return;
     };
-    if let Some(panicked) = tracker.panics.feed(text) {
-        out.push(tracker.crashed(symbols, &panicked));
+    if let Some(panicked) = signals.panics.feed(text) {
+        out.push(signals.crashed(symbols, &panicked));
     }
-    let boot = tracker.boot(text);
+    out.extend(signals.boot(text));
     out.push(event);
-    out.extend(boot);
 }
 
 fn resolve((symbols, root): Resolver, addresses: &[u64]) -> Vec<crate::event::Frame> {
@@ -323,7 +322,7 @@ mod tests {
             .position(|e| matches!(e, Event::Line { text, .. } if text.starts_with("rst:")))
             .unwrap();
         assert!(matches!(
-            &out[rom + 1],
+            &out[rom - 1],
             Event::Boot {
                 code: Some(0xc),
                 ..
@@ -450,5 +449,162 @@ mod fixture_tests {
         assert!(!plain
             .iter()
             .any(|e| matches!(e, Event::Line { level: Some(_), .. })));
+    }
+}
+
+#[cfg(test)]
+mod signal_fixture_tests {
+    use super::*;
+    use crate::event::unhex;
+
+    const ROOT: &str = "/private/tmp/espx-b/sig";
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name)
+    }
+
+    fn decode(recording: &str, elf: Option<&str>) -> Vec<Event> {
+        let elf = elf.map(fixture);
+        let mut out = Vec::new();
+        let mut decoder = Decoder::new(elf.as_deref(), false, Some(Path::new(ROOT)), &mut out);
+        for stamped in crate::monitor::read_recording(&fixture(recording)).unwrap() {
+            if let Event::Bytes { hex } = &stamped.event {
+                decoder.feed(&unhex(hex).unwrap(), &mut out);
+            }
+        }
+        decoder.tick(&mut out);
+        out
+    }
+
+    fn boots(events: &[Event]) -> Vec<(BootReason, Option<u32>)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Boot { reason, code, .. } => Some((*reason, *code)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_software_reset_follows_the_usb_reset() {
+        let events = decode("recording-c6-swreset.jsonl", None);
+        assert_eq!(
+            boots(&events),
+            [
+                (BootReason::Usb, Some(0x15)),
+                (BootReason::Software, Some(0x3))
+            ]
+        );
+        let at = events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    Event::Boot {
+                        code: Some(0x3),
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(
+            matches!(&events[at + 1], Event::Line { text, .. } if text == "rst:0x3 (LP_SW_HPSYS),boot:0x6e (SPI_FAST_FLASH_BOOT)")
+        );
+    }
+
+    #[test]
+    fn an_unfed_watchdog_resets_the_board() {
+        let events = decode("recording-c6-watchdog.jsonl", None);
+        assert_eq!(
+            boots(&events),
+            [
+                (BootReason::Usb, Some(0x15)),
+                (BootReason::Watchdog, Some(0x7))
+            ]
+        );
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, Event::Panic { .. } | Event::Exception { .. })));
+    }
+
+    #[test]
+    fn a_panic_then_a_software_reset_boots_as_a_panic() {
+        let events = decode("recording-c6-panicreset.jsonl", Some("panicreset-c6.elf"));
+        assert_eq!(
+            boots(&events),
+            [
+                (BootReason::Usb, Some(0x15)),
+                (BootReason::Panic, Some(0x3))
+            ]
+        );
+        let Some(Event::Panic { message, frames }) =
+            events.iter().find(|e| matches!(e, Event::Panic { .. }))
+        else {
+            panic!("no panic in {events:?}");
+        };
+        assert_eq!(
+            message,
+            "panicked at src/bin/main.rs:27:9:\nplanted panic at depth 3"
+        );
+        assert_eq!(frames[0].function.as_deref(), Some("sig::explode"));
+        assert_eq!(frames[0].file.as_deref(), Some("src/bin/main.rs"));
+        assert_eq!(frames[0].line, Some(27));
+        assert_eq!(frames[1].function.as_deref(), Some("main"));
+        let panic = events
+            .iter()
+            .position(|e| matches!(e, Event::Panic { .. }))
+            .unwrap();
+        let reboot = events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    Event::Boot {
+                        reason: BootReason::Panic,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(panic < reboot);
+    }
+
+    #[test]
+    fn a_load_from_an_invalid_address_is_an_exception_at_the_load() {
+        let events = decode("recording-c6-exception.jsonl", Some("exception-c6.elf"));
+        assert!(!events.iter().any(|e| matches!(e, Event::Panic { .. })));
+        let Some(Event::Exception {
+            kind,
+            address,
+            frames,
+        }) = events.iter().find(|e| matches!(e, Event::Exception { .. }))
+        else {
+            panic!("no exception in {events:?}");
+        };
+        assert_eq!(kind, "Load access fault");
+        assert_eq!(*address, Some(4));
+        assert_eq!(frames[0].address, 0x4201_015c);
+        let load = frames
+            .iter()
+            .find(|f| f.function.as_deref() == Some("sig::load"))
+            .unwrap();
+        assert_eq!(load.address, 0x4201_015c);
+        assert_eq!(load.file.as_deref(), Some("src/bin/main.rs"));
+        assert_eq!(load.line, Some(34));
+        assert!(frames
+            .iter()
+            .any(|f| f.function.as_deref() == Some("main") && f.line == Some(72)));
+
+        let raw = decode("recording-c6-exception.jsonl", None);
+        let Some(Event::Exception { frames, .. }) =
+            raw.iter().find(|e| matches!(e, Event::Exception { .. }))
+        else {
+            panic!("no unresolved exception in {raw:?}");
+        };
+        assert_eq!(frames[0].address, 0x4201_015c);
+        assert_eq!(frames[0].function, None);
     }
 }

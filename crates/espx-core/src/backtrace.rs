@@ -128,7 +128,8 @@ pub struct Tracker {
 
 impl Tracker {
     pub fn feed(&mut self, line: &str) -> Option<Panicked> {
-        let trimmed = line.trim();
+        let plain = without_ansi(line);
+        let trimmed = plain.trim();
         match self.state {
             State::Idle => {
                 if is_banner(trimmed) {
@@ -181,6 +182,26 @@ impl Tracker {
         self.message.clear();
         self.addresses.clear();
     }
+}
+
+pub fn without_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if chars.clone().next() == Some('[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 fn is_banner(line: &str) -> bool {
@@ -290,6 +311,29 @@ mod tests {
         );
         assert_eq!(exception("panicked at src/bin/main.rs:3:5:\nboom"), None);
         assert_eq!(hex_after("EPC=0x1 PC=0x2", "PC="), Some(2));
+    }
+
+    #[test]
+    fn colour_codes_stay_out_of_the_message() {
+        assert_eq!(without_ansi("\u{1b}[31mred\u{1b}[0m"), "red");
+        assert_eq!(without_ansi("\u{1b}[0m"), "");
+        assert_eq!(without_ansi("plain"), "plain");
+        let mut tracker = Tracker::default();
+        for line in [
+            "\u{1b}[31m",
+            "====================== PANIC ======================",
+            "panicked at src/bin/main.rs:27:9:",
+            "boom",
+            "\u{1b}[0m",
+            "Backtrace:",
+            "0x42010336",
+        ] {
+            assert!(tracker.feed(line).is_none());
+        }
+        assert_eq!(
+            tracker.flush().unwrap().message,
+            "panicked at src/bin/main.rs:27:9:\nboom"
+        );
     }
 
     #[test]

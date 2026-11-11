@@ -128,7 +128,11 @@ crates/espx-cli/
 tests/
   fixtures/        captured tool output, shared by every crate's tests;
                    recording-c6-*.jsonl are `monitor --record` files from the C6,
-                   frames-c6.elf is the binary recording-c6-panic.jsonl was made with
+                   frames-c6.elf is the binary recording-c6-panic.jsonl was made with;
+                   recording-c6-{swreset,watchdog,panicreset,exception}.jsonl are the
+                   boot-reason and exception captures, the last two with their ELFs
+                   (panicreset-c6.elf, exception-c6.elf), recorded from /private/tmp/espx-b/sig;
+                   cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```
@@ -338,8 +342,9 @@ frames }` in place of `Panic`: `address` is `mtval` for access faults and
 misaligned accesses (for other kinds `mtval` is not an address, so it is
 `None`) or `EXCVADDR`, and the first frame is the faulting `mepc`/`PC`
 followed by the backtrace. Each line is also offered to `boot::parse`: a
-`rst:0x<code> (…)` line becomes `Boot { reason, code, raw }` right after the
-`Line` itself. The codes mean different things on the original ESP32 (`ets
+`rst:0x<code> (…)` line becomes `Boot { reason, code, raw }` just before the
+`Line` itself, like `Panic`, so a watch that stops on the `rst:` line has
+already delivered the `Boot`. The codes mean different things on the original ESP32 (`ets
 …` ROM banner, `Rom::Classic`) and on every later chip (`ESP-ROM:` banner,
 `Rom::Modern`, the default), so the decoder remembers which banner it saw
 last; the table in `boot::reason` follows Espressif's `RESET_REASON` enums.
@@ -347,7 +352,9 @@ The ROM cannot tell a panic from a software reset, so a `Software` boot after
 a `Panic` or `Exception` in the same session is reported as `Panic`, the way
 ESP-IDF does with its RTC hint. The DTR/RTS reset `monitor::open` does is
 `rst:0x15 (USB_UART_HPSYS)` on native USB, so a session's first boot is
-`Usb`. The captured fixture is `recording-c6-panic.jsonl`
+`Usb`. The tracker strips ANSI escapes before reading a line, because
+esp-backtrace's `colors` feature (on by default) prints `ESC[31m`/`ESC[0m`
+lines around the message. The captured fixture is `recording-c6-panic.jsonl`
 plus `frames-c6.elf`: a `-o defmt -o esp-backtrace` project that logs hello
 and panics; `decode::fixture_tests` re-decodes its `bytes` events and expects
 the recorded events back, byte for byte.
@@ -743,6 +750,13 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   module path (`frames::__risc_v_rt__main`); registry paths stay absolute in
   `location` and in panic frames, only paths under the project root are made
   relative.
+- A C6 on native USB in a deep-sleep loop cannot be monitored: the USB
+  serial/JTAG port disappears on sleep and comes back after the ROM banner
+  and the first logs are gone, so the owned monitor only sees `reset` events.
+  It cannot be flashed normally either, only in the ~1.5 s it is awake;
+  retry `espx flash` in a loop the moment `/dev/cu.usbmodem*` reappears. The
+  `DeepSleep` boot reason is therefore tested by code, not by a recording, and
+  so is `PowerOn` (no way to cut the board's power from the host).
 - An esp-backtrace RISC-V backtrace often repeats its last address several
   times and resolves to an assembler label; that is the firmware's output,
   not a decoder bug. Frames keep the repeats and drop the label.
