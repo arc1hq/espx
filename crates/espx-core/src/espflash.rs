@@ -359,6 +359,15 @@ mod tests {
     }
 
     #[test]
+    fn piped_cargo_espflash_output_gives_the_size_and_the_end() {
+        let lines: Vec<FlashLine> = include_str!("../../../tests/fixtures/flash-c6.txt")
+            .lines()
+            .filter_map(parse_flash_line)
+            .collect();
+        assert_eq!(lines, [FlashLine::Progress(100), FlashLine::Size(95_776)]);
+    }
+
+    #[test]
     fn flash_output_gives_the_size_and_the_progress() {
         assert_eq!(
             parse_flash_line("App/part. size:    41,232/4,128,768 bytes, 1.00%"),

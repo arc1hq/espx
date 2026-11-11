@@ -323,11 +323,15 @@ reconnects go to it over a command channel (`Write`, `Reset`, `Release`,
 went away: the thread pushes `Detached { path }`, polls `Backend::ports` for
 the same `BoardId` (the path may change), reopens at the same baud and pushes
 `Reconnected { path }`, forever until detached. `hub.flash` takes the lease,
-sends `Release`, pushes `Flashing { percent: 0 }`, runs `Backend::flash`
-(`cargo espflash flash` with the port) feeding each line to
-`espflash::parse_flash_line` (the `App/part. size` line gives `bytes`,
-`Flashing has completed` and progress bars give `percent`), pushes `Flashing
-{ percent: 100 }` and `Flashed { bytes, ms }`, then `Reacquire` with the
+sends `Release` and runs `Backend::flash` (`cargo espflash flash` with the
+port), feeding each line to `espflash::parse_flash_line`: the `App/part.
+size` line gives `bytes`, progress bars and `Flashing has completed` give
+`percent`. The first of those lines pushes `Flashing { percent: 0 }` and
+starts the clock, so neither covers the build. Piped, espflash prints no
+progress bar, only the size on stdout and the completion on stderr
+(`tests/fixtures/flash-c6.txt`), so in practice percent goes 0 then 100. On
+success the hub pushes `Flashing { percent: 100 }` if it has not yet and
+`Flashed { bytes, ms }`, then sends `Reacquire` with the
 project's fresh ELF: the thread waits up to `RECONNECT` (10 s) for the board,
 reopens, clears the input and resets it so the boot log is complete, and
 answers once the link has been up for 500 ms; a board that never returns is
@@ -738,11 +742,15 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 - `espx monitor` on a defmt board without `--dir` pointing at the project
   prints the boot log and then raw frame bytes after a `warning`: without the
   release binary there is nothing to decode with. Pass `--dir`.
-- Native USB re-enumerates whenever the chip resets (espflash's hard reset
-  after flashing, a panic reset, a watchdog): the port vanishes for a moment
-  and may come back under another path. The hub follows the `BoardId`, not
-  the path, and resets the board itself after reacquiring it so the boot log
-  of the new firmware is complete, so a flashed board boots twice.
+- On the C6 the native USB port survives a software reset and espflash's
+  hard reset after flashing (measured: no `detached`), but vanishes in deep
+  sleep and comes back on wake, possibly under another path on other hosts.
+  The hub follows the `BoardId`, not the path. After a flash it resets the
+  board itself once it has the port again, so the new firmware's boot log is
+  complete and a flashed board boots twice. After a spontaneous
+  re-enumeration it never resets (that would undo a wake), and the first
+  half second or so of output is lost: the chip prints while the host is
+  still enumerating it, and esp-println drops USB output nobody drains.
 - No async, no tokio. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
   `toml` for espx's own config files, and

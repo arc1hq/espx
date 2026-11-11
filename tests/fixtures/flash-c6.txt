@@ -1,0 +1,12 @@
+[2026-11-11T15:26:54Z INFO ] Serial port: '/dev/cu.usbmodem2101'
+[2026-11-11T15:26:54Z INFO ] Connecting...
+[2026-11-11T15:26:54Z INFO ] Using flash stub
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.09s
+[2026-11-11T15:26:54Z WARN ] Monitor options were provided, but `--monitor/-M` flag isn't set. These options will be ignored.
+[2026-11-11T15:26:55Z INFO ] Flashing has completed!
+Chip type:         esp32c6 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        8MB
+Features:          WiFi 6, BT 5
+MAC address:       58:8c:81:53:ad:2c
+App/part. size:    95,776/8,323,072 bytes, 1.15%
