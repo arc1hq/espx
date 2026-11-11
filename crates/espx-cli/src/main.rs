@@ -13,10 +13,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    let announce_updates = !matches!(
-        cli.command,
-        Command::Update { .. } | Command::Doctor { .. } | Command::Serve { .. }
-    );
+    let announce_updates = !matches!(cli.command, Command::Update { .. } | Command::Doctor { .. });
 
     let result = run(cli.command);
     if announce_updates {
@@ -187,9 +184,6 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             ops::uninstall::run(&selected, interactive)
         }
         Command::Env => ops::env::run(),
-        Command::Serve { socket } => espx_daemon::run(socket.as_deref(), |path| {
-            output::step(&format!("listening on {}", path.display()));
-        }),
         Command::New { .. }
         | Command::Build { .. }
         | Command::Flash { .. }

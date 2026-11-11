@@ -119,9 +119,6 @@ pub enum Error {
     #[error("{port} is leased by {client}. Wait for it to be released, or pick another port from `devices`.")]
     PortLeased { port: String, client: String },
 
-    #[error("another `espx serve` is already listening on {0}. Connect to it instead, or stop it first.")]
-    SocketBusy(String),
-
     #[error("{}", if ports.is_empty() { "no board found. Connect one, or pass --port.".to_string() } else { format!("several boards are connected ({}). Pass --port, or pin one in espflash_ports.toml.", ports.join(", ")) })]
     PortRequired { ports: Vec<String> },
 
@@ -188,7 +185,6 @@ pub enum ErrorCode {
     BuildFailed,
     ImageTooLarge,
     PortLeased,
-    SocketBusy,
     PortRequired,
     MonitorExtraArgs,
     Recording,
@@ -243,7 +239,6 @@ impl Error {
             Error::BuildFailed { .. } => ErrorCode::BuildFailed,
             Error::ImageTooLarge { .. } => ErrorCode::ImageTooLarge,
             Error::PortLeased { .. } => ErrorCode::PortLeased,
-            Error::SocketBusy(..) => ErrorCode::SocketBusy,
             Error::PortRequired { .. } => ErrorCode::PortRequired,
             Error::MonitorExtraArgs => ErrorCode::MonitorExtraArgs,
             Error::Recording { .. } => ErrorCode::Recording,

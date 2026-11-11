@@ -20,7 +20,6 @@ pub mod lease;
 pub mod manifest;
 pub mod monitor;
 pub mod paths;
-pub mod rpc;
 pub mod rustup;
 pub mod scaffold;
 pub mod schema;

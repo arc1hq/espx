@@ -274,12 +274,6 @@ pub enum Command {
     },
     /// Print the shell exports that put espx's tools on the PATH: eval "$(espx env)"
     Env,
-    /// Speak JSON-RPC 2.0, one message per line, on stdio or on a Unix socket
-    Serve {
-        /// Listen on a Unix socket for several clients instead of stdio; default path ~/.espx/espx.sock
-        #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = "")]
-        socket: Option<String>,
-    },
     /// Update espx itself to the latest release
     Update {
         /// Only report whether a newer release exists
@@ -389,18 +383,6 @@ mod tests {
         assert_eq!(port.as_deref(), Some("/dev/x"));
 
         assert!(Cli::try_parse_from(["espx", "build", "--features", "wifi"]).is_err());
-    }
-
-    #[test]
-    fn serve_takes_an_optional_socket_path() {
-        let cli = Cli::try_parse_from(["espx", "serve"]).unwrap();
-        assert!(matches!(cli.command, Command::Serve { socket: None }));
-        let cli = Cli::try_parse_from(["espx", "serve", "--socket"]).unwrap();
-        assert!(matches!(cli.command, Command::Serve { socket: Some(path) } if path.is_empty()));
-        let cli = Cli::try_parse_from(["espx", "serve", "--socket", "/tmp/x.sock"]).unwrap();
-        assert!(
-            matches!(cli.command, Command::Serve { socket: Some(path) } if path == "/tmp/x.sock")
-        );
     }
 
     #[test]

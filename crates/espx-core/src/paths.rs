@@ -39,10 +39,6 @@ pub fn agent_log() -> PathBuf {
     home().join("agent.log")
 }
 
-pub fn socket() -> PathBuf {
-    home().join("espx.sock")
-}
-
 pub fn resolve_dir(dir: &str) -> PathBuf {
     let path = Path::new(dir);
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
@@ -57,7 +53,6 @@ mod tests {
         assert!(bin_dir().starts_with(home()));
         assert!(export_file().starts_with(home()));
         assert!(update_cache().starts_with(home()));
-        assert!(socket().starts_with(home()));
         assert!(boards_file().starts_with(home()));
         assert!(agent_log().starts_with(home()));
         assert!(home().ends_with(".espx") || std::env::var_os("ESPX_HOME").is_some());
