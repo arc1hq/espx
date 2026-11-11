@@ -66,7 +66,7 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | Command | Runs |
 | --- | --- |
 | `espx setup [--chip <list>\|all] [--shell]` | fetch the tools, `rustup component add rust-src`, `rustup target add` for the chips' RISC-V triples, `espup install` for Xtensa chips. Idempotent; the default chip set is every RISC-V chip |
-| `espx new <name> [--chip esp32c6] [--dir .] [--port P] [--board-id ID] [-o <opt>]... [-i]` | `esp-generate --headless -o log`, plus `espflash_ports.toml` when `--port` is given, `espx.toml` binding the project to a board when `--board-id` is, and a README. `-o` passes esp-generate options through (`wifi`, `embassy`, `alloc`, `defmt`, `probe-rs`, ...); `-o defmt` replaces `log`. `-i` opens esp-generate's terminal UI instead |
+| `espx new <name> [--chip esp32c6] [--dir .] [--port P] [--board-id ID] [-o <opt>]... [-i]` | `esp-generate --headless -o log`, plus `espflash_ports.toml` when `--port` is given, `espx.toml` binding the project to a board when `--board-id` is, a README and an `AGENTS.md` for coding agents. `-o` passes esp-generate options through (`wifi`, `embassy`, `alloc`, `defmt`, `probe-rs`, ...); `-o defmt` replaces `log`. `-i` opens esp-generate's terminal UI instead |
 | `espx build [--dir .] [--json] [-- <cargo args>]` | `cargo build --release --message-format=json…`: cargo's own output as usual, then the image and RAM size; fails when the image does not fit the app partition |
 | `espx flash [--dir .] [--port P] [--baud B] [--monitor] [-i] [--json] [-- <args>]` | `cargo espflash flash --release`; `-i` lets espflash ask which board when several are connected |
 | `espx run [--dir .] [--port P] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [-- <args>]` | in a terminal, `cargo espflash flash --release --monitor`; with `--until`, `--expect`, `--reject`, `--timeout`, `--json` or piped, espx builds, attaches to the board, flashes, follows it through the reset and reads the port itself |
@@ -76,6 +76,9 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx clean [--dir .]` | `cargo clean` |
 | `espx devices [--all] [--probe] [--watch] [--json]` | the serial ports with a dev board on them, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge), the USB serial number and any name from `espx boards name`; `--probe` adds `espflash board-info` per port, which resets each board; `--watch` keeps running and prints `attached`/`detached` as boards come and go |
 | `espx boards name <id-or-port> <name>` | name a physical board in `~/.espx/boards.toml` |
+| `espx context [--dir .] [--board B] [--json]` | what an agent needs to write firmware here: chip, board pins, bound board, esp-hal version and features, matching examples, attached boards. The same text `espx new` writes to `AGENTS.md` |
+| `espx mcp` | the Model Context Protocol server for AI agents, on stdio (see [AI agents over MCP](#ai-agents-over-mcp)) |
+| `espx mcp install --client claude-code\|claude-desktop\|cursor\|codex\|vscode [--print]` | add espx to an MCP client: prints the `claude mcp add` / `codex mcp add` command, or writes the client's config file |
 | `espx log [--json] [--tail N]` | the agent audit log, `~/.espx/agent.log`: every tool call an agent made, with its board, outcome and duration |
 | `espx info [--port P] [--json]` | `espflash board-info` |
 | `espx chips [--json]` | the chip table: id, name, architecture, Rust target, stable or preview |
@@ -282,6 +285,46 @@ object per line:
 `outcome` is `ok`, `denied` or `failed`, the last two with the error as
 `detail`. `espx log` prints it, `--tail N` the last N entries, `--json` as one
 JSON document.
+
+## AI agents over MCP
+
+`espx mcp` lets a coding agent build, flash and debug firmware on the board
+on your desk with nothing but espx: it serves the Model Context Protocol on
+stdio. Add it to your client once:
+
+```sh
+espx mcp install --client claude-code   # prints: claude mcp add espx -- /path/to/espx mcp
+espx mcp install --client cursor        # writes ~/.cursor/mcp.json
+espx mcp install --client vscode        # writes .vscode/mcp.json in this directory
+```
+
+`claude-desktop` and `codex` work the same way; `--print` shows the config
+instead of writing it.
+
+| Tools | |
+| --- | --- |
+| `doctor` `setup` `chips` `board_catalog` `devices` `board_info` | the toolchain, the chip and board tables, attached boards by id |
+| `project_new` `project_info` `deps` `examples_list` `example_read` `context` | create and describe a project; the examples come from the exact esp-hal release in Cargo.lock |
+| `build` `flash` `erase` `reset` `run` | compiler errors as diagnostics with file and line, the image size against the app partition; `run` is build, flash and watch the boot log with `expect` and `reject` patterns |
+| `monitor_start` `monitor_read` `monitor_write` `monitor_stop` | espx's board hub: since boot, filtered by level, module or regex, repeats collapsed, boot reasons named (a watchdog reset says so), panics and CPU exceptions with the source lines around each frame |
+| `job_status` `job_wait` `job_cancel` | long tools return `{job, state: "running"}` after `wait_s` (25 s) and keep going |
+
+Every tool carries `readOnlyHint`/`destructiveHint`, every result a short
+summary plus structured data, and cancelling a call stops its build.
+Resources: `espx://boards`, `espx://boards/{id}/log`,
+`espx://project/context`, `espx://catalog/{board}`, `espx://examples/{name}`.
+Prompts: `new-firmware`, `debug-crash`, `port-example`. An agent may only
+flash, reset or erase a board the project binds in `espx.toml` (see
+[Agents](#agents)), so create projects with `project_new {board_id}` or
+`espx new --board-id`, and every flash, reset and erase is leased under the
+client's name. When espx cannot get the bootloader to answer, even at 115200
+baud, the result says `needs_human` and what to ask for (hold BOOT and tap
+RESET, or replug). `monitor_start {replay}` plays a `monitor --record` file
+through the same tools, for debugging a crash you captured earlier.
+
+`espx new` writes `AGENTS.md` into every project: the espx loop, the
+board's pins, the esp-hal version and where the matching examples are, for
+agents that read it before they write code.
 
 ## Xtensa chips
 
