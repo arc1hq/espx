@@ -25,6 +25,10 @@ serial monitor (`core::monitor`): espx reads the port itself so the byte
 stream is data it owns (see "The owned monitor" below). Flashing and code
 generation stay upstream.
 
+Current work is planned in `ROADMAP.md`: the decisions, the four
+workstreams and the files each owns. Anything that touches the attached board
+runs under `scripts/with-board`, which serializes access across worktrees.
+
 ## Commands
 
 ```sh

@@ -1,0 +1,7 @@
+#!/bin/sh
+exec perl -MFcntl=:flock -e '
+  open(my $lock, ">>", "$ENV{HOME}/.espx-board.lock") or die "lock: $!\n";
+  flock($lock, LOCK_EX) or die "lock: $!\n";
+  system(@ARGV);
+  exit($? == -1 ? 127 : $? & 127 ? 128 + ($? & 127) : $? >> 8);
+' -- "$@"
