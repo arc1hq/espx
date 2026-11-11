@@ -15,6 +15,9 @@ pub fn run(
     extra: &[String],
 ) -> Result<(), Error> {
     let project = Project::open(&resolve_dir(dir))?;
+    if extra.is_empty() {
+        super::build::checked(&project, json, extra)?;
+    }
     let interactive = std::io::stdin().is_terminal();
     if !json && !watch.active() {
         step(&format!(

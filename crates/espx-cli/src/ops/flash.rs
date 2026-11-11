@@ -23,6 +23,9 @@ pub fn run(
     }
     let project = Project::open(&resolve_dir(dir))?;
     let baud = baud.or(ProjectConfig::load(&project.dir)?.baud());
+    if extra.is_empty() {
+        super::build::checked(&project, json, extra)?;
+    }
     let where_ = port.map_or_else(String::new, |p| format!(" to {p}"));
     step(&format!(
         "flashing {}{where_} (cargo espflash flash --release)",

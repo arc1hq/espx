@@ -483,6 +483,7 @@ dependencies = [
  "addr2line",
  "defmt-decoder",
  "dirs",
+ "object 0.40.0",
  "regex-lite",
  "schemars",
  "serde",

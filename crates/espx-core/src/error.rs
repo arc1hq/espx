@@ -92,7 +92,7 @@ pub enum Error {
     #[error("nothing selected. Pass --home, --xtensa, --targets, --shell, --self or --all, or -i to choose in a terminal.")]
     NothingSelected,
 
-    #[error("invalid --until pattern `{pattern}`: {message}")]
+    #[error("invalid pattern `{pattern}` (--until, --expect, --reject): {message}")]
     BadPattern { pattern: String, message: String },
 
     #[error("invalid --timeout `{0}`: use a number of seconds, or a number with s, m or h, like 30s or 2m")]
@@ -107,6 +107,15 @@ pub enum Error {
     #[error("the monitor exited before a line matched `{0}`")]
     MonitorClosed(String),
 
+    #[error("a line matched --reject `{pattern}`: {line}")]
+    Rejected { pattern: String, line: String },
+
+    #[error("{}", if *errors == 0 { format!("cargo build failed (exit code {code}); its output above says why") } else { format!("cargo build failed with {errors} error{}. Fix {} and build again.", if *errors == 1 { "" } else { "s" }, if *errors == 1 { "it" } else { "them" }) })]
+    BuildFailed { errors: usize, code: i32 },
+
+    #[error("the image is {flash} bytes and the app partition holds {partition}. Shrink the firmware (opt-level = \"z\", fewer features), or give it a bigger partition with `[flash] size` or a partition table in espflash.toml.")]
+    ImageTooLarge { flash: u64, partition: u64 },
+
     #[error("{port} is leased by {client}. Wait for it to be released, or pick another port from `devices`.")]
     PortLeased { port: String, client: String },
 
@@ -116,7 +125,7 @@ pub enum Error {
     #[error("{}", if ports.is_empty() { "no board found. Connect one, or pass --port.".to_string() } else { format!("several boards are connected ({}). Pass --port, or pin one in espflash_ports.toml.", ports.join(", ")) })]
     PortRequired { ports: Vec<String> },
 
-    #[error("arguments after -- are for espflash monitor, which --until, --timeout, --json and --record do not run: espx reads the port itself. Drop them, or drop those flags.")]
+    #[error("arguments after -- are for espflash monitor, which --until, --expect, --reject, --timeout, --json and --record do not run: espx reads the port itself. Drop them, or drop those flags.")]
     MonitorExtraArgs,
 
     #[error("could not read the recording {path}: {detail}")]
@@ -175,6 +184,9 @@ pub enum ErrorCode {
     BadDuration,
     Timeout,
     MonitorClosed,
+    Rejected,
+    BuildFailed,
+    ImageTooLarge,
     PortLeased,
     SocketBusy,
     PortRequired,
@@ -227,6 +239,9 @@ impl Error {
             Error::BadDuration(..) => ErrorCode::BadDuration,
             Error::Timeout { .. } => ErrorCode::Timeout,
             Error::MonitorClosed(..) => ErrorCode::MonitorClosed,
+            Error::Rejected { .. } => ErrorCode::Rejected,
+            Error::BuildFailed { .. } => ErrorCode::BuildFailed,
+            Error::ImageTooLarge { .. } => ErrorCode::ImageTooLarge,
             Error::PortLeased { .. } => ErrorCode::PortLeased,
             Error::SocketBusy(..) => ErrorCode::SocketBusy,
             Error::PortRequired { .. } => ErrorCode::PortRequired,
@@ -278,6 +293,30 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&xtensa).unwrap()["code"],
             "xtensa_toolchain_missing"
+        );
+        assert_eq!(
+            Error::BuildFailed {
+                errors: 1,
+                code: 101
+            }
+            .to_string(),
+            "cargo build failed with 1 error. Fix it and build again."
+        );
+        assert_eq!(
+            Error::BuildFailed {
+                errors: 0,
+                code: 101
+            }
+            .to_string(),
+            "cargo build failed (exit code 101); its output above says why"
+        );
+        assert_eq!(
+            serde_json::to_value(Error::ImageTooLarge {
+                flash: 2,
+                partition: 1
+            })
+            .unwrap()["code"],
+            "image_too_large"
         );
         let report: ErrorReport =
             serde_json::from_str(r#"{"code":"timeout","message":"timed out after 30s"}"#).unwrap();

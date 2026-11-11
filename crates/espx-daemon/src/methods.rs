@@ -198,7 +198,15 @@ fn build(call: &Call) -> Result<Value, Fail> {
     let params: BuildParams = call.params()?;
     let project = Project::open(&resolve_dir(&params.dir))?;
     let mut on_line = call.lines();
-    cargo::build(&project, &params.extra, Sink::Lines(&mut on_line))?;
+    cargo::build(
+        &project,
+        &params.extra,
+        false,
+        Sink::Lines(&mut on_line),
+        &mut |event| {
+            let _ = call.client.notify(call.id, event);
+        },
+    )?;
     json(&project)
 }
 

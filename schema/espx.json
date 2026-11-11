@@ -331,6 +331,20 @@
       ],
       "type": "object"
     },
+    "BootReason": {
+      "enum": [
+        "power_on",
+        "software",
+        "watchdog",
+        "brownout",
+        "panic",
+        "deep_sleep",
+        "external",
+        "usb",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "BuildParams": {
       "additionalProperties": false,
       "properties": {
@@ -526,6 +540,55 @@
       },
       "type": "object"
     },
+    "Diagnostic": {
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "rendered": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "level",
+        "message"
+      ],
+      "type": "object"
+    },
     "DirParams": {
       "additionalProperties": false,
       "properties": {
@@ -568,6 +631,9 @@
         "bad_duration",
         "timeout",
         "monitor_closed",
+        "rejected",
+        "build_failed",
+        "image_too_large",
         "port_leased",
         "socket_busy",
         "port_required",
@@ -702,6 +768,129 @@
           "required": [
             "event",
             "hex"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "code": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "boot",
+              "type": "string"
+            },
+            "raw": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "exception",
+              "type": "string"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "properties": {
+            "event": {
+              "const": "diagnostic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "properties": {
+            "event": {
+              "const": "size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "expected",
+              "type": "string"
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "rejected",
+              "type": "string"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
           ],
           "type": "object"
         },
@@ -1121,6 +1310,129 @@
         },
         {
           "properties": {
+            "code": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "boot",
+              "type": "string"
+            },
+            "raw": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "exception",
+              "type": "string"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "properties": {
+            "event": {
+              "const": "diagnostic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "properties": {
+            "event": {
+              "const": "size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "expected",
+              "type": "string"
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "rejected",
+              "type": "string"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "event": {
               "const": "matched",
               "type": "string"
@@ -1498,6 +1810,33 @@
       ],
       "type": "object"
     },
+    "Size": {
+      "properties": {
+        "app_partition": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "flash": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ram": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "flash",
+        "ram"
+      ],
+      "type": "object"
+    },
     "Stamped": {
       "oneOf": [
         {
@@ -1602,6 +1941,129 @@
           "required": [
             "event",
             "hex"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "code": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "boot",
+              "type": "string"
+            },
+            "raw": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "exception",
+              "type": "string"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "properties": {
+            "event": {
+              "const": "diagnostic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "properties": {
+            "event": {
+              "const": "size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "expected",
+              "type": "string"
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "rejected",
+              "type": "string"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
           ],
           "type": "object"
         },

@@ -13,33 +13,49 @@ pub type EventSink<'a> = &'a mut dyn FnMut(&Event) -> Result<(), Error>;
 
 #[derive(Debug, Default)]
 pub struct Watch {
-    pub until: Option<Regex>,
+    pub expect: Vec<Regex>,
+    pub reject: Vec<Regex>,
     pub timeout: Option<Duration>,
     pub cancel: Option<Arc<AtomicBool>>,
 }
 
+fn compile(pattern: &str) -> Result<Regex, Error> {
+    Regex::new(pattern).map_err(|e| Error::BadPattern {
+        pattern: pattern.to_string(),
+        message: e.to_string(),
+    })
+}
+
 impl Watch {
     pub fn new(until: Option<&str>, timeout: Option<&str>) -> Result<Watch, Error> {
-        let until = until
-            .map(|pattern| {
-                Regex::new(pattern).map_err(|e| Error::BadPattern {
-                    pattern: pattern.to_string(),
-                    message: e.to_string(),
-                })
-            })
-            .transpose()?;
+        let expect: Vec<String> = until.map(str::to_string).into_iter().collect();
+        Watch::script(&expect, &[], timeout)
+    }
+
+    pub fn script(
+        expect: &[String],
+        reject: &[String],
+        timeout: Option<&str>,
+    ) -> Result<Watch, Error> {
         let timeout = timeout
             .map(|text| parse_duration(text).ok_or_else(|| Error::BadDuration(text.to_string())))
             .transpose()?;
         Ok(Watch {
-            until,
+            expect: expect
+                .iter()
+                .map(|p| compile(p))
+                .collect::<Result<_, _>>()?,
+            reject: reject
+                .iter()
+                .map(|p| compile(p))
+                .collect::<Result<_, _>>()?,
             timeout,
             cancel: None,
         })
     }
 
     pub fn active(&self) -> bool {
-        self.until.is_some() || self.timeout.is_some()
+        !self.expect.is_empty() || !self.reject.is_empty() || self.timeout.is_some()
     }
 
     pub fn cancelled(&self) -> bool {
@@ -49,9 +65,20 @@ impl Watch {
     }
 
     pub fn describe(&self) -> String {
+        let quoted = |list: &[Regex], joiner: &str| {
+            list.iter()
+                .map(|re| format!("`{}`", re.as_str()))
+                .collect::<Vec<_>>()
+                .join(joiner)
+        };
         let mut parts = Vec::new();
-        if let Some(until) = &self.until {
-            parts.push(format!("until `{}`", until.as_str()));
+        match self.expect.len() {
+            0 => {}
+            1 => parts.push(format!("until {}", quoted(&self.expect, ""))),
+            _ => parts.push(format!("expecting {}", quoted(&self.expect, " then "))),
+        }
+        if !self.reject.is_empty() {
+            parts.push(format!("rejecting {}", quoted(&self.reject, ", ")));
         }
         if let Some(timeout) = self.timeout {
             parts.push(format!("for at most {}", describe_duration(timeout)));
@@ -109,6 +136,8 @@ pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event
     let started = Instant::now();
     let deadline = watch.timeout.map(|timeout| started + timeout);
     let tick = Duration::from_millis(200);
+    let mut next = 0;
+    let pending = |next: usize| watch.expect.get(next).map(|re| re.as_str().to_string());
     loop {
         if watch.cancelled() {
             let _ = session.stop();
@@ -126,11 +155,29 @@ pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event
                 let Event::Line { text, .. } = &event else {
                     continue;
                 };
-                if let Some(until) = watch.until.as_ref().filter(|re| re.is_match(text)) {
+                if let Some(reject) = watch.reject.iter().find(|re| re.is_match(text)) {
                     let _ = session.stop();
-                    let matched = Event::Matched {
-                        pattern: until.as_str().to_string(),
-                    };
+                    let pattern = reject.as_str().to_string();
+                    sink(&Event::Rejected {
+                        pattern: pattern.clone(),
+                    })?;
+                    return Err(Error::Rejected {
+                        pattern,
+                        line: text.clone(),
+                    });
+                }
+                let Some(expect) = watch.expect.get(next).filter(|re| re.is_match(text)) else {
+                    continue;
+                };
+                let pattern = expect.as_str().to_string();
+                sink(&Event::Expected {
+                    pattern: pattern.clone(),
+                    index: next,
+                })?;
+                next += 1;
+                if next == watch.expect.len() {
+                    let _ = session.stop();
+                    let matched = Event::Matched { pattern };
                     sink(&matched)?;
                     return Ok(matched);
                 }
@@ -144,14 +191,14 @@ pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event
                     })?;
                     return Err(Error::Timeout {
                         after: describe_duration(watch.timeout.unwrap_or(after)),
-                        pattern: watch.until.as_ref().map(|re| re.as_str().to_string()),
+                        pattern: pending(next),
                     });
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 session.finish()?;
-                if let Some(until) = &watch.until {
-                    return Err(Error::MonitorClosed(until.as_str().to_string()));
+                if let Some(pattern) = pending(next) {
+                    return Err(Error::MonitorClosed(pattern));
                 }
                 sink(&Event::Done)?;
                 return Ok(Event::Done);
@@ -239,6 +286,103 @@ mod tests {
         assert_eq!(seen.first(), Some(&Event::Reset));
     }
 
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn expectations_match_in_order() {
+        let watch = Watch::script(
+            &strings(&["ESP-ROM", "boot: Loaded app", "Hello world!"]),
+            &[],
+            Some("10s"),
+        )
+        .unwrap();
+        assert_eq!(
+            watch.describe(),
+            "expecting `ESP-ROM` then `boot: Loaded app` then `Hello world!` for at most 10s"
+        );
+        let mut seen = Vec::new();
+        let ended = observe(replay(), &watch, &mut |event| {
+            seen.push(event.clone());
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(&ended, Event::Matched { pattern } if pattern == "Hello world!"));
+        let expected: Vec<(String, usize)> = seen
+            .iter()
+            .filter_map(|e| match e {
+                Event::Expected { pattern, index } => Some((pattern.clone(), *index)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            expected,
+            [
+                ("ESP-ROM".to_string(), 0),
+                ("boot: Loaded app".to_string(), 1),
+                ("Hello world!".to_string(), 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_expectation_out_of_order_never_matches() {
+        let watch = Watch::script(&strings(&["Hello world!", "ESP-ROM"]), &[], None).unwrap();
+        assert!(matches!(
+            observe(replay(), &watch, &mut |_| Ok(())),
+            Err(Error::MonitorClosed(pattern)) if pattern == "ESP-ROM"
+        ));
+    }
+
+    #[test]
+    fn a_rejected_line_fails_at_once() {
+        let watch = Watch::script(
+            &strings(&["Hello world!"]),
+            &strings(&["boot: ESP-IDF"]),
+            None,
+        )
+        .unwrap();
+        assert!(watch.active());
+        assert_eq!(
+            watch.describe(),
+            "until `Hello world!` rejecting `boot: ESP-IDF`"
+        );
+        let mut seen = Vec::new();
+        let result = observe(replay(), &watch, &mut |event| {
+            seen.push(event.clone());
+            Ok(())
+        });
+        let Err(Error::Rejected { pattern, line }) = result else {
+            panic!("not rejected: {result:?}");
+        };
+        assert_eq!(pattern, "boot: ESP-IDF");
+        assert!(line.contains("2nd stage bootloader"));
+        assert!(
+            matches!(seen.last(), Some(Event::Rejected { pattern }) if pattern == "boot: ESP-IDF")
+        );
+        assert!(!seen.iter().any(|e| matches!(e, Event::Expected { .. })));
+        assert!(Watch::script(&[], &strings(&["x"]), None).unwrap().active());
+        assert!(matches!(
+            Watch::script(&[], &strings(&["("]), None),
+            Err(Error::BadPattern { .. })
+        ));
+    }
+
+    #[test]
+    fn a_watchdog_reset_can_be_rejected() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/recording-c6-watchdog.jsonl");
+        let watch =
+            Watch::script(&strings(&["never printed"]), &strings(&[r"rst:0x7 "]), None).unwrap();
+        let result = observe(monitor::replay(&path, true).unwrap(), &watch, &mut |_| {
+            Ok(())
+        });
+        assert!(
+            matches!(result, Err(Error::Rejected { line, .. }) if line.starts_with("rst:0x7 (TG0_WDT_HPSYS)"))
+        );
+    }
+
     #[test]
     fn a_failing_sink_stops_the_monitor() {
         let watch = Watch::new(None, Some("10s")).unwrap();
@@ -274,9 +418,9 @@ mod tests {
     #[test]
     fn the_deadline_stops_a_quiet_session() {
         let watch = Watch {
-            until: Some(Regex::new("x").unwrap()),
+            expect: vec![Regex::new("x").unwrap()],
             timeout: Some(Duration::from_millis(300)),
-            cancel: None,
+            ..Watch::default()
         };
         let (dir, session) = slow("deadline", 30_000);
         let started = Instant::now();
