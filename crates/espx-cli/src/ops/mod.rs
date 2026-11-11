@@ -1,3 +1,4 @@
+pub mod boards;
 pub mod build;
 pub mod clean;
 pub mod devices;
@@ -7,6 +8,7 @@ pub mod erase;
 pub mod flash;
 pub mod grounding;
 pub mod info;
+pub mod log;
 pub mod monitor;
 pub mod new;
 pub mod replay;

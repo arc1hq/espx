@@ -31,6 +31,14 @@ pub fn update_cache() -> PathBuf {
     home().join("update-check")
 }
 
+pub fn boards_file() -> PathBuf {
+    home().join("boards.toml")
+}
+
+pub fn agent_log() -> PathBuf {
+    home().join("agent.log")
+}
+
 pub fn socket() -> PathBuf {
     home().join("espx.sock")
 }
@@ -50,6 +58,8 @@ mod tests {
         assert!(export_file().starts_with(home()));
         assert!(update_cache().starts_with(home()));
         assert!(socket().starts_with(home()));
+        assert!(boards_file().starts_with(home()));
+        assert!(agent_log().starts_with(home()));
         assert!(home().ends_with(".espx") || std::env::var_os("ESPX_HOME").is_some());
     }
 }

@@ -185,6 +185,7 @@ fn new_project(call: &Call) -> Result<Value, Fail> {
             name: &params.name,
             dir: &directory,
             port: params.port.as_deref(),
+            board_id: None,
             options: &params.options,
             interactive: false,
         },

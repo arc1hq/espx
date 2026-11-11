@@ -1,5 +1,7 @@
 use colored::Colorize;
+use espx_core::audit::{self, Outcome};
 use espx_core::chips::Chip;
+use espx_core::config::{self, Named, Names};
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{BoardInfo, Device, Port, Usb};
 use espx_core::event::{Event, Frame, Level};
@@ -117,7 +119,7 @@ pub fn print_chips(chips: &[Chip]) {
     }
 }
 
-pub fn print_ports(ports: &[Port]) {
+pub fn print_ports(ports: &[Port], names: &Names) {
     if ports.is_empty() {
         println!(
             "No boards found. Connect one, or run `espx devices --all` to list every serial port."
@@ -130,17 +132,18 @@ pub fn print_ports(ports: &[Port]) {
             "{:<40} {:<14} {}",
             port.path.bold(),
             usb.cyan(),
-            port.board_id
-                .as_deref()
-                .unwrap_or(&port.description)
-                .dimmed()
+            named(
+                port,
+                names,
+                port.board_id.as_deref().unwrap_or(&port.description)
+            )
         );
     }
 }
 
-pub fn print_devices(devices: &[Device]) {
+pub fn print_devices(devices: &[Device], names: &Names) {
     if devices.is_empty() {
-        print_ports(&[]);
+        print_ports(&[], names);
         return;
     }
     for device in devices {
@@ -152,20 +155,79 @@ pub fn print_devices(devices: &[Device]) {
                 port.path.bold(),
                 info.chip.cyan(),
                 usb.dimmed(),
-                port.board_id
-                    .as_deref()
-                    .unwrap_or(&port.description)
-                    .dimmed()
+                named(
+                    port,
+                    names,
+                    port.board_id.as_deref().unwrap_or(&port.description)
+                )
             ),
             (None, error) => println!(
                 "{:<40} {:<10} {:<14} {}",
                 port.path.bold(),
                 "unknown".yellow(),
                 usb.dimmed(),
-                error.as_deref().unwrap_or(&port.description).dimmed()
+                named(port, names, error.as_deref().unwrap_or(&port.description))
             ),
         }
     }
+}
+
+fn named(port: &Port, names: &Names, rest: &str) -> String {
+    match names.name_of(&config::board_id(port)) {
+        Some(name) => format!("{} {}", name.green().bold(), rest.dimmed()),
+        None => rest.dimmed().to_string(),
+    }
+}
+
+pub fn print_named(named: &Named) {
+    ok(&format!("{} is now {}", named.id, named.name.bold()));
+}
+
+pub fn print_log(entries: &[audit::Entry]) {
+    if entries.is_empty() {
+        println!("No agent activity yet. Entries appear here when an agent calls espx through `espx mcp`.");
+        return;
+    }
+    for entry in entries {
+        let outcome = match &entry.outcome {
+            Outcome::Ok => "ok".green(),
+            Outcome::Denied(_) => "denied".yellow(),
+            Outcome::Failed(_) => "failed".red(),
+        };
+        println!(
+            "{} {:<14} {:<14} {:<7} {:>7} {}",
+            utc(entry.ts).dimmed(),
+            entry.client,
+            entry.tool.bold(),
+            outcome,
+            format!("{}ms", entry.ms).dimmed(),
+            entry.board.as_deref().unwrap_or("").cyan()
+        );
+        if let Outcome::Denied(report) | Outcome::Failed(report) = &entry.outcome {
+            println!("    {}", report.message.dimmed());
+        }
+    }
+}
+
+fn utc(ms: u64) -> String {
+    let secs = ms / 1000;
+    let days = i64::try_from(secs / 86_400).unwrap_or_default();
+    let time = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}Z",
+        time / 3600,
+        time % 3600 / 60,
+        time % 60
+    )
 }
 
 pub fn print_board_info(port: Option<&str>, info: &BoardInfo) {
@@ -318,4 +380,16 @@ pub fn print_deps(deps: &[espx_core::deps::Dependency]) {
 }
 pub fn print_source(source: &str) {
     print!("{source}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamps_print_as_utc() {
+        assert_eq!(utc(0), "1970-01-01 00:00:00Z");
+        assert_eq!(utc(951_782_400_000), "2000-02-29 00:00:00Z");
+        assert_eq!(utc(1_762_862_645_123), "2025-11-11 12:04:05Z");
+    }
 }

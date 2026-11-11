@@ -3,7 +3,7 @@ mod ops;
 mod output;
 
 use clap::Parser;
-use cli::{Cli, Command};
+use cli::{BoardsAction, Cli, Command};
 use colored::Colorize;
 use espx_core::uninstall;
 use espx_core::watch::Watch;
@@ -45,17 +45,19 @@ fn run(command: Command) -> Result<(), Error> {
             board,
             dir,
             port,
+            board_id,
             options,
             interactive,
-        } => ops::new::run(
-            &name,
-            chip.as_deref(),
-            board.as_deref(),
-            &dir,
-            port.as_deref(),
-            &options,
+        } => ops::new::run(&ops::new::Args {
+            name: &name,
+            chip: chip.as_deref(),
+            board: board.as_deref(),
+            dir: &dir,
+            port: port.as_deref(),
+            board_id: board_id.as_deref(),
+            options: &options,
             interactive,
-        ),
+        }),
         Command::Build { dir, json, extra } => ops::build::run(&dir, json, &extra),
         Command::Flash {
             dir,
@@ -134,10 +136,15 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             }
             Ok(())
         }
-        Command::Boards { json } => {
+        Command::Boards {
+            action: Some(BoardsAction::Name { board, name }),
+            ..
+        } => ops::boards::name(&board, &name),
+        Command::Boards { json, action: None } => {
             ops::grounding::boards(json);
             Ok(())
         }
+        Command::Log { json, tail } => ops::log::run(json, tail),
         Command::Board { id, json } => ops::grounding::board(&id, json),
         Command::Deps { dir, json } => ops::grounding::deps(&dir, json),
         Command::Examples { dir, name } => ops::grounding::examples(&dir, name.as_deref()),

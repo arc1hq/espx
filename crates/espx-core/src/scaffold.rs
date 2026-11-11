@@ -1,5 +1,6 @@
 use crate::boards::{self, Board};
 use crate::chips::{Arch, Chip};
+use crate::config::ProjectConfig;
 use crate::error::Error;
 use crate::exec::Sink;
 use crate::rustup;
@@ -17,6 +18,7 @@ pub struct NewProject<'a> {
     pub name: &'a str,
     pub dir: &'a Path,
     pub port: Option<&'a str>,
+    pub board_id: Option<&'a str>,
     pub options: &'a [String],
     pub interactive: bool,
 }
@@ -44,6 +46,12 @@ pub fn create(target: Target, new: &NewProject, sink: Sink) -> Result<PathBuf, E
     )?;
     let project = new.dir.join(new.name);
     finish(&project, new.name, target, new.port)?;
+    if let Some(id) = new.board_id {
+        write(
+            &ProjectConfig::path(&project),
+            &ProjectConfig::bound_to(id).text(),
+        )?;
+    }
     Ok(project)
 }
 

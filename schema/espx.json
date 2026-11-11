@@ -1,5 +1,58 @@
 {
   "$defs": {
+    "AgentAction": {
+      "enum": [
+        "flash",
+        "erase",
+        "reset"
+      ],
+      "type": "string"
+    },
+    "AgentConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "boards": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "erase": {
+          "default": false,
+          "type": "boolean"
+        },
+        "flash": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "AgentPolicy": {
+      "properties": {
+        "boards": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "erase": {
+          "type": "boolean"
+        },
+        "flash": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "boards",
+        "flash",
+        "erase"
+      ],
+      "type": "object"
+    },
     "Arch": {
       "enum": [
         "xtensa",
@@ -31,6 +84,88 @@
         "file",
         "url",
         "sha256"
+      ],
+      "type": "object"
+    },
+    "AuditEntry": {
+      "oneOf": [
+        {
+          "properties": {
+            "outcome": {
+              "const": "ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "$ref": "#/$defs/ErrorReport"
+            },
+            "outcome": {
+              "const": "denied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "$ref": "#/$defs/ErrorReport"
+            },
+            "outcome": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "detail"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "args": {
+          "default": null
+        },
+        "board": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client": {
+          "type": "string"
+        },
+        "ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "ts": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ts",
+        "client",
+        "tool",
+        "ms"
       ],
       "type": "object"
     },
@@ -98,6 +233,26 @@
       ],
       "type": "object"
     },
+    "BoardBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "baud": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "BoardInfo": {
       "properties": {
         "chip": {
@@ -148,6 +303,31 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "BoardTarget": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": "string"
+        },
+        "selected_by": {
+          "$ref": "#/$defs/Selection"
+        }
+      },
+      "required": [
+        "id",
+        "port",
+        "selected_by"
       ],
       "type": "object"
     },
@@ -393,6 +573,11 @@
         "port_required",
         "monitor_extra_args",
         "recording",
+        "config",
+        "board_not_attached",
+        "bad_board_name",
+        "name_taken",
+        "policy_denied",
         "interrupted",
         "io"
       ],
@@ -768,6 +953,21 @@
       ],
       "type": "object"
     },
+    "Named": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "NewParams": {
       "additionalProperties": false,
       "properties": {
@@ -1083,6 +1283,32 @@
       ],
       "type": "object"
     },
+    "ProjectConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Release": {
       "properties": {
         "artifact": {
@@ -1247,6 +1473,15 @@
         "port"
       ],
       "type": "object"
+    },
+    "Selection": {
+      "enum": [
+        "flag",
+        "name",
+        "project",
+        "single"
+      ],
+      "type": "string"
     },
     "Session": {
       "properties": {
