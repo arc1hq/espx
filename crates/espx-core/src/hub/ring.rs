@@ -80,14 +80,15 @@ impl Filter {
         else {
             return true;
         };
-        self.min_level
-            .is_none_or(|min| level.is_none_or(|level| level >= min))
-            && self.module.as_deref().is_none_or(|wanted| {
-                module
-                    .as_deref()
-                    .is_some_and(|module| module.starts_with(wanted))
-            })
-            && self.pattern.as_ref().is_none_or(|re| re.is_match(text))
+        self.min_level.is_none_or(|min| {
+            level
+                .or_else(|| Level::of_text(text))
+                .is_none_or(|level| level >= min)
+        }) && self.module.as_deref().is_none_or(|wanted| {
+            module
+                .as_deref()
+                .is_some_and(|module| module.starts_with(wanted))
+        }) && self.pattern.as_ref().is_none_or(|re| re.is_match(text))
     }
 }
 

@@ -439,7 +439,11 @@ fn a_flash_in_the_middle_pauses_flashes_and_reconnects() {
         hub.flash(&board, &project(), FlashOptions::default(), &mut |_| {}),
         Err(Error::BoardLeased { holder, .. }) if holder == "agent"
     ));
-    assert!(matches!(hub.reset(&board), Err(Error::BoardLeased { .. })));
+    assert!(matches!(
+        hub.reset(&board, None),
+        Err(Error::BoardLeased { .. })
+    ));
+    hub.reset(&board, Some("agent")).unwrap();
     assert_eq!(hub.boards()[0].lease.as_deref(), Some("agent"));
     hub.flash(
         &board,
@@ -453,8 +457,34 @@ fn a_flash_in_the_middle_pauses_flashes_and_reconnects() {
     .unwrap();
     assert!(hub.release(&board, "someone").is_err());
     hub.release(&board, "agent").unwrap();
-    hub.reset(&board).unwrap();
+    hub.reset(&board, None).unwrap();
     assert_eq!(hub.boards()[0].lease, None);
+}
+
+#[test]
+fn borrowing_the_port_pauses_the_session_and_brings_it_back_at_boot() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let session = hub.attach(&board, options(None)).unwrap();
+    let mut cursor = Cursor::START;
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    let path = hub
+        .borrow(&board, Some("agent"), |port| Ok(port.path.clone()))
+        .unwrap();
+    assert_eq!(path, PATH);
+    let seen = until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    assert!(seen.contains(&Event::Reset));
+    assert_eq!(hub.boards()[0].lease, None);
+    hub.lease(&board, "other").unwrap();
+    assert!(matches!(
+        hub.borrow(&board, Some("agent"), |_| Ok(())),
+        Err(Error::BoardLeased { .. })
+    ));
+    let failed: Result<(), Error> = hub.borrow(&board, Some("other"), |_| {
+        Err(Error::CommandFailed("x".into()))
+    });
+    assert!(matches!(failed, Err(Error::CommandFailed(_))));
 }
 
 #[test]
@@ -507,7 +537,7 @@ fn a_missing_board_keeps_its_session_and_refuses_writes_and_resets() {
         Err(Error::BoardUnreachable { .. })
     ));
     assert!(matches!(
-        hub.reset(&board),
+        hub.reset(&board, None),
         Err(Error::BoardUnreachable { .. })
     ));
     let state = hub.boards();

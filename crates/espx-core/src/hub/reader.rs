@@ -32,7 +32,7 @@ pub enum Command {
     Write(Vec<u8>, Sender<Result<(), Error>>),
     Reset(Sender<Result<(), Error>>),
     Release(Sender<()>),
-    Reacquire(Decoding, Sender<Result<(), Error>>),
+    Reacquire(Option<Decoding>, Sender<Result<(), Error>>),
 }
 
 struct Waiter {
@@ -143,7 +143,9 @@ impl Reader {
                 let _ = reply.send(());
             }
             Command::Reacquire(decoding, reply) => {
-                self.decoding = decoding;
+                if let Some(decoding) = decoding {
+                    self.decoding = decoding;
+                }
                 live.decoder = self.decoding.decoder(&mut live.out);
                 live.released = false;
                 live.waiter = Some(Waiter {
