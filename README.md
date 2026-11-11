@@ -67,11 +67,11 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | --- | --- |
 | `espx setup [--chip <list>\|all] [--shell]` | fetch the tools, `rustup component add rust-src`, `rustup target add` for the chips' RISC-V triples, `espup install` for Xtensa chips. Idempotent; the default chip set is every RISC-V chip |
 | `espx new <name> [--chip esp32c6] [--dir .] [--port P] [--board-id ID] [-o <opt>]... [-i]` | `esp-generate --headless -o log`, plus `espflash_ports.toml` when `--port` is given, `espx.toml` binding the project to a board when `--board-id` is, and a README. `-o` passes esp-generate options through (`wifi`, `embassy`, `alloc`, `defmt`, `probe-rs`, ...); `-o defmt` replaces `log`. `-i` opens esp-generate's terminal UI instead |
-| `espx build [--dir .] [--json] [-- <cargo args>]` | `cargo build --release` |
+| `espx build [--dir .] [--json] [-- <cargo args>]` | `cargo build --release --message-format=json…`: cargo's own output as usual, then the image and RAM size; fails when the image does not fit the app partition |
 | `espx flash [--dir .] [--port P] [--baud B] [--monitor] [-i] [--json] [-- <args>]` | `cargo espflash flash --release`; `-i` lets espflash ask which board when several are connected |
-| `espx run [--dir .] [--port P] [--until RE] [--timeout D] [--json] [-- <args>]` | `cargo espflash flash --release --monitor`; with `--until`, `--timeout` or `--json`, flash first and then read the port with espx's own monitor |
-| `espx monitor [--dir .] [--port P] [--baud B] [--until RE] [--timeout D] [--json] [--record PATH] [-- <args>]` | in a terminal, `espflash monitor` with `--elf` and `--log-format defmt` as the project calls for. With `--until`, `--timeout`, `--json` or `--record`, espx reads the port itself: resets the board, decodes defmt frames against the release binary, resolves esp-backtrace panics, and records. Works outside a project |
-| `espx replay <PATH> [--fast] [--until RE] [--timeout D] [--json]` | play a recording back with its original timing (`--fast` to skip the waits); the same events, exit codes and flags as `monitor` |
+| `espx run [--dir .] [--port P] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [-- <args>]` | `cargo espflash flash --release --monitor`; with `--until`, `--expect`, `--reject`, `--timeout` or `--json`, flash first and then read the port with espx's own monitor |
+| `espx monitor [--dir .] [--port P] [--baud B] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json] [--record PATH] [-- <args>]` | in a terminal, `espflash monitor` with `--elf` and `--log-format defmt` as the project calls for. With `--until`, `--expect`, `--reject`, `--timeout`, `--json` or `--record`, espx reads the port itself: resets the board, reports why it booted, decodes defmt frames against the release binary, resolves esp-backtrace panics and CPU exceptions, and records. Works outside a project |
+| `espx replay <PATH> [--fast] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json]` | play a recording back with its original timing (`--fast` to skip the waits); the same events, exit codes and flags as `monitor` |
 | `espx erase [--port P]` | `espflash erase-flash` |
 | `espx clean [--dir .]` | `cargo clean` |
 | `espx devices [--all] [--probe] [--json]` | `espflash list-ports`, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge) and any name from `espx boards name`; `--probe` adds `board-info` per port, which resets each board |
@@ -111,14 +111,21 @@ things make the loop closable without a human watching the monitor:
 
 ```sh
 espx run --until 'ready|panicked' --timeout 2m   # flash, then wait for a line
+espx run --expect 'wifi up' --expect 'ready' --reject 'PANIC|rst:0x7' --timeout 1m
 espx monitor --json --timeout 10s                # one JSON event per line
 espx build -- --features wifi                    # anything after -- goes to cargo
 ```
 
 `--until` is a regex tested against each monitor line; the first match exits
-`0`. `--timeout` takes `30s`, `2m` or `1h` and exits `124` when it runs out
-(the coreutils convention), with the output up to that point still printed.
-Both work on `run`, `monitor` and `replay`. With either flag, or with
+`0`. `--expect` (repeatable) is an ordered script: each regex must match a
+line after the one the previous regex matched, every match is an `expected`
+event with its index, and the last one exits `0` like `--until` (which is a
+one-pattern `--expect`, appended after any `--expect`s). `--reject`
+(repeatable) fails at once on any line it matches, with a `rejected` event
+and exit `1`. `--timeout` takes `30s`, `2m` or `1h` and exits `124` when it
+runs out (the coreutils convention), with the output up to that point still
+printed. All of them work on `run`, `monitor` and `replay`. With any of those
+flags, or with
 `--json` or `--record`, espx reads the serial port itself instead of running
 `espflash monitor`: `run` flashes first and then opens the port, so the clock
 starts when the board boots, not when the build does.
@@ -127,8 +134,14 @@ That owned monitor resets the board on open (an `event: reset`), turns bytes
 into `line` events, and when the project has a release binary it decodes
 defmt frames (`level`, `module` and `location` on the line) and resolves
 esp-backtrace panics into a `panic` event with a message and one frame per
-address (function, file, line). Without the binary the bytes pass through
-unchanged and a `warning` event says so once. `--record PATH` writes every
+address (function, file, line). A CPU exception (a load from an invalid
+address, an illegal instruction) is an `exception` event instead, with its
+`kind`, the faulting `address` and the faulting instruction as the first
+frame. Every ROM banner (`rst:0x15 (USB_UART_HPSYS),boot:…`) becomes a `boot`
+event whose `reason` is `power_on`, `software`, `watchdog`, `brownout`,
+`panic` (a software reset right after a panic or exception), `deep_sleep`,
+`external`, `usb` or `unknown`, with the ROM's `code`. Without the binary the
+bytes pass through unchanged and a `warning` event says so once. `--record PATH` writes every
 event plus the raw bytes (`event: bytes`, hex) to a newline-delimited JSON
 file, which `espx replay PATH` plays back through the same code path with
 the original timing, so a recording is a bug report, a test fixture and a
@@ -137,7 +150,12 @@ demo in one file.
 `--json` puts one JSON document on stdout for `devices`, `info`, `chips` and
 `doctor`, and newline-delimited events for `build`, `flash`, `run`,
 `monitor` and `replay`: `{"ts":1789180727730,"event":"line","text":"..."}` per
-monitor line, then `matched`, `timeout` or `done`. `ts` is host milliseconds
+monitor line, then `matched`, `rejected`, `timeout` or `done`. `build` (and
+the build step of `flash` and `run`) emits a `diagnostic` per compiler message
+(`level`, `code`, `message`, `file`, `line`, `column`, and cargo's `rendered`
+text) and a `size` event (`flash` bytes in the image, static `ram`,
+`app_partition`) when it succeeds. Without `--json` the rendered diagnostics
+print exactly as cargo would. `ts` is host milliseconds
 since the epoch. Progress and warnings stay on stderr either way, and child
 processes never get stdout in `--json` mode, so stdout parses line by line.
 
@@ -145,7 +163,10 @@ Everything after `--` on `build`, `flash`, `run` and `monitor` is appended to
 the underlying tool's command line unchanged (`espx flash -- --erase-parts
 otadata`). espx validates none of it; cargo or espflash reports mistakes.
 The owned monitor runs no espflash, so `monitor -- <args>` together with
-`--until`, `--timeout`, `--json` or `--record` is an error.
+`--until`, `--expect`, `--reject`, `--timeout`, `--json` or `--record` is an
+error. `flash` and `run` build through espx first (so diagnostics and the
+partition check apply) only when nothing follows `--`; with extra arguments
+`cargo espflash` builds on its own and espflash does its own size check.
 
 ## Daemon
 
@@ -363,7 +384,8 @@ esp-generate supports it.
 
 ## Exit codes
 
-`0` on success, including a `--until` match. `124` when `--timeout` runs out.
+`0` on success, including a `--until` or final `--expect` match. `124` when
+`--timeout` runs out.
 `130` when a child process was interrupted, usually your `Ctrl+C` reaching
 cargo or espflash. `1` for any other failure, with one `error:` line on stderr
 that says what to do next.

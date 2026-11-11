@@ -93,15 +93,17 @@ crates/espx-core/
     lease.rs       Lease (wire) and Leases, the daemon's port table
     tools.rs       Tool enum, versions, install, esp-generate and espup calls
     rustup.rs      toolchain/target/component lists, add, version parsers
-    cargo.rs       Project (open, chip, release binary), build/clean/flash
+    cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash
+    size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml
     espflash.rs    list-ports / board-info parsers, Device, monitor/erase/info calls
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
     monitor.rs     the owned monitor: open (serialport), reset, reader thread, Session, Recorder, replay
     watch.rs       Watch (until, timeout, cancel), open_board, observe: the --until/--timeout loop
-    decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, symbolization)
+    decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, boots, symbolization)
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
-    backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker
+    backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker, exception parsing
+    boot.rs        BootReason, Rom family, the `rst:0x..` banner parser and code table
     scaffold.rs    resolve (chip/board/toolchain checks) and create: the `new` flow
     setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork
     uninstall.rs   Item, Inventory, remove with typed Progress
@@ -154,7 +156,7 @@ espx-daemon:  methods ─┐
                        ↓
 espx-core:    (scaffold, setup, uninstall, watch) → (config, audit, tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
                                                           ↓                                                   ↓
-                                                 error, paths, manifest, shell                   decode → (defmt, backtrace)
+                                                 error, paths, manifest, shell, size             decode → (defmt, backtrace, boot)
 ```
 
 Interfaces depend on the core; the core knows nothing about any interface,
@@ -266,18 +268,27 @@ espflash may ask which board when several are attached and no `--port` was
 given. Keep new commands on this rule: flags for choices, `-i` for prompts,
 TTY detection only for terminal features.
 
-**Watching the monitor.** `--until <regex>`, `--timeout <duration>`, `--json`
-and `--record <path>` on `monitor` (and the first three on `run`, `--json` on
-`flash --monitor`) switch from `espflash monitor` to the owned monitor:
+**Watching the monitor.** `--until <regex>`, `--expect <regex>`,
+`--reject <regex>`, `--timeout <duration>`, `--json` and `--record <path>` on
+`monitor` (all but `--record` on `run` and `replay`, `--json` on `flash
+--monitor`) switch from `espflash monitor` to the owned monitor:
 `ops::monitor::observe_board` picks the port, opens a session with
 `watch::open_board` and hands it to `watch::observe`, which passes each
-`Event` to the caller's sink (the CLI prints or emits it), tests the regex against `Line.text`, and stops the session on a
-match, at the deadline, or when `Watch.cancel` is set (the daemon sets it to
-the client's `closed` flag so a disconnect stops a quiet monitor). `run` and
-`flash --monitor` become two steps, `cargo espflash flash` then the owned
-monitor, so the timeout clock starts at boot. Exit codes: match `0`,
-`Error::Timeout` `124`, killed by a signal `130`, the stream ending before a
-match `MonitorClosed` (`1`). `Watch` lives in `core::watch`; its unit
+`Event` to the caller's sink (the CLI prints or emits it) and tests each
+`Line.text`. `Watch.expect` is an ordered list: only the next pending regex is
+tried, a match sends `Expected { pattern, index }` and advances, and the last
+one stops the session with `Matched`. `--until` is a one-pattern expect,
+appended after the `--expect`s (`main::script`). `Watch.reject` is tried
+first on every line; a match sends `Rejected` and fails with
+`Error::Rejected`. The session also stops at the deadline, or when
+`Watch.cancel` is set (the daemon sets it to the client's `closed` flag so a
+disconnect stops a quiet monitor). `Watch::new(until, timeout)` stays as the
+one-pattern constructor; `Watch::script(expect, reject, timeout)` is the
+general one. `run` and `flash --monitor` become two steps, `cargo espflash
+flash` then the owned monitor, so the timeout clock starts at boot. Exit
+codes: the last expectation met `0`, `Error::Timeout` `124`, killed by a
+signal `130`, a rejected line `Rejected` (`1`), the stream ending with an
+expectation pending `MonitorClosed` (`1`), naming the pending pattern. `Watch` lives in `core::watch`; its unit
 tests replay `tests/fixtures/recording-c6-hello.jsonl`, so they need no
 board. The interactive path (a terminal, none of those flags) still runs
 `espflash monitor` because it has key handling (`Ctrl+R`, `Ctrl+C`) that the
@@ -318,7 +329,25 @@ yields the block when a non-address line or an idle tick follows the
 addresses; `backtrace::Symbols` (addr2line over the ELF) turns each address
 into one `Frame` per inlined function, falling back to the symbol table
 (assembler `.L` labels dropped). Without an ELF the `Panic` event still fires
-with unresolved frames. The captured fixture is `recording-c6-panic.jsonl`
+with unresolved frames. esp-backtrace 0.19 has no exception handler of its
+own: esp-hal's `ExceptionHandler` panics with `Exception '<kind>'
+mepc=0x.., mtval=0x..` (RISC-V) or `Exception occurred on <cpu> '<cause>'`
+plus a context dump with `PC=`/`EXCVADDR=` (Xtensa). `backtrace::exception`
+recognises that message and the decoder emits `Exception { kind, address,
+frames }` in place of `Panic`: `address` is `mtval` for access faults and
+misaligned accesses (for other kinds `mtval` is not an address, so it is
+`None`) or `EXCVADDR`, and the first frame is the faulting `mepc`/`PC`
+followed by the backtrace. Each line is also offered to `boot::parse`: a
+`rst:0x<code> (…)` line becomes `Boot { reason, code, raw }` right after the
+`Line` itself. The codes mean different things on the original ESP32 (`ets
+…` ROM banner, `Rom::Classic`) and on every later chip (`ESP-ROM:` banner,
+`Rom::Modern`, the default), so the decoder remembers which banner it saw
+last; the table in `boot::reason` follows Espressif's `RESET_REASON` enums.
+The ROM cannot tell a panic from a software reset, so a `Software` boot after
+a `Panic` or `Exception` in the same session is reported as `Panic`, the way
+ESP-IDF does with its RTC hint. The DTR/RTS reset `monitor::open` does is
+`rst:0x15 (USB_UART_HPSYS)` on native USB, so a session's first boot is
+`Usb`. The captured fixture is `recording-c6-panic.jsonl`
 plus `frames-c6.elf`: a `-o defmt -o esp-backtrace` project that logs hello
 and panics; `decode::fixture_tests` re-decodes its `bytes` events and expects
 the recorded events back, byte for byte.
@@ -515,6 +544,35 @@ make it a merge. espflash, esp-generate and espup are run by absolute path
 with the plain environment: they need nothing from it, and skipping the
 capture keeps `espx devices` from spawning bash.
 
+**Structured builds.** `cargo::build` runs `cargo build --release
+--message-format=json-diagnostic-rendered-ansi` (`=json` when the caller says
+no colour: `--json`, the daemon, or stderr not a terminal) through
+`exec::run_split`, which pipes stdout to a callback and leaves stderr to the
+`Sink`, so cargo's own progress bar and status lines reach the terminal
+untouched. `cargo::parse_message` turns each stdout line into a `Diagnostic`
+(level as cargo spells it: `error`, `warning`, `note`, `failure-note`, …; the
+primary span's file, line and column; `rendered`), an executable path, or a
+non-JSON `Line`. The CLI prints `rendered` to stderr, which is exactly what
+cargo would have printed. A failed build is `Error::BuildFailed { errors,
+code }`. On success `size::read` measures the ELF the artifact message named
+(`Project::release_binary` as fallback): `flash` is every `SHF_ALLOC` section
+with file contents (what espflash puts in the image, minus its headers and
+MMU padding), `ram` every allocated section outside the target's
+flash-mapped ranges except `.stack` (esp-hal's linker gives the stack all the
+DRAM that is left). `app_partition` follows espflash 4.5's rules: the
+`partition_table` in `[idf_format_args]`/`[idf]` of `espflash.toml` (CSV or
+`.bin`, `target_app_partition` or `factory` or the first app), else the
+default table's factory partition, `[flash] size` (4 MB default) minus
+`0x10000`, capped at 16,000 KiB. `Event::Size` is emitted, and an image
+larger than the partition fails with `Error::ImageTooLarge` before anything
+is flashed. `flash` and `run` build through `ops::build::checked` first when
+nothing follows `--`, so diagnostics and the size check apply there too; with
+trailing arguments they skip it, because those arguments are for `cargo
+espflash`, not `cargo build`, and a build without them could fail or be wasted
+(espflash then checks the size itself). The ELF is read with `object` (the
+same version addr2line already pulls in; addr2line 0.27 does not re-export
+it).
+
 **Always `--release`.** A debug esp-hal binary is slow and often too big to
 flash. `cargo::flash` goes through `cargo espflash flash --release` so espx
 never has to locate the ELF; `monitor` does locate it
@@ -587,7 +645,10 @@ Capture its output into `tests/fixtures/` before writing a parser.
 **A new esp-generate option:** nothing. `espx new -o` passes options through.
 
 **A new monitor event:** a variant on `Event` (named for what happened), a
-case in `output::print_event`, and the regenerated schema. The recorder and
+case in `output::print_event`, and the regenerated schema. A variant that
+carries a struct (`Diagnostic`, `Size`) is a newtype variant; the struct
+derives the three traits, gets its own `subschema_for` line, and serializes
+flattened next to `event`. The recorder and
 replay need nothing: they carry any `Event`. If the reader thread should
 produce it, it comes out of `decode::Decoder`; nothing else in the thread
 knows about content.
@@ -667,8 +728,12 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
   `toml` for espx's own config files, and
   for the owned monitor `serialport` without default features so Linux needs
-  no libudev, `defmt-decoder` and `addr2line`); prefer `std` or a hand-rolled
-  parser over a new crate.
+  no libudev, `defmt-decoder`, `addr2line` and `object`); prefer `std` or a
+  hand-rolled parser over a new crate.
+- rustc stops before its late lints when name resolution fails, so a build
+  with an unresolved name reports no `unused_variables` warning. The
+  `cargo-build-c6-error.jsonl` fixture pairs an early lint (`unused_parens`)
+  with a type error (`E0308`) to get both levels in one build.
 - esp-generate 1.3 projects have no esp-backtrace unless `-o esp-backtrace`
   is passed; the default panic handler just logs `PanicInfo` and loops, so
   there is no banner and no addresses and the `Panic` event never fires. With
