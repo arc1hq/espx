@@ -4,18 +4,24 @@ Guidance for working in this repository.
 
 ## What this is
 
-`esparc` is a Rust CLI for bare-metal Rust (esp-hal) on ESP32 chips. The
-crate, the binary, the GitHub repo (`arc1hq/esparc`) and the site
-(esparc.arc1.io) all carry that name. A local checkout may still sit in a
-directory called `coresp`; that is not the binary name and never belongs in a
-user-facing string.
+`espx` is a toolkit for bare-metal Rust (esp-hal) on ESP32 chips. It is
+one product on three surfaces: the `espx` CLI, the espx desktop app, and
+espx.dev in the browser, all on one core. This repository (`arc1hq/espx`)
+holds the core (`espx-core`) and the CLI; the desktop app and the website
+are not built yet. espx was imported from esparc 1.3.0 (`arc1hq/esparc`)
+and renamed; `esparc` survives only where it names real external things: the
+tool mirror at esparc.arc1.io and paths recorded in test fixtures.
 
-The core idea: **esparc never reimplements the toolchain**. It installs pinned
-`espflash`, `cargo-espflash` and `esp-generate` binaries into `~/.esparc/bin`
+Keep `espx-core` free of anything a CLI-only, desktop-only or web-only
+client would not want. It returns data and never prints; the binary owns
+presentation.
+
+The core idea: **espx never reimplements the toolchain**. It installs pinned
+`espflash`, `cargo-espflash` and `esp-generate` binaries into `~/.espx/bin`
 (and `espup` for Xtensa chips), and delegates to them, to `cargo` and to
 `rustup`. When a feature could be added either by parsing more output or by
 passing a flag through, pass it through. The one deliberate exception is the
-serial monitor (`core::monitor`): esparc reads the port itself so the byte
+serial monitor (`core::monitor`): espx reads the port itself so the byte
 stream is data it owns (see "The owned monitor" below). Flashing and code
 generation stay upstream.
 
@@ -29,11 +35,11 @@ cargo fmt
 cargo run -- <args>                         # e.g. cargo run -- devices
 
 # with a board attached (see tests/e2e.rs):
-ESPARC_E2E_PORT=/dev/cu.usbmodem101 ESPARC_E2E_CHIP=esp32c6 \
+ESPX_E2E_PORT=/dev/cu.usbmodem101 ESPX_E2E_CHIP=esp32c6 \
   cargo test --test e2e -- --ignored --nocapture
 ```
 
-`cargo install --path crates/esparc` builds the binary from source; the root
+`cargo install --path crates/espx` builds the binary from source; the root
 is a virtual workspace and `--path .` does not work.
 
 `cargo test` must stay runnable without a board attached. Everything
@@ -44,13 +50,13 @@ tests behind the `BOARD` mutex, they share one serial port.
 
 ## Layout
 
-A cargo workspace of two crates. `esparc-core` is the library: it returns
-data, never prints, never reads stdin. `esparc` is the binary: clap, the
+A cargo workspace of two crates. `espx-core` is the library: it returns
+data, never prints, never reads stdin. `espx` is the binary: clap, the
 ops, and every line of output.
 
 ```
 Cargo.toml             workspace: members, [workspace.package] version, lints
-crates/esparc-core/
+crates/espx-core/
   Cargo.toml
   src/
     lib.rs         pub mod for each module below, pub use error::Error
@@ -59,7 +65,7 @@ crates/esparc-core/
     doctor.rs      Check and Status, plus checks() that fills them in
     schema.rs      document(): every wire type as one JSON Schema
     chips.rs       Chip table and lookups (id, name, arch, rust_target, stable)
-    paths.rs       ESPARC_HOME, bin dir, export file, update cache, socket
+    paths.rs       ESPX_HOME, bin dir, export file, update cache, socket
     rpc.rs         JSON-RPC envelope, Method, the *Params structs, Session
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
@@ -75,7 +81,7 @@ crates/esparc-core/
     decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, symbolization)
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
     backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker
-crates/esparc/
+crates/espx/
   Cargo.toml
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -86,27 +92,21 @@ crates/esparc/
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs
     serve/
-      mod.rs       esparc serve: stdio and socket transports, one thread per connection
+      mod.rs       espx serve: stdio and socket transports, one thread per connection
       methods.rs   the JSON-RPC methods, one function each, and the Held lease guard
   tests/
     common/mod.rs  the Rpc test client and Daemon spawner shared by rpc.rs and e2e.rs
-    rpc.rs         conformance suite: esparc serve against shell-script tools
+    rpc.rs         conformance suite: espx serve against shell-script tools
     e2e.rs         ignored-by-default hardware suite
 tests/
   fixtures/        captured tool output, shared by both crates' unit tests;
                    recording-c6-*.jsonl are `monitor --record` files from the C6,
                    frames-c6.elf is the binary recording-c6-panic.jsonl was made with
 schema/
-  esparc.json      generated from the core types by cargo test; never edited
+  espx.json      generated from the core types by cargo test; never edited
 
-web/                   esparc.arc1.io (Cloudflare Worker + static assets)
-  wrangler.jsonc       config: assets dir, R2 binding, custom domain
-  src/index.ts         the Worker: /v1, markdown negotiation, 404s
-  public/              index.html and its .md twin, llms.txt, sitemap.xml
 .github/
-  workflows/           ci, release (tag-driven), tools (mirror), web (deploy)
-  scripts/manifest.mjs builds the release manifest (release and tools modes)
-  scripts/mirror.sh    repackages upstream tool binaries as tar.gz
+  workflows/ci.yml     fmt, clippy, test on push to main and on pull requests
 ```
 
 Both crates take `version` from `[workspace.package]`, so a release bumps one
@@ -123,11 +123,11 @@ binary or an `e2e` target.
 One direction only:
 
 ```
-esparc:      main → ops → output
+espx:      main → ops → output
                ↓      ↑
              serve ───┘ (ops::monitor::observe, ops::new::finish only)
                      ↓
-esparc-core: (tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
+espx-core: (tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
                               ↓                                              ↓
                        error, paths, manifest                    decode → (defmt, backtrace)
 ```
@@ -173,7 +173,7 @@ pin code generation.
 and reports the API crates, preserving duplicate versions and source IDs.
 `examples.rs` requires one crates.io esp-hal version and uses
 `fetch::source_archive` to cache its exact release tag. The cache is staged
-under ESPARC_HOME/cache and renamed only after extraction, with a completion
+under ESPX_HOME/cache and renamed only after extraction, with a completion
 marker. Concurrent callers use separate staging directories; a completed
 tag is never fetched again. Example traversal ignores symlinks and only
 selects listed source files. Both legacy CHIPS comments and newer manifest
@@ -200,7 +200,7 @@ does not write. Add to the list only when a lint is noise across the
 codebase, not to silence one site.
 
 **Errors.** One `Error` enum in `error.rs`, all variants carrying a message
-that tells the user what to do next (`"Run \`esparc setup\`"`). Add a variant
+that tells the user what to do next (`"Run \`espx setup\`"`). Add a variant
 rather than stringifying into `CommandFailed` when the condition is one a
 user can act on. Every variant has a twin in `ErrorCode`, the same name
 serialized in snake_case; `Error::code` is the exhaustive match between them
@@ -219,7 +219,7 @@ breaking change to the schema.
 success (stdout, green), `warn()` for non-fatal problems (stderr, yellow).
 Progress and warnings go to stderr so results stay pipeable.
 
-**Headless by default, `-i` to prompt.** esparc is built for scripts and AI
+**Headless by default, `-i` to prompt.** espx is built for scripts and AI
 agents first: no command reads stdin or lets a child prompt unless the user
 passed `-i`. Every choice is a flag; a missing choice is an error naming the
 flag (`NothingSelected`, `UnknownChip`), never a question. espflash gets
@@ -298,13 +298,13 @@ is byte-exact and readable. `core::monitor::replay` reads it back and sends
 the decoded events (never `bytes`) over the same channel with the original
 gaps (`fast` skips them; the sleep is sliced so `stop` is prompt). Replay does
 not re-decode, so it needs no ELF and a defmt recording plays back decoded
-anywhere. `esparc replay` and the daemon's `replay` method use `observe`
+anywhere. `espx replay` and the daemon's `replay` method use `observe`
 unchanged, so `--until`, `--timeout`, `--json` and the exit codes match
 `monitor`. The conformance suite streams through `replay` because a fake
 espflash cannot stand in for a serial port; its `monitor` and `run` calls use
 a port that never exists and expect `board_unreachable`.
 
-**The daemon.** `esparc serve` is JSON-RPC 2.0, one object per line, no
+**The daemon.** `espx serve` is JSON-RPC 2.0, one object per line, no
 batches. Without a flag it serves stdin/stdout (one client, the process that
 spawned it); `--socket [PATH]` listens on `paths::socket()` for many. Sync
 only: an accept loop, one reader thread per connection, one writer thread
@@ -364,7 +364,7 @@ with `rename_all = "snake_case"`, and `Deserialize` too unless it holds a
 `&'static` (`Chip`, and `Project` through its chip). There is no IDL and no
 hand-written TypeScript. `schema::document` collects them into one
 draft 2020-12 document with `$defs`; the test in `schema.rs` writes
-`schema/esparc.json` when it differs from the types and then fails, so a type
+`schema/espx.json` when it differs from the types and then fails, so a type
 change shows up as a diff to commit, and the file is never edited by hand.
 Adding a wire type means deriving the three traits, adding a
 `subschema_for` line in `schema::document`, and committing the regenerated
@@ -375,7 +375,7 @@ and have no `$defs` entry of their own. Tagging: `Event` uses `tag =
 
 **Trailing `--`.** `build`, `flash`, `run` and `monitor` take
 `#[arg(last = true)] extra: Vec<String>`; everything after `--` is appended
-after esparc's own flags to the one tool the command wraps (`cargo build`,
+after espx's own flags to the one tool the command wraps (`cargo build`,
 `cargo espflash flash`, `espflash monitor`), unvalidated. `run` hands them to
 the flash step only.
 
@@ -383,7 +383,7 @@ the flash step only.
 (`cargo::parse_defmt`, through `toml_string`); a `defmt` feature on esp-hal
 does not count. `cargo::flash_args` adds `--log-format defmt` next to
 `--monitor`, `espflash::monitor_args` adds it always; those two functions are
-the only places the flag is spelled. `esparc new -o defmt` drops the default
+the only places the flag is spelled. `espx new -o defmt` drops the default
 `-o log`, because esp-generate refuses the two together.
 
 **A project is a directory with `Cargo.toml`.** That is the whole test.
@@ -395,7 +395,7 @@ this. The chip is derived from the target triple, disambiguated among RISC-V
 chips by which chip id appears quoted in `Cargo.toml` (the esp-hal feature).
 The chip is informational (output, the `--elf` path); cargo is the authority.
 
-**No config file.** Everything `.esparc` used to hold has a home the tool
+**No config file.** Everything `.espx` used to hold has a home the tool
 itself reads: the target in `.cargo/config.toml`, the port in
 `espflash_ports.toml`, the flash baud in `espflash.toml`, the monitor baud on
 `--baud` or `MONITOR_BAUD` (`--monitor-baud` is only passed when `--baud` was
@@ -406,22 +406,22 @@ The owned monitor has to pick a port itself when `--port` is absent:
 `espflash::pick_port` reads `[connection] serial` from the project's
 `espflash_ports.toml`, else takes the single USB port from `list-ports`
 (`/dev/tty.X` dropped when `/dev/cu.X` exists), else `Error::PortRequired`
-listing the candidates. It follows espflash's rules and adds none. `esparc new
---port` writes `espflash_ports.toml`; esparc never edits files esp-generate
+listing the candidates. It follows espflash's rules and adds none. `espx new
+--port` writes `espflash_ports.toml`; espx never edits files esp-generate
 wrote.
 
 **Environment.** `env::get()` builds one environment per process, memoized in
-a `OnceLock`: ours, or the result of sourcing `~/.esparc/export-esp.sh` in a
+a `OnceLock`: ours, or the result of sourcing `~/.espx/export-esp.sh` in a
 throwaway bash when that file exists (`env -0`, the file passed as `$1`, never
 interpolated; `BASH_FUNC_*` skipped), then `RUSTUP_TOOLCHAIN` removed and
-`~/.esparc/bin` prepended to `PATH`. cargo and rustup get this environment;
+`~/.espx/bin` prepended to `PATH`. cargo and rustup get this environment;
 `exec::build_command` does `env_clear().envs(...)`, full replacement, don't
 make it a merge. espflash, esp-generate and espup are run by absolute path
 with the plain environment: they need nothing from it, and skipping the
-capture keeps `esparc devices` from spawning bash.
+capture keeps `espx devices` from spawning bash.
 
 **Always `--release`.** A debug esp-hal binary is slow and often too big to
-flash. `cargo::flash` goes through `cargo espflash flash --release` so esparc
+flash. `cargo::flash` goes through `cargo espflash flash --release` so espx
 never has to locate the ELF; `monitor` does locate it
 (`target/<triple>/release/<name>`) but only to pass `--elf`, and omits the
 flag when the file is missing. Never fail over it.
@@ -429,14 +429,14 @@ flag when the file is missing. Never fail over it.
 **Xtensa.** `Chip.arch` decides everything. RISC-V chips need `rustup target
 add`; esp32, esp32s2 and esp32s3 need the `esp` toolchain that only espup can
 install. `setup` runs `espup install --targets <xtensa chips> --export-file
-~/.esparc/export-esp.sh` and skips it when the toolchain and the file both
+~/.espx/export-esp.sh` and skips it when the toolchain and the file both
 exist. `new` (for an Xtensa chip) and `cargo::run_cargo` (for a project whose
-channel is `esp`) fail with `XtensaToolchainMissing` naming `esparc setup
+channel is `esp`) fail with `XtensaToolchainMissing` naming `espx setup
 --chip <chip>` when `rustup toolchain list` has no `esp`, because rustup's own
 failure does not say how to get it. `doctor` shows espup, the `esp` toolchain
 and the export file as optional rows: dim when absent, never red.
 
-**Tools.** `tools::Tool` knows each tool's name, path (`~/.esparc/bin/<name>`)
+**Tools.** `tools::Tool` knows each tool's name, path (`~/.espx/bin/<name>`)
 and installed version (`--version`, second word). `setup` reads
 `/v1/tools.txt?target=<triple>`, compares, and replaces only what differs.
 Every command that spawns a tool calls `tools::ensure` first so a missing tool
@@ -445,26 +445,27 @@ one download path for tools and self-update: curl, SHA-256 with `sha2`,
 `tar`, copy to `<dest>.new`, chmod, rename. A checksum mismatch is fatal, no
 override flag. Never skip that step or make a mismatch non-fatal.
 
-**Updates.** `update.rs` talks to esparc.arc1.io through `curl` (via `exec`),
+**Updates.** There are two hosts. `fetch::base_url` (espx.dev,
+`ESPX_BASE_URL`) serves espx's own releases at `/v1/latest`;
+`fetch::tools_url` (the esparc.arc1.io mirror, `ESPX_TOOLS_URL`, falling back
+to `ESPX_BASE_URL`) serves `/v1/tools`. Never point self-update at the
+esparc host: its `/v1/latest` is esparc, and `update` would replace the espx
+binary with it. espx.dev has no release API yet, so `update` fails until it
+does. `update.rs` talks to both through `curl` (via `exec`),
 not an HTTP crate, and reads the `.txt` endpoints, which are flat `key=value`
 like the update cache, so there is no JSON parser in the CLI. If you add a
-field to the API, add it to both the Worker's response and `manifest.rs`. The
-daily check runs as a detached `esparc update --check --quiet` child and only
-writes `~/.esparc/update-check`, including a `tool.<name>=<version>` line per
+field to the API, add it to both the server's response and `manifest.rs`. The
+daily check runs as a detached `espx update --check --quiet` child and only
+writes `~/.espx/update-check`, including a `tool.<name>=<version>` line per
 mirrored tool. The notice printed on later runs, and doctor's outdated rows,
 come from that file, never from the network. `main.rs` skips the announce for
 `Command::Update` (so the child cannot respawn itself) and `Command::Doctor`
 (it prints its own).
 
-**Releases and the mirror.** The manifest is the source of truth: version,
-file names, sizes and checksums come from `.github/scripts/manifest.mjs`, and
-the Worker only reads it back. Upload artifacts before the manifest, never the
-other way round; `release.yml` and `tools.yml` both do. Target triples appear
-in four places that must agree: `fetch::target_triple`, the release
-workflow's matrix, `mirror.sh`'s `TARGETS` and `install.sh`'s
-`detect_target`. There is no Intel mac build; all reject it. Tool versions
-are pinned only in the manifest (and the `tools.yml` input defaults), so
-bumping a tool is a workflow run, not a esparc release.
+**Releases and the mirror.** No release pipeline lives here yet. The tool
+mirror and its manifest are built by esparc's `tools` workflow; tool versions
+are pinned there, not in this repository. `fetch::target_triple` lists the
+three targets the mirror ships (no Intel mac).
 
 ## Adding things
 
@@ -480,11 +481,11 @@ table is exactly what esp-generate supports, so check `esp-generate --help`
 first; the P4 is omitted until it appears there. New chips also belong in the
 README's supported-chips list.
 
-**A new tool:** add a `Tool` variant, its upstream asset URL in `mirror.sh`
-and its repo in `manifest.mjs`'s `UPSTREAM`, then run the `tools` workflow.
+**A new tool:** add a `Tool` variant, and get it onto the mirror (today
+esparc's `tools` workflow).
 Capture its output into `tests/fixtures/` before writing a parser.
 
-**A new esp-generate option:** nothing. `esparc new -o` passes options through.
+**A new esp-generate option:** nothing. `espx new -o` passes options through.
 
 **A new monitor event:** a variant on `Event` (named for what happened), a
 case in `output::print_event`, and the regenerated schema. The recorder and
@@ -492,7 +493,7 @@ replay need nothing: they carry any `Event`. If the reader thread should
 produce it, it comes out of `decode::Decoder`; nothing else in the thread
 knows about content.
 
-**A new recording fixture:** flash the project, run `esparc monitor --record
+**A new recording fixture:** flash the project, run `espx monitor --record
 tests/fixtures/<name>.jsonl --dir <project> --until <re>`, and if a test needs
 to re-decode the bytes, copy the exact ELF that was on the board next to it.
 The root the paths were relative to is baked into the recording, so the
@@ -508,8 +509,8 @@ an `Item` with a flag, an inventory check and a prompt line.
   is not a TTY (otherwise "Failed to initialize input reader", exit 1); the
   same flag on `cargo espflash flash` covers `--monitor`. `ops::monitor` and
   `cargo::flash` add it via `IsTerminal`.
-- `espflash board-info` and `erase-flash` reset the board. So does `esparc
-  devices --probe`; plain `esparc devices` only lists ports.
+- `espflash board-info` and `erase-flash` reset the board. So does `espx
+  devices --probe`; plain `espx devices` only lists ports.
 - `espflash list-ports` prints `<path>  <PID>:<VID>  <manufacturer><product>`
   for a USB port — PID first, VID second, both `{:04X}` — and `<path>  PCI serial
   port` (or `Bluetooth serial port`, `Unknown type of port`) with no hex pair for
@@ -529,7 +530,7 @@ an `Item` with a flag, an inventory check and a prompt line.
   isn't set" even when none were. That is espflash's, not ours.
 - `esp-generate --output-path DIR NAME` creates `DIR/NAME`, runs `git init`
   through a library (no git binary needed), and checks crates.io for a newer
-  version unless `--skip-update-check` is passed; `esparc new` passes it. It
+  version unless `--skip-update-check` is passed; `espx new` passes it. It
   also prints its own "Checking installed versions" block.
 - esp-generate writes `channel = "stable"`, `components = ["rust-src"]` and
   `targets = [...]` for RISC-V chips, which rustup auto-installs, and
@@ -538,32 +539,27 @@ an `Item` with a flag, an inventory check and a prompt line.
   is section-aware.
 - cargo sets `RUSTUP_TOOLCHAIN` for every process it spawns, and rustup lets
   that variable override a project's `rust-toolchain.toml`. Anything that runs
-  esparc from inside cargo (`cargo run -- build`, the e2e tests) would build an
+  espx from inside cargo (`cargo run -- build`, the e2e tests) would build an
   Xtensa project with the wrong toolchain; `env::compose` removes it and
   `tests/e2e.rs` removes it too.
 - Upstream releases ship espflash and cargo-espflash as `.zip` only, and
-  publish no checksums; `mirror.sh` unzips and repackages so the CLI has one
-  archive format and one trust root.
+  publish no checksums; the mirror unzips and repackages them so the CLI has
+  one archive format and one trust root.
 - `resolve_dir` falls back to the raw path when `canonicalize` fails, so
   non-existent directories still produce a sensible error message downstream.
-- The Worker has no build step: wrangler compiles `src/index.ts` directly.
-  Keep it dependency-free and keep `npx tsc --noEmit` clean (CI runs it).
-- `wrangler dev` rewrites the request host to the configured route, so
-  `url.origin` in local dev is `esparc.arc1.io`, not localhost. Download URLs
-  in a locally served response therefore point at production.
-- `esparc monitor` on a defmt board without `--dir` pointing at the project
+- `espx monitor` on a defmt board without `--dir` pointing at the project
   prints the boot log and then raw frame bytes after a `warning`: without the
   release binary there is nothing to decode with. Pass `--dir`.
-- The conformance suite in `tests/rpc.rs` points `ESPARC_HOME` at a temp dir
+- The conformance suite in `tests/rpc.rs` points `ESPX_HOME` at a temp dir
   whose `bin/` holds shell scripts named `espflash`, `cargo`, `rustup` and
   `esp-generate` that `cat` fixtures and record their arguments. `env::get`
   prepends that `bin/` to `PATH`, so the fake `cargo` and `rustup` win over
   the real ones inside the daemon. Streaming is tested through `replay` of
-  the recorded fixtures; board-touching methods use `/dev/cu.esparc-conformance`,
+  the recorded fixtures; board-touching methods use `/dev/cu.espx-conformance`,
   a port that never exists, never the fixture's `/dev/cu.usbmodem101`, which
   may be a real board on the developer's machine. The e2e suite's
   `rpc_drives_the_board` uses the real home (`Daemon::stdio(None, ..)`).
-- A stale `esparc.sock` (daemon killed) is removed and rebound on the next
+- A stale `espx.sock` (daemon killed) is removed and rebound on the next
   `serve --socket`; a live one is `Error::SocketBusy`. The test client in
   `tests/common` must `shutdown()` its socket on drop, or the reader clone
   keeps the daemon from seeing EOF.
@@ -584,27 +580,3 @@ an `Item` with a flag, an inventory check and a prompt line.
 - An esp-backtrace RISC-V backtrace often repeats its last address several
   times and resolves to an assembler label; that is the firmware's output,
   not a decoder bug. Frames keep the repeats and drop the label.
-
-## The site
-
-The site is one page. `web/public/index.html` and `index.md` hold the same
-content twice; the Worker serves the markdown when a client sends
-`Accept: text/markdown`, and sets `Vary: Accept` so a CDN cannot hand the
-wrong variant to the next caller. Adding a page means writing both files and
-adding the path to `PAGES` in `src/index.ts`, to `run_worker_first`, to
-`sitemap.xml` and to `llms.txt`.
-
-`run_worker_first` in `wrangler.jsonc` lists the paths the Worker sees before
-the asset server does. A path missing from that list is served straight from
-`public/` with no negotiation and no `Vary`.
-
-Colours live in `:root` of `style.css` as `light-dark()` tokens under
-`color-scheme: light dark`; use the tokens, never a literal colour in a rule.
-The OG card is light only. The mark is the 270° arc with a spark dot at the gap, drawn inline as a 24-unit
-SVG (`M12 4a8 8 0 1 0 8 8` plus a circle at 18.4,5.6). It lives in
-`favicon.svg`, `index.html`, the Worker's 404 template and `og.html`; change
-all four together.
-
-`public/og.png` is generated from `web/og.html` with headless Chrome; the
-command is in a comment at the top of that file. Edit the HTML, re-run it,
-and commit both.

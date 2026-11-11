@@ -1,0 +1,177 @@
+mod cli;
+mod ops;
+mod output;
+mod serve;
+
+use clap::Parser;
+use cli::{Cli, Command};
+use colored::Colorize;
+use espx_core::Error;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+
+    let announce_updates = !matches!(
+        cli.command,
+        Command::Update { .. } | Command::Doctor { .. } | Command::Serve { .. }
+    );
+
+    let result = run(cli.command);
+    if announce_updates {
+        ops::update::announce();
+    }
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Error::Interrupted) => ExitCode::from(130),
+        Err(e @ Error::Timeout { .. }) => {
+            eprintln!("{} {e}", "error:".red().bold());
+            ExitCode::from(124)
+        }
+        Err(e) => {
+            eprintln!("{} {e}", "error:".red().bold());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> Result<(), Error> {
+    match command {
+        Command::New {
+            name,
+            chip,
+            board,
+            dir,
+            port,
+            options,
+            interactive,
+        } => ops::new::run(
+            &name,
+            chip.as_deref(),
+            board.as_deref(),
+            &dir,
+            port.as_deref(),
+            &options,
+            interactive,
+        ),
+        Command::Build { dir, json, extra } => ops::build::run(&dir, json, &extra),
+        Command::Flash {
+            dir,
+            port,
+            baud,
+            monitor,
+            interactive,
+            json,
+            extra,
+        } => ops::flash::run(
+            &dir,
+            port.as_deref(),
+            baud,
+            monitor,
+            interactive,
+            json,
+            &extra,
+        ),
+        Command::Run {
+            dir,
+            port,
+            until,
+            timeout,
+            json,
+            extra,
+        } => {
+            let watch = ops::monitor::Watch::new(until.as_deref(), timeout.as_deref(), json)?;
+            ops::run::run(&dir, port.as_deref(), &watch, &extra)
+        }
+        Command::Monitor {
+            dir,
+            port,
+            baud,
+            until,
+            timeout,
+            json,
+            record,
+            extra,
+        } => {
+            let watch = ops::monitor::Watch::new(until.as_deref(), timeout.as_deref(), json)?;
+            ops::monitor::run(
+                &dir,
+                port.as_deref(),
+                baud,
+                &watch,
+                record.as_deref(),
+                &extra,
+            )
+        }
+        Command::Replay {
+            path,
+            fast,
+            until,
+            timeout,
+            json,
+        } => {
+            let watch = ops::monitor::Watch::new(until.as_deref(), timeout.as_deref(), json)?;
+            ops::replay::run(&path, fast, &watch)
+        }
+        Command::Erase { port } => ops::erase::run(port.as_deref()),
+        Command::Clean { dir } => ops::clean::run(&dir),
+        Command::Devices { all, probe, json } => ops::devices::run(all, probe, json),
+        Command::Info { port, json } => ops::info::run(port.as_deref(), json),
+        other => run_tooling(other),
+    }
+}
+
+fn run_tooling(command: Command) -> Result<(), Error> {
+    match command {
+        Command::Chips { json } => {
+            if json {
+                output::print_json(&espx_core::chips::CHIPS);
+            } else {
+                output::print_chips(&espx_core::chips::CHIPS);
+            }
+            Ok(())
+        }
+        Command::Boards { json } => {
+            ops::grounding::boards(json);
+            Ok(())
+        }
+        Command::Board { id, json } => ops::grounding::board(&id, json),
+        Command::Deps { dir, json } => ops::grounding::deps(&dir, json),
+        Command::Examples { dir, name } => ops::grounding::examples(&dir, name.as_deref()),
+        Command::Doctor { json } => {
+            ops::doctor::run(json);
+            Ok(())
+        }
+        Command::Update {
+            check,
+            force,
+            quiet,
+        } => ops::update::run(check, force, quiet),
+        Command::Setup { chip, shell } => ops::setup::run(chip.as_deref(), shell),
+        Command::Uninstall {
+            home,
+            xtensa,
+            targets,
+            shell,
+            binary,
+            all,
+            interactive,
+        } => {
+            let selected = ops::uninstall::select(all, [xtensa, targets, shell, home, binary]);
+            ops::uninstall::run(&selected, interactive)
+        }
+        Command::Env => ops::env::run(),
+        Command::Serve { socket } => serve::run(socket.as_deref()),
+        Command::New { .. }
+        | Command::Build { .. }
+        | Command::Flash { .. }
+        | Command::Run { .. }
+        | Command::Monitor { .. }
+        | Command::Replay { .. }
+        | Command::Erase { .. }
+        | Command::Clean { .. }
+        | Command::Devices { .. }
+        | Command::Info { .. } => Ok(()),
+    }
+}

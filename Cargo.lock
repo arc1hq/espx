@@ -459,20 +459,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "esparc"
-version = "1.3.0"
+name = "espx"
+version = "0.1.0"
 dependencies = [
  "clap",
  "colored",
- "esparc-core",
+ "espx-core",
  "regex-lite",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "esparc-core"
-version = "1.3.0"
+name = "espx-core"
+version = "0.1.0"
 dependencies = [
  "addr2line",
  "defmt-decoder",
