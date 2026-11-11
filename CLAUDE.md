@@ -83,7 +83,9 @@ crates/espx-core/
     boards.rs      board table, pin facts, USB identification
     deps.rs        Cargo.lock reader for the esp-hal crate family
     examples.rs    version-matched esp-hal examples from the release tag
-    paths.rs       ESPX_HOME, bin dir, export file, update cache, socket, resolve_dir
+    paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, socket, resolve_dir
+    config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy
+    audit.rs       the agent audit log: Entry, Outcome, Call, record, read
     rpc.rs         JSON-RPC envelope, Method, the *Params structs, Session
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
@@ -116,6 +118,7 @@ crates/espx-cli/
     ops/
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
+      boards.rs (`boards name`) log.rs
   tests/
     common/mod.rs  the Rpc test client and Daemon spawner shared by rpc.rs and e2e.rs
     rpc.rs         conformance suite: espx serve against shell-script tools
@@ -149,7 +152,7 @@ espx-cli:     main → ops → output              (and → espx-daemon for `esp
                       ↓
 espx-daemon:  methods ─┐
                        ↓
-espx-core:    (scaffold, setup, uninstall, watch) → (tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch) → (config, audit, tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
                                                           ↓                                                   ↓
                                                  error, paths, manifest, shell                   decode → (defmt, backtrace)
 ```
@@ -366,7 +369,7 @@ leases. No queues, no timeouts, no priorities: a busy port is
 `Device.lease`. The CLI's `devices --probe --json` prints the same `Device`
 rows with `lease: null`.
 
-**`--json`.** Data commands (`devices`, `info`, `chips`, `doctor`) print one
+**`--json`.** Data commands (`devices`, `info`, `chips`, `doctor`, `log`) print one
 pretty JSON document through `output::print_json`; streaming commands
 (`build`, `flash`, `run`, `monitor`, `replay`) print one `event::Stamped` per
 line through `output::emit` (`Event` plus `ts`, host milliseconds). `Event` is
@@ -387,7 +390,8 @@ because espflash prints board info with `println!`. The manifest parser stays
 **The core types are the schema.** Every type the core returns (`Chip`,
 `Arch`, `Usb`, `Port`, `BoardInfo`, `Project`, `Artifact`, `Release`,
 `ToolRelease`, `Sync`, `UpdateCheck`, `Check`, `Status`, `Event`,
-`ErrorReport`, `ErrorCode`) derives `Serialize` and `schemars::JsonSchema`
+`ErrorReport`, `ErrorCode`, `ProjectConfig`, `BoardTarget`, `Named`,
+`AgentPolicy`, `audit::Entry`) derives `Serialize` and `schemars::JsonSchema`
 with `rename_all = "snake_case"`, and `Deserialize` too unless it holds a
 `&'static` (`Chip`, and `Project` through its chip). There is no IDL and no
 hand-written TypeScript. `schema::document` collects them into one
@@ -399,7 +403,11 @@ Adding a wire type means deriving the three traits, adding a
 file. Flattened types (`Status`) are inlined into their parent by schemars
 and have no `$defs` entry of their own. Tagging: `Event` uses `tag =
 "event"`, `Status` and `Sync` are adjacently tagged (`tag`/`content` =
-`status`/`detail`, `sync`/`detail`).
+`status`/`detail`, `sync`/`detail`), and so is `audit::Outcome`
+(`outcome`/`detail`, flattened into the entry). Where a Rust name is too
+generic for one global `$defs` table, `#[schemars(rename)]` gives the schema
+a longer one: `config::Action` is `AgentAction`, `audit::Entry` is
+`AuditEntry`.
 
 **Trailing `--`.** `build`, `flash`, `run` and `monitor` take
 `#[arg(last = true)] extra: Vec<String>`; everything after `--` is appended
@@ -418,25 +426,84 @@ the only places the flag is spelled. `espx new -o defmt` drops the default
 `cargo::Project::open` also reads `channel` from `rust-toolchain.toml`, `target`
 from the `[build]` table of `.cargo/config.toml`, and the first `[[bin]] name`
 (falling back to `[package] name`) from `Cargo.toml`, all through
-`cargo::toml_string`, a section-aware line reader. Don't add a TOML crate for
-this. The chip is derived from the target triple, disambiguated among RISC-V
+`cargo::toml_string`, a section-aware line reader. The `toml` crate is for
+espx's own files (`config.rs`); files other tools own keep going through
+`toml_string`, which reads the one key it needs and ignores the rest. The chip is derived from the target triple, disambiguated among RISC-V
 chips by which chip id appears quoted in `Cargo.toml` (the esp-hal feature).
 The chip is informational (output, the `--elf` path); cargo is the authority.
 
-**No config file.** Everything `.espx` used to hold has a home the tool
-itself reads: the target in `.cargo/config.toml`, the port in
-`espflash_ports.toml`, the flash baud in `espflash.toml`, the monitor baud on
-`--baud` or `MONITOR_BAUD` (`--monitor-baud` is only passed when `--baud` was
-given, so the variable is honoured; the owned monitor reads the variable
-itself). For espflash-run commands `--port` is passed through when given and
-espflash otherwise reads its files or auto-picks the single known dev board.
-The owned monitor has to pick a port itself when `--port` is absent:
-`espflash::pick_port` reads `[connection] serial` from the project's
-`espflash_ports.toml`, else takes the single USB port from `list-ports`
-(`/dev/tty.X` dropped when `/dev/cu.X` exists), else `Error::PortRequired`
-listing the candidates. It follows espflash's rules and adds none. `espx new
---port` writes `espflash_ports.toml`; espx never edits files esp-generate
-wrote.
+**Config files.** espx has two, both optional, both TOML read through
+serde and the `toml` crate (`config.rs`), and flags override both:
+
+- `espx.toml` next to a project's `Cargo.toml` (`ProjectConfig`):
+  `[board] id` (the board this project flashes by default: a board id, a
+  name or a port path) and `[board] baud` (the flashing speed when `--baud`
+  is absent; `ops::flash` applies it), and `[agent] boards`, `erase`,
+  `flash` (the agent policy below). `espx new --board-id <id>` writes the
+  `[board]` section and nothing else.
+- `~/.espx/boards.toml` (`Names`): `[names]`, board id to a human name.
+  `espx boards name <id-or-port> <name>` writes it (staged as
+  `boards.toml.new`, then renamed, so hand-written comments do not survive);
+  `espx devices` shows the names. Names are unique, ASCII letters, digits,
+  `-`, `_` and `.`, up to 64 characters (`Error::BadBoardName`,
+  `Error::NameTaken`).
+
+Every table is `deny_unknown_fields`, so a misspelt key is `Error::Config`
+naming the file, the line and the key; a missing file is the defaults. Ids
+compare case-insensitively (serial numbers are hex), names exactly.
+
+Everything else still lives where its tool reads it: the target in
+`.cargo/config.toml`, the port in `espflash_ports.toml`, espflash's own flash
+settings in `espflash.toml`, the monitor baud on `--baud` or `MONITOR_BAUD`
+(`--monitor-baud` is only passed when `--baud` was given, so the variable is
+honoured; the owned monitor reads the variable itself). For espflash-run
+commands `--port` is passed through when given and espflash otherwise reads
+its files or auto-picks the single known dev board. The owned monitor has to
+pick a port itself when `--port` is absent: `espflash::pick_port` reads
+`[connection] serial` from the project's `espflash_ports.toml`, else takes the
+single USB port from `list-ports` (`/dev/tty.X` dropped when `/dev/cu.X`
+exists), else `Error::PortRequired` listing the candidates. `espx new --port`
+writes `espflash_ports.toml`; espx never edits files esp-generate wrote.
+
+**Board resolution.** `config::resolve_board(project_dir, explicit)` is the
+one place that turns "which board?" into a `BoardTarget { id, port, name,
+selected_by }`, and supersedes `pick_port` once the hub calls it. The
+contract is two strings: `id` is the board id (the USB serial number when
+the port has one, else the port path) and `port` is the path to open now.
+`config::board_id(&Port)` is the only function that derives an id from a
+port; today it returns the path, and the hub's `BoardId` replaces its body.
+`config::resolve` is the pure half, over `Sources { explicit, project,
+pinned, names, attached: &[Attached { id, port }] }`, and the order is: the
+explicit value (`--port`: a name in `boards.toml` is `Selection::Name`, an
+id or port is `Selection::Flag`), then `[board] id` from `espx.toml`, then
+`espflash_ports.toml` (both `Selection::Project`), then the single attached
+board (`Selection::Single`). A value matches an attached board by id or by
+port. A value that matches nothing is used as-is when it is a path (a port
+`list-ports` does not show), and is `Error::BoardNotAttached` otherwise:
+espx never falls through from a binding that names a missing board to
+whichever board happens to be attached. No board or several is
+`Error::PortRequired`, the candidates labelled with their names.
+
+**Agent policy.** `config::AgentPolicy` is what an agent (the MCP server)
+may do to a board; humans at the CLI are never checked.
+`AgentPolicy::load(project_dir)` reads `[agent]` from `espx.toml`, resolving names in `boards`
+to ids. `boards` defaults to the project's `[board] id` (so a project bound
+with `new --board-id` can be flashed by its agent), an explicit `boards =
+[]` allows no board, and no project and no binding allow none. `flash`
+defaults to true, `erase` to false; `reset` (`Action::Reset`) needs only the
+board to be listed. `check(action, board_id)` returns
+`Error::PolicyDenied { action, board }`, whose message says which keys to
+set. Every flash, erase and reset an agent asks for goes through it.
+
+**The audit log.** `audit::record(&Entry)` appends one JSON line to
+`~/.espx/agent.log`: `{ts, client, tool, args, board?, outcome, detail?,
+ms}`, `outcome` being `ok`, `denied` (a `PolicyDenied`) or `failed`, with the
+`ErrorReport` as `detail`. `audit::Call::start(client, tool, args)` stamps
+and times a call and `finish(&result)` makes the entry. Each line is one
+`write_all` on an `O_APPEND` file, so concurrent writers interleave whole
+lines. `audit::read(tail)` skips lines that do not parse (a torn write) and
+returns the last `tail` entries. `espx log [--json] [--tail N]` prints them;
+`--json` is one pretty document like the other data commands.
 
 **Environment.** `env::get()` builds one environment per process, memoized in
 a `OnceLock`: ours, or the result of sourcing `~/.espx/export-esp.sh` in a
@@ -597,7 +664,8 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   `tests/common` must `shutdown()` its socket on drop, or the reader clone
   keeps the daemon from seeing EOF.
 - No async, no tokio. Dependencies stay minimal (`clap`, `colored`, `dirs`,
-  `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`, and
+  `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
+  `toml` for espx's own config files, and
   for the owned monitor `serialport` without default features so Linux needs
   no libudev, `defmt-decoder` and `addr2line`); prefer `std` or a hand-rolled
   parser over a new crate.

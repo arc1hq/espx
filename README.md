@@ -66,7 +66,7 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | Command | Runs |
 | --- | --- |
 | `espx setup [--chip <list>\|all] [--shell]` | fetch the tools, `rustup component add rust-src`, `rustup target add` for the chips' RISC-V triples, `espup install` for Xtensa chips. Idempotent; the default chip set is every RISC-V chip |
-| `espx new <name> [--chip esp32c6] [--dir .] [--port P] [-o <opt>]... [-i]` | `esp-generate --headless -o log`, plus `espflash_ports.toml` when `--port` is given and a README. `-o` passes esp-generate options through (`wifi`, `embassy`, `alloc`, `defmt`, `probe-rs`, ...); `-o defmt` replaces `log`. `-i` opens esp-generate's terminal UI instead |
+| `espx new <name> [--chip esp32c6] [--dir .] [--port P] [--board-id ID] [-o <opt>]... [-i]` | `esp-generate --headless -o log`, plus `espflash_ports.toml` when `--port` is given, `espx.toml` binding the project to a board when `--board-id` is, and a README. `-o` passes esp-generate options through (`wifi`, `embassy`, `alloc`, `defmt`, `probe-rs`, ...); `-o defmt` replaces `log`. `-i` opens esp-generate's terminal UI instead |
 | `espx build [--dir .] [--json] [-- <cargo args>]` | `cargo build --release` |
 | `espx flash [--dir .] [--port P] [--baud B] [--monitor] [-i] [--json] [-- <args>]` | `cargo espflash flash --release`; `-i` lets espflash ask which board when several are connected |
 | `espx run [--dir .] [--port P] [--until RE] [--timeout D] [--json] [-- <args>]` | `cargo espflash flash --release --monitor`; with `--until`, `--timeout` or `--json`, flash first and then read the port with espx's own monitor |
@@ -74,7 +74,9 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx replay <PATH> [--fast] [--until RE] [--timeout D] [--json]` | play a recording back with its original timing (`--fast` to skip the waits); the same events, exit codes and flags as `monitor` |
 | `espx erase [--port P]` | `espflash erase-flash` |
 | `espx clean [--dir .]` | `cargo clean` |
-| `espx devices [--all] [--probe] [--json]` | `espflash list-ports`, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge); `--probe` adds `board-info` per port, which resets each board |
+| `espx devices [--all] [--probe] [--json]` | `espflash list-ports`, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge) and any name from `espx boards name`; `--probe` adds `board-info` per port, which resets each board |
+| `espx boards name <id-or-port> <name>` | name a physical board in `~/.espx/boards.toml` |
+| `espx log [--json] [--tail N]` | the agent audit log, `~/.espx/agent.log`: every tool call an agent made, with its board, outcome and duration |
 | `espx info [--port P] [--json]` | `espflash board-info` |
 | `espx chips [--json]` | the chip table: id, name, architecture, Rust target, stable or preview |
 | `espx doctor [--json]` | offline check of rustup, cargo, the tools, the RISC-V targets and the optional Xtensa rows |
@@ -237,13 +239,73 @@ covered by the generated schema.
 
 ## Ports and baud rates
 
-espx keeps no config file. espflash reads `espflash_ports.toml` from the
-project directory or a parent (`[connection] serial = "/dev/cu.usbmodem101"`)
-and picks the single connected dev board when there is no file; `espx new
---port` writes that file for you. Flash speed lives in `espflash.toml`
-(`baudrate = 460800`, plus an optional `[flash]` table for mode, size and
-frequency). `ESPFLASH_PORT`, `ESPFLASH_BAUD` and `MONITOR_BAUD` override the
-files, and command-line flags override everything.
+espflash reads `espflash_ports.toml` from the project directory or a parent
+(`[connection] serial = "/dev/cu.usbmodem101"`) and picks the single
+connected dev board when there is no file; `espx new --port` writes that file
+for you. Flash speed lives in `espflash.toml` (`baudrate = 460800`, plus an
+optional `[flash]` table for mode, size and frequency). `ESPFLASH_PORT`,
+`ESPFLASH_BAUD` and `MONITOR_BAUD` override the files, and command-line flags
+override everything.
+
+## espx.toml and board names
+
+espx has two optional config files of its own. Flags override both, and an
+unknown key in either is an error naming the file, line and key.
+
+`espx.toml`, next to the project's `Cargo.toml`:
+
+```toml
+[board]
+id = "58:8C:81:53:AD:2C"   # the board this project flashes by default: an id, a name or a port
+baud = 460800              # flashing speed when --baud is not given
+
+[agent]
+boards = ["58:8C:81:53:AD:2C"]   # boards an agent may flash, erase or reset; [] = none
+erase = false                    # default false
+flash = true                     # default true
+```
+
+`espx new blinky --chip esp32c6 --board-id 58:8C:81:53:AD:2C` writes the
+`[board]` section. A board's id is its USB serial number, or its port path
+when it has none.
+
+`~/.espx/boards.toml` gives boards names:
+
+```sh
+espx boards name /dev/cu.usbmodem2101 bench-c6   # or the board's id, or its current name
+espx devices                                      # shows bench-c6 next to the port
+```
+
+```toml
+[names]
+"58:8C:81:53:AD:2C" = "bench-c6"
+```
+
+espx picks a board in this order: the flag (a port, an id or a name), then
+`[board] id` in `espx.toml`, then `espflash_ports.toml`, then the single
+connected board. A bound board that is not connected is an error, never a
+silent switch to another one. (`flash`, `run` and `monitor` move to this
+order with the board hub; until then they follow espflash's rules above,
+and ids are port paths.)
+
+### Agents
+
+The `[agent]` table is the policy for AI agents driving espx: every flash,
+erase and reset an agent asks for is checked against it, and refused with
+`policy_denied` otherwise. Without an `[agent]` table an agent may flash (not
+erase) the project's `[board] id` and nothing else; with no binding it may
+touch no board. Commands you run yourself are never checked.
+
+Every tool call an agent makes is appended to `~/.espx/agent.log`, one JSON
+object per line:
+
+```json
+{"ts":1762862645123,"client":"claude-code","tool":"flash","args":{"dir":"/work/blinky"},"board":"58:8C:81:53:AD:2C","outcome":"ok","ms":8400}
+```
+
+`outcome` is `ok`, `denied` or `failed`, the last two with the error as
+`detail`. `espx log` prints it, `--tail N` the last N entries, `--json` as one
+JSON document.
 
 ## Xtensa chips
 
