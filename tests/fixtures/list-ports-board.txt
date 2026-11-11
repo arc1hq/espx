@@ -1,0 +1,2 @@
+/dev/cu.usbmodem101   1001:303A  Espressif  USB JTAG/serial debug unit
+/dev/tty.usbmodem101  1001:303A  Espressif  USB JTAG/serial debug unit

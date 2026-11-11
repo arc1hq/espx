@@ -1,0 +1,19 @@
+[2026-09-09T02:29:36Z INFO ] Serial port: '/dev/cu.usbmodem101'
+[2026-09-09T02:29:36Z INFO ] Connecting...
+[2026-09-09T02:29:36Z INFO ] Using flash stub
+Chip type:         esp32s3 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        16MB
+Features:          WiFi, BLE, Embedded Flash
+MAC address:       c0:4e:30:37:1b:bc
+
+Security Information:
+=====================
+Flags: 0x00000000 (0)
+Key Purposes: [0, 0, 0, 0, 0, 0, 12]
+Chip ID: 9
+API Version: 0
+Secure Boot: Disabled
+Flash Encryption: Disabled
+SPI Boot Crypt Count (SPI_BOOT_CRYPT_CNT): 0x0
+

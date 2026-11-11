@@ -1,0 +1,7 @@
+Error: espflash::no_serial
+
+  × No serial ports could be detected
+  help: Make sure you have connected a device to the host system. If the
+        device is connected but not listed, try using the `--list-all-ports`
+        flag.
+

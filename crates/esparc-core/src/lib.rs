@@ -1,0 +1,26 @@
+pub mod backtrace;
+pub mod boards;
+pub mod cargo;
+pub mod chips;
+pub mod decode;
+pub mod defmt;
+pub mod deps;
+pub mod doctor;
+pub mod env;
+pub mod error;
+pub mod espflash;
+pub mod event;
+pub mod examples;
+pub mod exec;
+pub mod fetch;
+pub mod lease;
+pub mod manifest;
+pub mod monitor;
+pub mod paths;
+pub mod rpc;
+pub mod rustup;
+pub mod schema;
+pub mod tools;
+pub mod update;
+
+pub use error::Error;

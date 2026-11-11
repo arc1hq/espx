@@ -1,0 +1,9 @@
+version=0.2.0
+published_at=2026-09-08T03:13:57.008Z
+notes_url=https://github.com/arc1hq/esparc/releases/tag/v0.2.0
+target=aarch64-apple-darwin
+file=esparc-0.2.0-aarch64-apple-darwin.tar.gz
+sha256=e59f12fec32cf68cca76bdc0b57f2877938a65e676607a125e487a7457ccbb12
+size=538922
+url=https://esparc.arc1.io/v1/download/0.2.0/esparc-0.2.0-aarch64-apple-darwin.tar.gz
+http_status=200

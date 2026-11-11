@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>esparc, Rust on ESP32 with zero setup</title>
+    <meta name="description" content="esparc is a single binary for Rust on ESP32. It installs the esp-rs tools, scaffolds an esp-hal project, then builds, flashes and monitors your board." />
+    <link rel="canonical" href="https://esparc.arc1.io/" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="esparc" />
+    <meta property="og:title" content="esparc, Rust on ESP32 with zero setup" />
+    <meta property="og:description" content="esparc is a single binary for Rust on ESP32. It installs the esp-rs tools, scaffolds an esp-hal project, then builds, flashes and monitors your board." />
+    <meta property="og:url" content="https://esparc.arc1.io/" />
+    <meta property="og:image" content="https://esparc.arc1.io/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="esparc, Rust on ESP32 with zero setup" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="esparc, Rust on ESP32 with zero setup" />
+    <meta name="twitter:description" content="esparc is a single binary for Rust on ESP32. It installs the esp-rs tools, scaffolds an esp-hal project, then builds, flashes and monitors your board." />
+    <meta name="twitter:image" content="https://esparc.arc1.io/og.png" />
+
+    <link rel="alternate" type="text/markdown" href="https://esparc.arc1.io/index.md" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://esparc.arc1.io/#app",
+            "name": "esparc",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "macOS, Linux",
+            "description": "A command line tool for bare-metal Rust on ESP32. Installs the esp-rs tools, scaffolds an esp-hal project, then builds, flashes and monitors the board.",
+            "url": "https://esparc.arc1.io",
+            "downloadUrl": "https://esparc.arc1.io/install.sh",
+            "softwareHelp": "https://github.com/arc1hq/esparc#readme",
+            "license": "https://opensource.org/licenses/MIT",
+            "codeRepository": "https://github.com/arc1hq/esparc",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "publisher": { "@id": "https://esparc.arc1.io/#org" }
+          },
+          {
+            "@type": "Organization",
+            "@id": "https://esparc.arc1.io/#org",
+            "name": "arc1",
+            "url": "https://esparc.arc1.io",
+            "description": "arc1 builds and maintains esparc, an open source tool for Rust on ESP32.",
+            "sameAs": ["https://github.com/arc1hq"],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "technical support",
+              "url": "https://github.com/arc1hq/esparc/issues",
+              "availableLanguage": "English"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://esparc.arc1.io/#website",
+            "name": "esparc",
+            "url": "https://esparc.arc1.io",
+            "publisher": { "@id": "https://esparc.arc1.io/#org" }
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a class="brand" href="/">
+          <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4a8 8 0 1 0 8 8" />
+            <circle cx="18.4" cy="5.6" r="2.2" />
+          </svg>
+          esparc
+        </a>
+        <span id="version"></span>
+        <div class="links">
+          <a href="/index.md">docs</a>
+          <a href="https://github.com/arc1hq/esparc" target="_blank" rel="noopener noreferrer">github</a>
+        </div>
+      </nav>
+
+      <section class="hero">
+        <h1>Rust on ESP32.<br /><span>Zero setup.</span></h1>
+        <p class="lede">
+          One binary that installs the esp-rs tools, scaffolds a bare-metal
+          esp-hal project, then builds, flashes and monitors your board.
+        </p>
+
+        <div class="install">
+          <code id="install">curl -fsSL https://esparc.arc1.io/install.sh | sh</code>
+          <button type="button" data-copy="install" aria-label="Copy the install command">
+            <svg class="icon copy" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="8" y="8" width="14" height="14" rx="2" />
+              <path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" />
+            </svg>
+            <svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <div class="head">
+        <h2 id="quick-start">Quick start</h2>
+        <div class="tabs" role="tablist" aria-labelledby="quick-start">
+          <button type="button" role="tab" aria-selected="true" aria-controls="manual" id="tab-manual">Manually</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="agents" id="tab-agents">With an agent</button>
+        </div>
+      </div>
+      <div id="manual" role="tabpanel" aria-labelledby="tab-manual">
+        <pre class="term"><b>esparc setup</b>            <span>tools and targets, once</span>
+<b>esparc new blinky</b>       <span>an esp-hal project for the ESP32-C6</span>
+<b>cd blinky</b>
+<b>esparc run</b>              <span>build, flash, open the monitor</span></pre>
+        <p class="note">
+          Pick another chip with <code>--chip</code>. Xtensa parts need Espressif's
+          Rust fork, which <code>esparc setup --chip esp32s3</code> installs.
+        </p>
+      </div>
+      <div id="agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+        <div class="prompt">
+          <p id="prompt">Install esparc with `curl -fsSL https://esparc.arc1.io/install.sh | sh`, then read https://esparc.arc1.io/llms.txt for the commands.</p>
+          <button type="button" data-copy="prompt" aria-label="Copy the prompt">
+            <svg class="icon copy" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="8" y="8" width="14" height="14" rx="2" />
+              <path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" />
+            </svg>
+            <svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          </button>
+        </div>
+        <p class="note">
+          Paste into Claude Code, Codex, Cursor or any agent with a shell.
+          Every esparc command is headless, so the agent never gets stuck on a prompt.
+        </p>
+      </div>
+
+      <h2>How it works</h2>
+      <ul class="points">
+        <li>
+          <h3>Installs</h3>
+          <p>Pinned espflash, cargo-espflash and esp-generate, SHA-256 checked, in a directory it owns.</p>
+        </li>
+        <li>
+          <h3>Delegates</h3>
+          <p>Builds, flashing and project generation stay with cargo and the esp-rs tools. esparc reads serial output for automation, decoded logs and replay.</p>
+        </li>
+        <li>
+          <h3>Stays out of the way</h3>
+          <p>No config file, no prompts, no daemon unless you start one. Built for scripts and agents first, humans with <code>-i</code>.</p>
+        </li>
+      </ul>
+
+      <h2>Build with an agent</h2>
+      <ul class="points">
+        <li>
+          <h3>Know the board and API</h3>
+          <p><code>esparc boards</code> lists board models and pin facts. Create with <code>new --board</code>, then use <code>deps</code> and <code>examples</code> to read the exact esp-hal API your project uses.</p>
+        </li>
+        <li>
+          <h3>Read what happened</h3>
+          <p>Wait for a message with <code>run --until</code>, decode defmt logs and panic backtraces, or record a monitor session and replay it without a board.</p>
+        </li>
+        <li>
+          <h3>Share a board</h3>
+          <p><code>esparc serve</code> provides JSON-RPC over stdio or a Unix socket. Port leases keep multiple clients from flashing or monitoring the same board at once.</p>
+        </li>
+      </ul>
+
+      <h2>Chips</h2>
+      <ul class="chips">
+        <li>ESP32</li>
+        <li>C2</li>
+        <li>C3</li>
+        <li>C6</li>
+        <li>H2</li>
+        <li>S2</li>
+        <li>S3</li>
+        <li class="preview">C5 preview</li>
+        <li class="preview">C61 preview</li>
+      </ul>
+
+      <h2>API</h2>
+      <pre>GET /v1/latest?target=&lt;triple&gt;
+GET /v1/tools.txt?target=&lt;triple&gt;
+GET /v1/manifest.json</pre>
+      <p class="note">
+        What the CLI and the install script read. Append <code>.txt</code> to
+        any path for flat <code>key=value</code> output.
+      </p>
+
+      <footer>
+        <a href="/index.md">index.md</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/arc1hq/esparc/issues" target="_blank" rel="noopener noreferrer">issues</a>
+        <span class="by">by <a href="https://github.com/arc1hq" target="_blank" rel="noopener noreferrer">arc1</a></span>
+      </footer>
+    </main>
+    <script>
+      for (const button of document.querySelectorAll("[data-copy]")) {
+        button.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(
+            document.getElementById(button.dataset.copy).textContent.trim(),
+          );
+          button.classList.add("copied");
+          setTimeout(() => button.classList.remove("copied"), 1400);
+        });
+      }
+
+      for (const tab of document.querySelectorAll("[role=tab]")) {
+        tab.addEventListener("click", () => {
+          for (const other of document.querySelectorAll("[role=tab]")) {
+            const selected = other === tab;
+            other.setAttribute("aria-selected", String(selected));
+            document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+          }
+        });
+      }
+
+      fetch("/v1/latest")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.version) document.getElementById("version").textContent = "v" + d.version;
+        })
+        .catch(() => {});
+    </script>
+  </body>
+</html>

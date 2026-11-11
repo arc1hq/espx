@@ -1,0 +1,5 @@
+stable-aarch64-apple-darwin (active, default)
+nightly-2025-06-26-aarch64-apple-darwin
+1.79.0-aarch64-apple-darwin
+esp
+solana

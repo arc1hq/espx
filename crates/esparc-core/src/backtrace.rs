@@ -1,0 +1,226 @@
+use crate::event::Frame;
+use addr2line::Loader;
+use std::borrow::Cow;
+use std::path::Path;
+
+const LONGEST_MESSAGE: usize = 50;
+
+pub struct Symbols {
+    loader: Loader,
+}
+
+impl Symbols {
+    pub fn load(elf: &Path) -> Result<Symbols, String> {
+        Loader::new(elf)
+            .map(|loader| Symbols { loader })
+            .map_err(|e| format!("could not read the symbols in {}: {e}", elf.display()))
+    }
+
+    pub fn resolve(&self, address: u64, root: Option<&Path>) -> Vec<Frame> {
+        let mut frames = Vec::new();
+        if let Ok(mut iter) = self.loader.find_frames(address) {
+            while let Ok(Some(frame)) = iter.next() {
+                let location = frame.location.as_ref();
+                frames.push(Frame {
+                    address,
+                    function: frame
+                        .function
+                        .as_ref()
+                        .and_then(|f| f.demangle().ok().map(Cow::into_owned)),
+                    file: location.and_then(|l| l.file.map(|file| relative(file, root))),
+                    line: location.and_then(|l| l.line),
+                });
+            }
+        }
+        if frames.is_empty() {
+            frames.push(Frame {
+                address,
+                function: self
+                    .loader
+                    .find_symbol(address)
+                    .filter(|name| !name.starts_with(".L"))
+                    .map(|name| addr2line::demangle_auto(Cow::Borrowed(name), None).into_owned()),
+                file: None,
+                line: None,
+            });
+        }
+        frames
+    }
+}
+
+pub fn relative(file: &str, root: Option<&Path>) -> String {
+    root.and_then(|root| Path::new(file).strip_prefix(root).ok())
+        .map_or_else(|| file.to_string(), |p| p.display().to_string())
+}
+
+pub struct Panicked {
+    pub message: String,
+    pub addresses: Vec<u64>,
+}
+
+#[derive(Default)]
+enum State {
+    #[default]
+    Idle,
+    Message,
+    Backtrace,
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    state: State,
+    message: Vec<String>,
+    addresses: Vec<u64>,
+}
+
+impl Tracker {
+    pub fn feed(&mut self, line: &str) -> Option<Panicked> {
+        let trimmed = line.trim();
+        match self.state {
+            State::Idle => {
+                if is_banner(trimmed) {
+                    self.state = State::Message;
+                }
+                None
+            }
+            State::Message => {
+                if trimmed == "Backtrace:" {
+                    self.state = State::Backtrace;
+                } else if !trimmed.is_empty() {
+                    self.message.push(trimmed.to_string());
+                    if self.message.len() > LONGEST_MESSAGE {
+                        self.reset();
+                    }
+                }
+                None
+            }
+            State::Backtrace => {
+                let found = addresses(trimmed);
+                if !found.is_empty() {
+                    self.addresses.extend(found);
+                    None
+                } else if trimmed.is_empty() {
+                    None
+                } else {
+                    let done = self.flush();
+                    if is_banner(trimmed) {
+                        self.state = State::Message;
+                    }
+                    done
+                }
+            }
+        }
+    }
+
+    pub fn flush(&mut self) -> Option<Panicked> {
+        let panicked = (!self.addresses.is_empty() || !self.message.is_empty())
+            .then(|| Panicked {
+                message: self.message.join("\n"),
+                addresses: self.addresses.clone(),
+            })
+            .filter(|_| matches!(self.state, State::Backtrace));
+        self.reset();
+        panicked
+    }
+
+    fn reset(&mut self) {
+        self.state = State::Idle;
+        self.message.clear();
+        self.addresses.clear();
+    }
+}
+
+fn is_banner(line: &str) -> bool {
+    line.starts_with("====") && line.contains("PANIC")
+}
+
+pub fn addresses(line: &str) -> Vec<u64> {
+    line.split(|c: char| c.is_whitespace() || c == ':')
+        .filter_map(|token| {
+            let hex = token
+                .strip_prefix("0x")
+                .or_else(|| token.strip_prefix("0X"))?;
+            (hex.len() == 8 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+                .then(|| u64::from_str_radix(hex, 16).ok())
+                .flatten()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PANIC: &str = "\n\
+        ====================== PANIC ======================\n\
+        panicked at src/bin/main.rs:42:5:\n\
+        boom\n\
+        \n\
+        Backtrace:\n\
+        \n\
+        0x42000a5c\n\
+        0x4200147a\n";
+
+    #[test]
+    fn addresses_are_eight_hex_digits_with_a_prefix() {
+        assert_eq!(addresses("0x42000a5c"), [0x4200_0a5c]);
+        assert_eq!(
+            addresses("0x400d0a5c:0x3ffb1234"),
+            [0x400d_0a5c, 0x3ffb_1234]
+        );
+        assert_eq!(addresses("Saved PC:0x40800822"), [0x4080_0822]);
+        assert_eq!(addresses("entry 0x4086b91a twice 0x4086b91a").len(), 2);
+        assert!(addresses("load:0x40875730,len:0x175c").is_empty());
+        assert!(addresses("I (23) boot: chip revision: v0.2").is_empty());
+    }
+
+    #[test]
+    fn a_panic_block_is_grouped_and_closed_by_the_next_line_or_idle() {
+        let mut tracker = Tracker::default();
+        let mut panics = Vec::new();
+        for line in PANIC.lines() {
+            panics.extend(tracker.feed(line));
+        }
+        assert!(panics.is_empty());
+        let panicked = tracker.flush().unwrap();
+        assert_eq!(panicked.message, "panicked at src/bin/main.rs:42:5:\nboom");
+        assert_eq!(panicked.addresses, [0x4200_0a5c, 0x4200_147a]);
+        assert!(tracker.flush().is_none());
+
+        for line in PANIC.lines() {
+            panics.extend(tracker.feed(line));
+        }
+        let closed = tracker.feed("ESP-ROM:esp32c6-20220919").unwrap();
+        assert_eq!(closed.addresses.len(), 2);
+        assert!(tracker.flush().is_none());
+    }
+
+    #[test]
+    fn ordinary_lines_never_start_a_panic() {
+        let mut tracker = Tracker::default();
+        assert!(tracker.feed("0x42000a5c").is_none());
+        assert!(tracker.feed("Backtrace:").is_none());
+        assert!(tracker.flush().is_none());
+        assert!(tracker.feed("===== PANIC =====").is_none());
+        for i in 0..=LONGEST_MESSAGE {
+            assert!(tracker.feed(&format!("line {i}")).is_none());
+        }
+        assert!(tracker.feed("Backtrace:").is_none());
+        assert!(tracker.feed("0x42000a5c").is_none());
+        assert!(
+            tracker.flush().is_none(),
+            "the runaway block should have been dropped"
+        );
+    }
+
+    #[test]
+    fn symbols_need_a_real_elf() {
+        assert!(Symbols::load(Path::new("/nonexistent/elf")).is_err());
+        assert_eq!(
+            relative("/p/src/main.rs", Some(Path::new("/p"))),
+            "src/main.rs"
+        );
+        assert_eq!(relative("/q/lib.rs", Some(Path::new("/p"))), "/q/lib.rs");
+        assert_eq!(relative("/q/lib.rs", None), "/q/lib.rs");
+    }
+}

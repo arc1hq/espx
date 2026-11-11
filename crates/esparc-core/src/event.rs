@@ -1,0 +1,214 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    Line {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<Level>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        module: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        location: Option<String>,
+    },
+    Reset,
+    Warning {
+        message: String,
+    },
+    Panic {
+        message: String,
+        frames: Vec<Frame>,
+    },
+    Bytes {
+        hex: String,
+    },
+    Matched {
+        pattern: String,
+    },
+    Timeout {
+        after_ms: u64,
+    },
+    Done,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl Level {
+    pub fn parse(name: &str) -> Option<Level> {
+        match name {
+            "trace" => Some(Level::Trace),
+            "debug" => Some(Level::Debug),
+            "info" => Some(Level::Info),
+            "warn" => Some(Level::Warn),
+            "error" => Some(Level::Error),
+            _ => None,
+        }
+    }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Level::Trace => "TRACE",
+            Level::Debug => "DEBUG",
+            Level::Info => "INFO ",
+            Level::Warn => "WARN ",
+            Level::Error => "ERROR",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct Frame {
+    pub address: u64,
+    pub function: Option<String>,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Stamped {
+    pub ts: u64,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+impl Event {
+    pub fn line(text: impl Into<String>) -> Event {
+        Event::Line {
+            text: text.into(),
+            level: None,
+            module: None,
+            location: None,
+        }
+    }
+
+    pub fn bytes(data: &[u8]) -> Event {
+        Event::Bytes { hex: hex(data) }
+    }
+
+    pub fn stamped(&self) -> Stamped {
+        Stamped {
+            ts: now_ms(),
+            event: self.clone(),
+        }
+    }
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_tagged_by_what_happened() {
+        let line = Event::line("Hello");
+        assert_eq!(
+            serde_json::to_string(&line).unwrap(),
+            r#"{"event":"line","text":"Hello"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::Done).unwrap(),
+            r#"{"event":"done"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::Reset).unwrap(),
+            r#"{"event":"reset"}"#
+        );
+        let parsed: Event =
+            serde_json::from_str(r#"{"event":"timeout","after_ms":30000}"#).unwrap();
+        assert_eq!(parsed, Event::Timeout { after_ms: 30_000 });
+    }
+
+    #[test]
+    fn decoded_lines_carry_level_module_and_location() {
+        let line = Event::Line {
+            text: "Hello world!".to_string(),
+            level: Some(Level::Info),
+            module: Some("dfm".to_string()),
+            location: Some("src/bin/main.rs:39".to_string()),
+        };
+        let text = serde_json::to_string(&line).unwrap();
+        assert_eq!(
+            text,
+            r#"{"event":"line","text":"Hello world!","level":"info","module":"dfm","location":"src/bin/main.rs:39"}"#
+        );
+        assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), line);
+        assert_eq!(Level::parse("warn"), Some(Level::Warn));
+        assert_eq!(Level::parse("loud"), None);
+        assert_eq!(Level::Info.tag(), "INFO ");
+        assert!(Level::Error > Level::Warn);
+    }
+
+    #[test]
+    fn panics_list_their_frames() {
+        let panic = Event::Panic {
+            message: "boom".to_string(),
+            frames: vec![Frame {
+                address: 0x4200_0a5c,
+                function: Some("main".to_string()),
+                file: Some("src/bin/main.rs".to_string()),
+                line: Some(42),
+            }],
+        };
+        let value = serde_json::to_value(&panic).unwrap();
+        assert_eq!(value["event"], "panic");
+        assert_eq!(value["frames"][0]["address"], 0x4200_0a5c);
+        assert_eq!(value["frames"][0]["line"], 42);
+    }
+
+    #[test]
+    fn stamped_events_flatten_and_bytes_round_trip_through_hex() {
+        let stamped = Stamped {
+            ts: 7,
+            event: Event::bytes(b"\x00\xffAB"),
+        };
+        let text = serde_json::to_string(&stamped).unwrap();
+        assert_eq!(text, r#"{"ts":7,"event":"bytes","hex":"00ff4142"}"#);
+        let back: Stamped = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, stamped);
+        assert_eq!(unhex("00ff4142").unwrap(), b"\x00\xffAB");
+        assert_eq!(unhex("0"), None);
+        assert_eq!(unhex("zz"), None);
+        assert!(Event::Done.stamped().ts > 0);
+    }
+}

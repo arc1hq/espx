@@ -1,0 +1,83 @@
+name: tools
+
+# Mirror the esp-rs tool binaries esparc installs into R2.
+#
+# Run it from the Actions tab with the versions to publish. Every tool is
+# repackaged for the three supported targets, uploaded under
+# tools/<tool>/<version>/, and the manifest's `tools` section is rewritten
+# last so it never names an archive that is not there yet.
+
+on:
+  workflow_dispatch:
+    inputs:
+      espflash:
+        description: espflash and cargo-espflash version
+        required: true
+        default: "4.5.0"
+      esp_generate:
+        description: esp-generate version
+        required: true
+        default: "1.3.0"
+      espup:
+        description: espup version
+        required: true
+        default: "0.17.1"
+
+env:
+  BUCKET: esparc-releases
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+
+      - name: Repackage the upstream binaries
+        run: |
+          .github/scripts/mirror.sh dist \
+            "espflash=${{ inputs.espflash }}" \
+            "cargo-espflash=${{ inputs.espflash }}" \
+            "esp-generate=${{ inputs.esp_generate }}" \
+            "espup=${{ inputs.espup }}"
+
+      - name: Build the manifest
+        run: |
+          curl -fsSL https://esparc.arc1.io/v1/manifest.json -o previous.json || echo '{}' > previous.json
+          node .github/scripts/manifest.mjs tools dist previous.json manifest.json
+          (cd dist && sha256sum *.tar.gz)
+
+      - name: Upload the archives to R2
+        working-directory: web
+        run: |
+          for file in ../dist/*.tar.gz; do
+            name="$(basename "$file" .tar.gz)"
+            tool="$(echo "$name" | sed -E 's/-[0-9]+\.[0-9]+\.[0-9]+-.*$//')"
+            version="$(echo "$name" | sed -E 's/^.*-([0-9]+\.[0-9]+\.[0-9]+)-.*$/\1/')"
+            pnpm exec wrangler r2 object put \
+              "$BUCKET/tools/$tool/$version/$(basename "$file")" \
+              --file "$file" --content-type application/gzip --remote
+          done
+
+      - name: Publish the manifest
+        working-directory: web
+        run: |
+          pnpm exec wrangler r2 object put "$BUCKET/manifest.json" \
+            --file ../manifest.json --content-type application/json --remote
+
+      - name: Verify the published endpoint
+        run: |
+          sleep 5
+          curl -fsS "https://esparc.arc1.io/v1/tools.txt?target=aarch64-apple-darwin"

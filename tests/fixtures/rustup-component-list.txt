@@ -1,0 +1,8 @@
+cargo-aarch64-apple-darwin
+clippy-aarch64-apple-darwin
+rust-docs-aarch64-apple-darwin
+rust-src
+rust-std-aarch64-apple-darwin
+rust-std-riscv32imac-unknown-none-elf
+rustc-aarch64-apple-darwin
+rustfmt-aarch64-apple-darwin

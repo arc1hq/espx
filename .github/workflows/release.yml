@@ -1,0 +1,158 @@
+name: release
+
+# Tag a release to publish it:
+#
+#   edit version under [workspace.package] in the root Cargo.toml, cargo build
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# Builds every supported target, uploads the artifacts and a merged
+# manifest.json to R2, deploys the Worker, and cuts a GitHub release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)publish
+        required: true
+
+env:
+  BUCKET: esparc-releases
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - id: check
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [ "$version" != "$cargo_version" ]; then
+            echo "tag $tag does not match the workspace version $cargo_version in Cargo.toml" >&2
+            exit 1
+          fi
+          # The builds run with --locked, so a stale lock would fail four jobs
+          # in with a much less obvious message than this one.
+          lock_version="$(grep -A1 '^name = "esparc"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1)"
+          if [ "$version" != "$lock_version" ]; then
+            echo "Cargo.lock still says $lock_version: run cargo build and commit it" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo test --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          name="esparc-${{ needs.version.outputs.version }}-${{ matrix.target }}.tar.gz"
+          strip "target/${{ matrix.target }}/release/esparc" || true
+          tar -czf "$name" -C "target/${{ matrix.target }}/release" esparc
+          echo "ARTIFACT=$name" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ARTIFACT }}
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Build the manifest
+        run: |
+          curl -fsSL https://esparc.arc1.io/v1/manifest.json -o previous.json || echo '{}' > previous.json
+          node .github/scripts/manifest.mjs release \
+            "$VERSION" \
+            "https://github.com/${{ github.repository }}/releases/tag/$TAG" \
+            dist previous.json manifest.json
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload artifacts to R2
+        working-directory: web
+        run: |
+          for file in ../dist/*.tar.gz; do
+            pnpm exec wrangler r2 object put \
+              "$BUCKET/releases/$VERSION/$(basename "$file")" \
+              --file "$file" --content-type application/gzip --remote
+          done
+
+      # Last, so the manifest never advertises an artifact that is not there yet.
+      - name: Publish the manifest
+        working-directory: web
+        run: |
+          pnpm exec wrangler r2 object put "$BUCKET/manifest.json" \
+            --file ../manifest.json --content-type application/json --remote
+
+      - name: Deploy the Worker
+        working-directory: web
+        run: pnpm exec wrangler deploy
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
+            --title "esparc $VERSION" --generate-notes || \
+          gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+
+      - name: Verify the published endpoint
+        run: |
+          sleep 5
+          curl -fsS "https://esparc.arc1.io/v1/latest.txt?target=aarch64-apple-darwin"

@@ -1,0 +1,104 @@
+<!doctype html>
+<!--
+  Source for public/og.png. Regenerate after editing:
+
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+      --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+      --window-size=1200,630 --screenshot=public/og.png web/og.html
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+
+      body {
+        width: 1200px;
+        height: 630px;
+        background: #fff;
+        color: #111;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+        overflow: hidden;
+        position: relative;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .grid {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(#d4d4d4 1.6px, transparent 1.6px);
+        background-size: 28px 28px;
+        background-position: 14px 14px;
+        -webkit-mask-image: linear-gradient(100deg, transparent 40%, #000 95%);
+        mask-image: linear-gradient(100deg, transparent 40%, #000 95%);
+      }
+
+      .content {
+        position: absolute;
+        left: 96px;
+        top: 50%;
+        transform: translateY(-50%);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 44px;
+        font-size: 34px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+      }
+
+      .mark {
+        width: 44px;
+        height: 44px;
+        fill: none;
+        stroke: #111;
+        stroke-width: 2.6;
+        stroke-linecap: round;
+      }
+
+      .mark circle { fill: #ff4d1c; stroke: none; }
+
+      h1 {
+        font-size: 104px;
+        font-weight: 600;
+        letter-spacing: -0.045em;
+        line-height: 1.02;
+      }
+
+      h1 span { color: #a3a3a3; }
+
+      .install {
+        display: inline-flex;
+        align-items: center;
+        margin-top: 52px;
+        padding: 18px 26px;
+        background: #fafafa;
+        border: 1px solid #e5e5e5;
+        border-radius: 14px;
+        font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+        font-size: 24px;
+        color: #111;
+      }
+
+      .install b { font-weight: 400; color: #a3a3a3; margin-right: 14px; }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+
+    <div class="content">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 24 24">
+          <path d="M12 4a8 8 0 1 0 8 8" />
+          <circle cx="18.4" cy="5.6" r="2.2" />
+        </svg>
+        esparc
+      </div>
+      <h1>Rust on ESP32.<br /><span>Zero setup.</span></h1>
+      <div class="install"><b>$</b>curl -fsSL https://esparc.arc1.io/install.sh | sh</div>
+    </div>
+  </body>
+</html>
