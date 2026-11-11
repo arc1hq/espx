@@ -198,3 +198,35 @@ succeeds through `espx mcp` alone.
   chip temperature every second and blink the LED" from an empty folder to a
   working board, then finds and fixes a planted panic and a planted watchdog
   reset from espx's output alone.
+
+## Status (2026-11-11): phases 1 and 2 complete
+
+Merged: #1 config-safety, #4 core-signals, #2 core-hub, #3 mcp. On `main`,
+`cargo test --workspace` passes, and so does the e2e suite on the ESP32-C6
+(4 tests).
+
+Demo, run with Claude Code using only the espx MCP server plus file editing
+(no shell):
+
+- **From an empty folder:** 22 tool calls, 2 min. The agent created
+  `thermo` bound to the board, fixed a compile error (`esp_hal::tsens` needs
+  esp-hal's `unstable` feature) from the build diagnostics, flashed, and
+  confirmed temperature readings and LED toggles on the monitor.
+- **Planted bugs:** 17 tool calls, 2 min. The agent found a `TG0_WDT`
+  watchdog reset (a busy-wait that grew longer each loop) from the boot
+  reason. With that fixed, it found the out-of-bounds panic the watchdog had
+  been hiding (`src/bin/main.rs:60:9`). It fixed both with a ring buffer, and
+  the board ran for 20 s with no reset.
+
+Known gaps, carried forward:
+
+- No captured power-on or deep-sleep-wake banner; those boot reasons are
+  covered by code-table tests only.
+- Patterns are `regex-lite`, so there is no look-around. Agents get a clear
+  `bad_pattern` error and rephrase.
+- After a deep-sleep wake, roughly the first 0.5 s of output is lost: native
+  USB re-enumerates too late to catch it.
+- A flash can't be cancelled mid-write.
+- Xtensa exception parsing has not been tested on hardware.
+- The interactive monitor still uses espflash (key handling).
+- No CI, by decision.
