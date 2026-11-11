@@ -288,6 +288,48 @@ mod tests {
         assert_eq!(frames[0].function, None);
         assert_eq!(texts(&out).len(), 8);
     }
+
+    #[test]
+    fn an_exception_replaces_the_panic_and_the_next_software_boot_is_a_panic() {
+        let mut out = Vec::new();
+        let mut decoder = Decoder::new(None, false, None, &mut out);
+        decoder.feed(
+            b"====================== PANIC ======================\npanicked at esp-hal/src/exception_handler/mod.rs:115:5:\nException 'Load access fault' mepc=0x42000a5c, mtval=0x00000004\nTrapFrame\n\nBacktrace:\n\n0x4200147a\nESP-ROM:esp32c6-20220919\nrst:0xc (SW_CPU_HPSYS),boot:0x6c (SPI_FAST_FLASH_BOOT)\nrst:0xc (SW_CPU_HPSYS),boot:0x6c (SPI_FAST_FLASH_BOOT)\n",
+            &mut out,
+        );
+        let Some(Event::Exception {
+            kind,
+            address,
+            frames,
+        }) = out.iter().find(|e| matches!(e, Event::Exception { .. }))
+        else {
+            panic!("no exception event: {out:?}");
+        };
+        assert_eq!(kind, "Load access fault");
+        assert_eq!(*address, Some(4));
+        let addresses: Vec<u64> = frames.iter().map(|f| f.address).collect();
+        assert_eq!(addresses, [0x4200_0a5c, 0x4200_147a]);
+        assert!(!out.iter().any(|e| matches!(e, Event::Panic { .. })));
+        let boots: Vec<BootReason> = out
+            .iter()
+            .filter_map(|e| match e {
+                Event::Boot { reason, .. } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(boots, [BootReason::Panic, BootReason::Software]);
+        let rom = out
+            .iter()
+            .position(|e| matches!(e, Event::Line { text, .. } if text.starts_with("rst:")))
+            .unwrap();
+        assert!(matches!(
+            &out[rom + 1],
+            Event::Boot {
+                code: Some(0xc),
+                ..
+            }
+        ));
+    }
 }
 
 #[cfg(test)]
