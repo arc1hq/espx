@@ -385,30 +385,43 @@ impl Hub {
                 let _ = answer.recv();
             }
         }
-        let started = Instant::now();
+        let mut started: Option<Instant> = None;
         let mut size = None;
         let mut percent = None;
-        ring.push(Event::Flashing { percent: 0 });
+        let begin = |started: &mut Option<Instant>| {
+            if started.is_none() {
+                *started = Some(Instant::now());
+                ring.push(Event::Flashing { percent: 0 });
+            }
+        };
         let flashed = self
             .backend
             .flash(&port.path, project, &options, &mut |line| {
                 match espflash::parse_flash_line(&line) {
-                    Some(FlashLine::Size(bytes)) => size = Some(bytes),
+                    Some(FlashLine::Size(bytes)) => {
+                        size = Some(bytes);
+                        begin(&mut started);
+                    }
                     Some(FlashLine::Progress(now)) if percent.is_none_or(|last| now > last) => {
+                        begin(&mut started);
                         percent = Some(now);
-                        ring.push(Event::Flashing { percent: now });
+                        if now > 0 {
+                            ring.push(Event::Flashing { percent: now });
+                        }
                     }
                     _ => {}
                 }
                 sink(&line);
             });
         if flashed.is_ok() {
+            begin(&mut started);
             if percent != Some(100) {
                 ring.push(Event::Flashing { percent: 100 });
             }
+            let elapsed = started.map_or(Duration::ZERO, |at| at.elapsed());
             ring.push(Event::Flashed {
                 bytes: size.unwrap_or_default(),
-                ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
             });
         }
         let back = match &commands {
