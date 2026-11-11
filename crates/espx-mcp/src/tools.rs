@@ -1,0 +1,1512 @@
+use crate::jobs::{Job, Jobs};
+use crate::params;
+use crate::replay::{self, Recordings};
+use crate::reply::{plural, seconds, value, Reply};
+use crate::shape::{self, plain, Limits, Shaped};
+use espx_core::board::BoardId;
+use espx_core::boot::BootReason;
+use espx_core::cargo::{self, Diagnostic, Project};
+use espx_core::config::{self, Action, AgentPolicy, BoardTarget, Names, ProjectConfig, Selection};
+use espx_core::error::Error;
+use espx_core::event::Event;
+use espx_core::exec::Sink;
+use espx_core::hub::{
+    self, Backend, Cursor, Filter, FlashOptions, Hub, MonitorOptions, Sequenced, SessionId,
+};
+use espx_core::paths::resolve_dir;
+use espx_core::recover::{self, RETRY_BAUD};
+use espx_core::scaffold::{self, NewProject};
+use espx_core::setup::{self, Progress};
+use espx_core::size::Size;
+use espx_core::tools::{self as toolset, Tool};
+use espx_core::watch::Watch as Script;
+use espx_core::{boards, chips, context, deps, doctor, espflash, examples};
+use regex_lite::Regex;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+const READ_SLICE: Duration = Duration::from_millis(250);
+const BOOT_WAIT: Duration = Duration::from_secs(3);
+const MAX_EVENTS: usize = 2000;
+const MAX_DIAGNOSTICS: usize = 10;
+const BODY_BYTES: usize = 12 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct Meta {
+    pub board: BoardId,
+    pub port: String,
+    pub root: Option<PathBuf>,
+    pub cursor: Cursor,
+}
+
+pub struct Shared {
+    pub hub: Arc<Hub>,
+    pub recordings: Arc<Recordings>,
+    pub jobs: Jobs,
+    pub cwd: PathBuf,
+    sessions: Mutex<HashMap<SessionId, Meta>>,
+}
+
+impl Shared {
+    pub fn new(cwd: PathBuf) -> Shared {
+        let recordings = Arc::new(Recordings::default());
+        let backend: Arc<dyn Backend> = Arc::clone(&recordings) as Arc<dyn Backend>;
+        Shared {
+            hub: Arc::new(Hub::with_backend(backend, hub::LIMITS)),
+            recordings,
+            jobs: Jobs::default(),
+            cwd,
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, Meta>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn session_list(&self) -> Vec<(SessionId, Meta)> {
+        let mut list: Vec<(SessionId, Meta)> = self
+            .sessions()
+            .iter()
+            .map(|(id, meta)| (*id, meta.clone()))
+            .collect();
+        list.sort_by_key(|(id, _)| id.0);
+        list
+    }
+
+    pub fn session_for(&self, board: &str) -> Option<(SessionId, Meta)> {
+        self.session_list().into_iter().find(|(_, meta)| {
+            meta.board.as_str() == board
+                || meta.port == board
+                || Path::new(&meta.port)
+                    .file_name()
+                    .is_some_and(|name| name == board)
+        })
+    }
+
+    pub fn shutdown(&self) {
+        self.jobs.cancel_all();
+        for (session, _) in self.session_list() {
+            self.hub.detach(session);
+        }
+    }
+}
+
+pub fn key(target: &BoardTarget) -> BoardId {
+    BoardId(target.id.clone())
+}
+
+pub struct Call {
+    pub shared: Arc<Shared>,
+    pub client: String,
+    pub board: Option<String>,
+}
+
+impl Call {
+    pub fn dir(&self, dir: Option<&str>) -> PathBuf {
+        let path = dir.map_or_else(|| self.shared.cwd.clone(), |dir| self.shared.cwd.join(dir));
+        resolve_dir(&path.to_string_lossy())
+    }
+
+    fn project(&self, dir: Option<&str>) -> Result<Project, Error> {
+        Project::open(&self.dir(dir))
+    }
+
+    fn optional_project(&self, dir: Option<&str>) -> Result<Option<Project>, Error> {
+        match (dir, self.project(dir)) {
+            (_, Ok(project)) => Ok(Some(project)),
+            (None, Err(_)) => Ok(None),
+            (Some(_), Err(error)) => Err(error),
+        }
+    }
+
+    fn target(&mut self, dir: Option<&Path>, port: Option<&str>) -> Result<BoardTarget, Error> {
+        let target = match port.filter(|port| replay::is_replay(port)) {
+            Some(path) => BoardTarget {
+                id: path.to_string(),
+                port: path.to_string(),
+                name: None,
+                selected_by: Selection::Flag,
+            },
+            None => config::resolve_board(dir, port)?,
+        };
+        self.board = Some(target.id.clone());
+        Ok(target)
+    }
+
+    fn allow(action: Action, target: &BoardTarget, dir: Option<&Path>) -> Result<(), Error> {
+        if replay::is_replay(&target.port) {
+            return Ok(());
+        }
+        AgentPolicy::load(dir)?.check(action, &target.id)
+    }
+
+    fn hub(&self) -> &Hub {
+        &self.shared.hub
+    }
+
+    fn holder(&self) -> &str {
+        &self.client
+    }
+}
+
+pub fn doctor() -> Reply {
+    let checks = doctor::checks();
+    let failing: Vec<&str> = checks
+        .iter()
+        .filter(|check| !check.optional && !matches!(check.status, doctor::Status::Ok(_)))
+        .map(|check| check.name.as_str())
+        .collect();
+    let summary = if failing.is_empty() {
+        format!(
+            "All {} required checks pass; espx can build and flash RISC-V chips.",
+            checks.iter().filter(|check| !check.optional).count()
+        )
+    } else {
+        format!(
+            "{} need attention: {}. Run the setup tool to install them.",
+            plural(failing.len(), "check", "checks"),
+            failing.join(", ")
+        )
+    };
+    Reply::ok(summary, json!({ "checks": checks }))
+}
+
+fn describe_setup(progress: &Progress) -> String {
+    match progress {
+        Progress::ReadingManifest => "reading the tool manifest".to_string(),
+        Progress::ToolCurrent { tool, version } => format!("{} {version} is current", tool.name()),
+        Progress::ToolDownloading { tool, version, .. } => {
+            format!("downloading {} {version}", tool.name())
+        }
+        Progress::ToolInstalled { tool, version, .. } => {
+            format!("installed {} {version}", tool.name())
+        }
+        Progress::RustSrcPresent => "rust-src is installed".to_string(),
+        Progress::RustSrcAdding => "adding rust-src".to_string(),
+        Progress::RustSrcAdded => "added rust-src".to_string(),
+        Progress::TargetsPresent(targets) => format!("targets present: {}", targets.join(", ")),
+        Progress::TargetsAdding(targets) => format!("adding targets {}", targets.join(", ")),
+        Progress::TargetsAdded(targets) => format!("added targets {}", targets.join(", ")),
+        Progress::XtensaPresent => "the esp toolchain is installed".to_string(),
+        Progress::XtensaInstalling => "installing the esp toolchain with espup".to_string(),
+        Progress::XtensaInstalled { export } => {
+            format!(
+                "installed the esp toolchain; exports in {}",
+                export.display()
+            )
+        }
+        Progress::ShellLineAdded { rc } => format!("added the shell line to {}", rc.display()),
+        Progress::ShellLineFailed { error } => format!("could not add the shell line: {error}"),
+        Progress::Ready { chips, bin } => {
+            format!(
+                "ready for {} with tools in {}",
+                chips.join(", "),
+                bin.display()
+            )
+        }
+    }
+}
+
+pub fn setup(args: &params::Setup, job: &Job) -> Result<Reply, Error> {
+    let mut ready = None;
+    setup::run(args.chip.as_deref(), false, &mut |progress| {
+        let text = describe_setup(&progress);
+        job.line(text.clone());
+        job.progress(text, None);
+        if let Progress::Ready { chips, bin } = progress {
+            ready = Some((chips, bin));
+        }
+    })?;
+    let (chips, bin) = ready.unwrap_or_default();
+    Ok(Reply::ok(
+        format!(
+            "Setup is done: the tools are in {} and the toolchain is ready for {}.",
+            bin.display(),
+            chips.join(", ")
+        ),
+        json!({ "chips": chips, "bin": bin, "log": job.lines() }),
+    ))
+}
+
+pub fn chips() -> Reply {
+    let stable: Vec<&str> = chips::CHIPS
+        .iter()
+        .filter(|chip| chip.stable)
+        .map(|chip| chip.id)
+        .collect();
+    Reply::ok(
+        format!(
+            "espx supports {} chips; stable: {}. The default is {}.",
+            chips::CHIPS.len(),
+            stable.join(", "),
+            chips::DEFAULT
+        ),
+        json!({ "chips": chips::CHIPS }),
+    )
+}
+
+fn board_facts(board: &boards::Board) -> String {
+    let led = board.led.map_or_else(
+        || format!("no user LED ({})", board.led_kind),
+        |pin| format!("LED on GPIO{pin} ({})", board.led_kind),
+    );
+    format!(
+        "{} ({}, chip {}): {led}, button on GPIO{}, UART TX GPIO{} / RX GPIO{}. Docs: {}",
+        board.name, board.id, board.chip, board.button, board.uart_tx, board.uart_rx, board.link
+    )
+}
+
+pub fn board_catalog(args: &params::BoardCatalog) -> Result<Reply, Error> {
+    if let Some(id) = &args.board {
+        let board = boards::find(id)?;
+        return Ok(Reply::ok(board_facts(board), json!({ "board": board })));
+    }
+    let ids: Vec<&str> = boards::BOARDS.iter().map(|board| board.id).collect();
+    Ok(Reply::ok(
+        format!(
+            "espx knows {} boards: {}. Pass one as `board` for its pins.",
+            ids.len(),
+            ids.join(", ")
+        ),
+        json!({ "boards": boards::BOARDS }),
+    ))
+}
+
+pub fn devices(call: &Call) -> Reply {
+    let names = Names::load().unwrap_or_default();
+    let boards: Vec<Value> = call
+        .hub()
+        .boards()
+        .into_iter()
+        .map(|state| {
+            let mut entry = value(&state);
+            entry["name"] = json!(names.name_of(state.id.as_str()));
+            entry["interface"] = json!(state
+                .port
+                .usb
+                .as_ref()
+                .map(espx_core::espflash::Usb::describe));
+            entry
+        })
+        .collect();
+    let mut summary = match boards.len() {
+        0 => "No dev board is attached. Ask a person to plug one in with a data cable.".to_string(),
+        n => format!("{} attached:", plural(n, "board", "boards")),
+    };
+    for entry in &boards {
+        let _ = write!(
+            summary,
+            " {} on {}",
+            entry["id"].as_str().unwrap_or("?"),
+            entry["port"]["path"].as_str().unwrap_or("?")
+        );
+        if let Some(interface) = entry["interface"].as_str() {
+            let _ = write!(summary, " ({interface})");
+        }
+        if let Some(name) = entry["name"].as_str() {
+            let _ = write!(summary, " named {name}");
+        }
+        if entry["connected"] == false {
+            summary.push_str(", not on the bus right now");
+        }
+        if let Some(session) = entry["session"].as_u64() {
+            let _ = write!(summary, ", monitor session {session} open");
+        }
+        if let Some(lease) = entry["lease"].as_str() {
+            let _ = write!(summary, ", in use by {lease}");
+        }
+        summary.push(';');
+    }
+    let summary = summary.trim_end_matches(';').to_string();
+    Reply::ok(summary, json!({ "boards": boards }))
+}
+
+pub fn board_info(call: &mut Call, args: &params::Board) -> Result<Reply, Error> {
+    toolset::ensure(&[Tool::Espflash])?;
+    let dir = call.dir(args.dir.as_deref());
+    let target = call.target(Some(&dir), args.port.as_deref())?;
+    let info = call
+        .hub()
+        .borrow(&key(&target), Some(call.holder()), |port| {
+            espflash::board_info(Some(&port.path))
+        })?;
+    let mut summary = format!("{} on {}", info.chip, target.port);
+    for (label, item) in [
+        ("revision", &info.revision),
+        ("flash", &info.flash_size),
+        ("crystal", &info.crystal),
+        ("MAC", &info.mac),
+    ] {
+        if let Some(item) = item {
+            let _ = write!(summary, ", {label} {item}");
+        }
+    }
+    summary.push_str(". Reading it reset the board.");
+    Ok(Reply::ok(summary, json!({ "board": target, "info": info })))
+}
+
+pub fn project_new(call: &Call, args: &params::New) -> Result<Reply, Error> {
+    let target = scaffold::resolve(args.chip.as_deref(), args.board.as_deref())?;
+    let dir = call.dir(args.dir.as_deref());
+    std::fs::create_dir_all(&dir).map_err(|source| Error::WriteFailed {
+        path: dir.display().to_string(),
+        source,
+    })?;
+    let mut log = Vec::new();
+    let path = scaffold::create(
+        target,
+        &NewProject {
+            name: &args.name,
+            dir: &dir,
+            port: args.port.as_deref(),
+            board_id: args.board_id.as_deref(),
+            options: &args.options,
+            interactive: false,
+        },
+        Sink::Lines(&mut |line| log.push(line)),
+    )?;
+    let project = Project::open(&path)?;
+    let mut summary = format!(
+        "Created {} in {}. Its AGENTS.md describes the espx loop",
+        project.describe(),
+        path.display()
+    );
+    if let Some(board) = target.board {
+        let _ = write!(summary, " and the {} pins", board.name);
+    }
+    summary.push('.');
+    match &args.board_id {
+        Some(id) => {
+            let _ = write!(summary, " espx.toml binds board {id}, so flash and reset are allowed on it.");
+        }
+        None => summary.push_str(" No board is bound: pass board_id (from devices) to allow flashing, or add [board] id to espx.toml."),
+    }
+    let _ = write!(summary, " Next: build with dir `{}`.", path.display());
+    let tail: Vec<String> = log.iter().rev().take(20).rev().cloned().collect();
+    Ok(Reply::ok(
+        summary,
+        json!({
+            "project": project,
+            "agents": path.join(scaffold::AGENTS_FILE),
+            "board_id": args.board_id,
+            "log": tail,
+        }),
+    ))
+}
+
+fn binary_bytes(project: &Project) -> Option<u64> {
+    project
+        .release_binary()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len())
+}
+
+pub fn project_info(call: &Call, args: &params::Dir) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let config = ProjectConfig::load(&project.dir)?;
+    let locked = deps::read(&project).ok();
+    let mut summary = format!("{} in {}", project.describe(), project.dir.display());
+    match project.release_binary() {
+        Some(path) => {
+            let _ = write!(summary, "; release binary {}", path.display());
+        }
+        None => summary.push_str("; not built yet"),
+    }
+    if let Some(id) = config.board_id() {
+        let _ = write!(summary, "; bound to board {id}");
+    }
+    summary.push('.');
+    Ok(Reply::ok(
+        summary,
+        json!({
+            "project": project,
+            "binary": project.release_binary(),
+            "binary_bytes": binary_bytes(&project),
+            "config": config,
+            "crates": locked,
+        }),
+    ))
+}
+
+pub fn deps(call: &Call, args: &params::Dir) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let crates = deps::read(&project)?;
+    let listed: Vec<String> = crates
+        .iter()
+        .map(|dep| format!("{} {}", dep.name, dep.version))
+        .collect();
+    Ok(Reply::ok(
+        format!("Cargo.lock resolves {}.", listed.join(", ")),
+        json!({ "crates": crates }),
+    ))
+}
+
+pub fn examples_list(call: &Call, args: &params::Dir) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let cache = examples::cache(&project)?;
+    let list: Vec<String> = examples::read(&project, None)?
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let chip = project.chip.map_or("this chip", |chip| chip.name);
+    Ok(Reply::ok(
+        format!(
+            "{} from {} support the {chip}. Read one with example_read.",
+            plural(list.len(), "example", "examples"),
+            cache.tag
+        ),
+        json!({ "tag": cache.tag, "examples": list }),
+    )
+    .with_body(list.join("\n")))
+}
+
+pub fn example_read(call: &Call, args: &params::Example) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let cache = examples::cache(&project)?;
+    let source = examples::read(&project, Some(&args.name))?;
+    Ok(Reply::ok(
+        format!(
+            "{} from {} ({} lines). Adapt it to this project's board pins; the API matches the esp-hal this project resolves.",
+            args.name,
+            cache.tag,
+            source.lines().count()
+        ),
+        json!({ "name": args.name, "tag": cache.tag, "source": source }),
+    )
+    .with_body(source))
+}
+
+pub fn context(call: &Call, args: &params::Context) -> Result<Reply, Error> {
+    let dir = call.dir(args.dir.as_deref());
+    let mut gathered = context::gather(&dir, args.board.as_deref())?;
+    let boards = call.hub().boards();
+    gathered.attached = Some(boards.iter().map(|state| state.port.clone()).collect());
+    let mut text = context::markdown(&gathered);
+    let sessions = call.shared.session_list();
+    if !sessions.is_empty() {
+        text.push_str("\n## Monitor sessions\n\n");
+        for (id, meta) in &sessions {
+            let _ = writeln!(text, "- session {} on `{}`", id.0, meta.port);
+        }
+    }
+    let summary = format!(
+        "{} with esp-hal {}{}.",
+        gathered.project.describe(),
+        gathered
+            .hal()
+            .map_or("(unknown version)", |hal| hal.version.as_str()),
+        gathered
+            .board
+            .map(|board| format!(" on a {}", board.name))
+            .unwrap_or_default()
+    );
+    Ok(Reply::ok(
+        summary,
+        json!({ "context": gathered, "boards": boards, "sessions": sessions.iter().map(|(id, meta)| json!({"session": id.0, "port": meta.port})).collect::<Vec<_>>() }),
+    )
+    .with_body(text))
+}
+
+fn cargo_line(job: &Job, all: &mut Vec<String>, line: String) {
+    let trimmed = line.trim_start();
+    if [
+        "Compiling",
+        "Finished",
+        "Building",
+        "Flashing",
+        "Connecting",
+        "Chip type",
+    ]
+    .iter()
+    .any(|prefix| trimmed.starts_with(prefix))
+    {
+        job.progress(trimmed.to_string(), None);
+    }
+    job.line(line.clone());
+    all.push(line);
+}
+
+fn location(diagnostic: &Diagnostic) -> Option<String> {
+    let file = diagnostic.file.as_deref()?;
+    Some(match (diagnostic.line, diagnostic.column) {
+        (Some(line), Some(column)) => format!("{file}:{line}:{column}"),
+        (Some(line), None) => format!("{file}:{line}"),
+        _ => file.to_string(),
+    })
+}
+
+fn is_summary(diagnostic: &Diagnostic) -> bool {
+    diagnostic.file.is_none()
+        && (diagnostic.message.ends_with("emitted")
+            || diagnostic.message.starts_with("aborting due to"))
+}
+
+fn rendered(diagnostic: &Diagnostic) -> String {
+    diagnostic.rendered.clone().unwrap_or_else(|| {
+        let place = location(diagnostic)
+            .map(|place| format!("\n  --> {place}"))
+            .unwrap_or_default();
+        format!("{}: {}{place}", diagnostic.level, diagnostic.message)
+    })
+}
+
+fn diagnostics_body(found: &[Diagnostic]) -> String {
+    let mut body = String::new();
+    for diagnostic in found.iter().take(MAX_DIAGNOSTICS) {
+        let text = rendered(diagnostic);
+        if body.len() + text.len() > BODY_BYTES {
+            break;
+        }
+        body.push_str(text.trim_end());
+        body.push_str("\n\n");
+    }
+    body.trim_end().to_string()
+}
+
+fn first(kind: &str, found: &[&Diagnostic]) -> String {
+    let Some(diagnostic) = found.first() else {
+        return String::new();
+    };
+    let code = diagnostic
+        .code
+        .as_ref()
+        .map(|code| format!("{code} "))
+        .unwrap_or_default();
+    let place = location(diagnostic)
+        .map(|place| format!(" at {place}"))
+        .unwrap_or_default();
+    format!(
+        " with {}. First: {code}{}{place}.",
+        plural(found.len(), kind, &format!("{kind}s")),
+        diagnostic.message
+    )
+}
+
+fn kib(bytes: u64) -> String {
+    if bytes >= 1 << 20 {
+        format!("{:.1} MiB", bytes as f64 / f64::from(1u32 << 20))
+    } else {
+        format!("{} KiB", bytes.div_ceil(1024))
+    }
+}
+
+fn describe_size(size: &Size) -> String {
+    let mut text = format!("flash {}", kib(size.flash));
+    if let Some(partition) = size.app_partition {
+        let _ = write!(
+            text,
+            " of the {} app partition ({:.0}%)",
+            kib(partition),
+            size.flash as f64 * 100.0 / partition.max(1) as f64
+        );
+    }
+    let _ = write!(text, ", RAM {}", kib(size.ram));
+    text
+}
+
+pub struct Built {
+    pub size: Option<Size>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub elapsed_ms: u128,
+}
+
+pub enum Compiled {
+    Built(Built),
+    Failed(Box<Reply>),
+}
+
+pub fn compile(project: &Project, extra: &[String], job: &Job) -> Result<Compiled, Error> {
+    let started = Instant::now();
+    let mut lines = Vec::new();
+    let mut found: Vec<Diagnostic> = Vec::new();
+    let mut size = None;
+    let result = cargo::build(
+        project,
+        extra,
+        false,
+        Sink::Cancellable(&mut |line| cargo_line(job, &mut lines, line), &job.cancel),
+        &mut |event| match event {
+            Event::Diagnostic(diagnostic) if !is_summary(diagnostic) => {
+                found.push(diagnostic.clone());
+            }
+            Event::Size(measured) => size = Some(*measured),
+            Event::Line { text, .. } => job.line(text.clone()),
+            Event::Warning { message } => job.line(format!("warning: {message}")),
+            _ => {}
+        },
+    );
+    let elapsed_ms = started.elapsed().as_millis();
+    match result {
+        Ok(measured) => Ok(Compiled::Built(Built {
+            size: measured.or(size),
+            diagnostics: found,
+            elapsed_ms,
+        })),
+        Err(Error::Interrupted) => Err(Error::Interrupted),
+        Err(error @ (Error::BuildFailed { .. } | Error::ImageTooLarge { .. })) => Ok(
+            Compiled::Failed(Box::new(build_failure(&error, &found, size, &lines))),
+        ),
+        Err(error) => Err(error),
+    }
+}
+
+fn build_failure(
+    error: &Error,
+    found: &[Diagnostic],
+    size: Option<Size>,
+    lines: &[String],
+) -> Reply {
+    let errors: Vec<&Diagnostic> = found.iter().filter(|d| d.level == "error").collect();
+    let mut ordered: Vec<Diagnostic> = errors.iter().map(|d| (*d).clone()).collect();
+    ordered.extend(found.iter().filter(|d| d.level != "error").cloned());
+    ordered.truncate(MAX_DIAGNOSTICS);
+    let summary = match (error, errors.is_empty()) {
+        (Error::ImageTooLarge { .. }, _) => format!(
+            "{error} {}",
+            size.as_ref().map(describe_size).unwrap_or_default()
+        ),
+        (_, false) => format!("The build failed{}", first("error", &errors)),
+        (_, true) => error.to_string(),
+    };
+    let body = if ordered.is_empty() {
+        tail(lines, 30).join("\n")
+    } else {
+        diagnostics_body(&ordered)
+    };
+    Reply::fail(
+        summary.trim().to_string(),
+        json!({
+            "error": error.report(),
+            "diagnostics": ordered,
+            "size": size,
+            "tail": if ordered.is_empty() { tail(lines, 30) } else { Vec::new() },
+        }),
+    )
+    .with_body(body)
+}
+
+pub fn build(call: &Call, args: &params::Build, job: &Job) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let built = match compile(&project, &args.extra, job)? {
+        Compiled::Built(built) => built,
+        Compiled::Failed(reply) => return Ok(*reply),
+    };
+    let warnings: Vec<&Diagnostic> = built
+        .diagnostics
+        .iter()
+        .filter(|d| d.level != "error")
+        .take(MAX_DIAGNOSTICS)
+        .collect();
+    let mut summary = format!(
+        "Built {} in {}",
+        project.describe(),
+        seconds(built.elapsed_ms)
+    );
+    if let Some(size) = &built.size {
+        let _ = write!(summary, ": {}", describe_size(size));
+    }
+    if warnings.is_empty() {
+        summary.push_str(", no warnings.");
+    } else {
+        summary.push_str(&first("warning", &warnings));
+    }
+    let owned: Vec<Diagnostic> = warnings.iter().map(|d| (*d).clone()).collect();
+    Ok(Reply::ok(
+        summary,
+        json!({
+            "project": project,
+            "binary": project.release_binary(),
+            "size": built.size,
+            "elapsed_ms": built.elapsed_ms,
+            "diagnostics": owned,
+        }),
+    )
+    .with_body(diagnostics_body(&owned)))
+}
+
+fn tail(lines: &[String], count: usize) -> Vec<String> {
+    lines[lines.len().saturating_sub(count)..].to_vec()
+}
+
+struct Flashed {
+    result: Result<(), Error>,
+    lines: Vec<String>,
+    retried: bool,
+}
+
+fn flash_with_retry(
+    call: &Call,
+    job: &Job,
+    project: &Project,
+    board: &BoardId,
+    baud: Option<u32>,
+    extra: &[String],
+) -> Flashed {
+    let mut lines = Vec::new();
+    let attempt = |baud: Option<u32>, lines: &mut Vec<String>| {
+        call.hub().flash(
+            board,
+            project,
+            FlashOptions {
+                baud,
+                extra: extra.to_vec(),
+                holder: Some(call.client.clone()),
+            },
+            &mut |line| cargo_line(job, lines, line.to_string()),
+        )
+    };
+    let mut result = attempt(baud, &mut lines);
+    let mut retried = baud == Some(RETRY_BAUD);
+    if matches!(&result, Err(e) if !matches!(e, Error::Interrupted))
+        && recover::connection_failed(&lines)
+        && !retried
+        && !job.is_cancelled()
+    {
+        job.line("espx: the bootloader did not answer; retrying at 115200 baud");
+        lines.clear();
+        result = attempt(Some(RETRY_BAUD), &mut lines);
+        retried = true;
+    }
+    Flashed {
+        result,
+        lines,
+        retried,
+    }
+}
+
+fn flash_failure(error: Error, flashed: &Flashed) -> Result<Reply, Error> {
+    if matches!(error, Error::Interrupted) {
+        return Err(error);
+    }
+    let mut reply = Reply::from_error(&error)
+        .with("tail", json!(tail(&flashed.lines, 30)))
+        .with("retried", json!(flashed.retried))
+        .with_body(tail(&flashed.lines, 30).join("\n"));
+    if let Some(needs) = recover::diagnose(&error, &flashed.lines, flashed.retried) {
+        reply.summary = format!("Flashing failed and needs a person: {}", needs.message);
+        reply = reply.with("needs_human", value(&needs));
+    }
+    Ok(reply)
+}
+
+fn boot_after(hub: &Hub, session: SessionId, from: Cursor) -> Option<(BootReason, String)> {
+    let deadline = Instant::now() + BOOT_WAIT;
+    let mut cursor = from;
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let batch = hub
+            .read(
+                session,
+                cursor,
+                256,
+                left.min(READ_SLICE),
+                &Filter::default(),
+            )
+            .ok()?;
+        cursor = batch.next;
+        for item in batch.events {
+            if let Event::Boot { reason, raw, .. } = item.event {
+                return Some((reason, raw));
+            }
+        }
+    }
+    None
+}
+
+fn boot_value(boot: Option<&(BootReason, String)>) -> Value {
+    boot.map_or(
+        Value::Null,
+        |(reason, raw)| json!({ "reason": reason, "raw": raw }),
+    )
+}
+
+fn project_baud(project: &Project, baud: Option<u32>) -> Result<Option<u32>, Error> {
+    Ok(baud.or(ProjectConfig::load(&project.dir)?.baud()))
+}
+
+pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let target = call.target(Some(&project.dir), args.port.as_deref())?;
+    Call::allow(Action::Flash, &target, Some(&project.dir))?;
+    let baud = project_baud(&project, args.baud)?;
+    let started = Instant::now();
+    let built = if args.extra.is_empty() {
+        match compile(&project, &[], job)? {
+            Compiled::Built(built) => Some(built),
+            Compiled::Failed(reply) => return Ok(*reply),
+        }
+    } else {
+        None
+    };
+    let board = key(&target);
+    let session = call.shared.session_for(board.as_str()).map(|(id, _)| id);
+    let from = session.and_then(|session| call.hub().end(session).ok());
+    let mut flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
+    let result = std::mem::replace(&mut flashed.result, Ok(()));
+    if let Err(error) = result {
+        return flash_failure(error, &flashed);
+    }
+    let boot = session
+        .zip(from)
+        .and_then(|(session, from)| boot_after(call.hub(), session, from));
+    let mut summary = format!(
+        "Flashed {} to {} in {}",
+        project.describe(),
+        target.port,
+        seconds(started.elapsed().as_millis())
+    );
+    if let Some(size) = built.as_ref().and_then(|built| built.size.as_ref()) {
+        let _ = write!(summary, " ({})", describe_size(size));
+    }
+    summary.push('.');
+    match (session, &boot) {
+        (Some(id), Some((reason, _))) => {
+            let _ = write!(summary, " It booted again ({}); monitor session {} follows the new boot, read it with monitor_read since \"boot\".", reason.describe(), id.0);
+        }
+        (Some(id), None) => {
+            let _ = write!(summary, " Monitor session {} follows the new boot; read it with monitor_read since \"boot\".", id.0);
+        }
+        (None, _) => summary
+            .push_str(" Watch it boot with monitor_start and monitor_read, or use run next time."),
+    }
+    Ok(Reply::ok(
+        summary,
+        json!({
+            "project": project,
+            "board": target,
+            "elapsed_ms": started.elapsed().as_millis(),
+            "size": built.and_then(|built| built.size),
+            "session": session,
+            "boot": boot_value(boot.as_ref()),
+            "retried": flashed.retried,
+        }),
+    ))
+}
+
+pub fn erase(call: &mut Call, args: &params::Erase, job: &Job) -> Result<Reply, Error> {
+    toolset::ensure(&[Tool::Espflash])?;
+    let dir = call.dir(args.dir.as_deref());
+    let target = call.target(Some(&dir), args.port.as_deref())?;
+    Call::allow(Action::Erase, &target, Some(&dir))?;
+    let mut lines = Vec::new();
+    call.hub()
+        .borrow(&key(&target), Some(call.holder()), |port| {
+            espflash::erase_flash(
+                Some(&port.path),
+                Sink::Cancellable(&mut |line| cargo_line(job, &mut lines, line), &job.cancel),
+            )
+        })?;
+    Ok(Reply::ok(
+        format!(
+            "Erased the whole flash of the board on {}. It has no firmware until the next flash.",
+            target.port
+        ),
+        json!({ "board": target }),
+    ))
+}
+
+pub fn reset(call: &mut Call, args: &params::Board) -> Result<Reply, Error> {
+    let dir = call.dir(args.dir.as_deref());
+    let target = call.target(Some(&dir), args.port.as_deref())?;
+    Call::allow(Action::Reset, &target, Some(&dir))?;
+    let board = key(&target);
+    let session = call.shared.session_for(board.as_str()).map(|(id, _)| id);
+    let from = session.and_then(|session| call.hub().end(session).ok());
+    call.hub().reset(&board, Some(call.holder()))?;
+    let boot = session
+        .zip(from)
+        .and_then(|(session, from)| boot_after(call.hub(), session, from));
+    let summary = match (session, &boot) {
+        (Some(id), Some((reason, raw))) => format!(
+            "Reset the board on {}; it booted again ({}, `{raw}`). Session {} sees the new boot; read it with monitor_read since \"boot\".",
+            target.port,
+            reason.describe(),
+            id.0
+        ),
+        (Some(id), None) => format!(
+            "Reset the board on {}. Session {} sees the new boot; read it with monitor_read since \"boot\".",
+            target.port, id.0
+        ),
+        (None, _) => format!(
+            "Reset the board on {}. Open a session with monitor_start to watch it boot.",
+            target.port
+        ),
+    };
+    Ok(Reply::ok(
+        summary,
+        json!({ "board": target, "session": session, "boot": boot_value(boot.as_ref()) }),
+    ))
+}
+
+pub struct Watched {
+    pub events: Vec<Sequenced>,
+    pub next: Cursor,
+    pub dropped: u64,
+    pub expected: Vec<String>,
+    pub matched: Option<String>,
+    pub rejected: Option<(String, String)>,
+    pub full: bool,
+}
+
+pub struct Watch<'a> {
+    pub session: SessionId,
+    pub cursor: Cursor,
+    pub filter: &'a Filter,
+    pub script: &'a Script,
+    pub wait: Duration,
+    pub max: usize,
+    pub cancel: &'a AtomicBool,
+}
+
+fn event_text(event: &Event) -> Option<String> {
+    match event {
+        Event::Line { text, .. } => Some(plain(text)),
+        Event::Panic { message, .. } => Some(message.clone()),
+        Event::Exception { kind, .. } => Some(kind.clone()),
+        _ => None,
+    }
+}
+
+fn waits(script: &Script) -> bool {
+    !script.expect.is_empty() || !script.reject.is_empty()
+}
+
+pub fn watch(hub: &Hub, watch: &Watch) -> Result<Watched, Error> {
+    let deadline = Instant::now() + watch.wait;
+    let script = watch.script;
+    let mut watched = Watched {
+        events: Vec::new(),
+        next: watch.cursor,
+        dropped: 0,
+        expected: Vec::new(),
+        matched: None,
+        rejected: None,
+        full: false,
+    };
+    loop {
+        if watch.cancel.load(Ordering::SeqCst) {
+            return Err(Error::Interrupted);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let room = watch.max.saturating_sub(watched.events.len());
+        let batch = hub.read(
+            watch.session,
+            watched.next,
+            room,
+            left.min(READ_SLICE),
+            watch.filter,
+        )?;
+        watched.dropped += batch.dropped;
+        watched.next = batch.next;
+        for item in batch.events {
+            let seq = item.seq;
+            let text = event_text(&item.event);
+            watched.events.push(item);
+            let Some(text) = text else {
+                continue;
+            };
+            if let Some(reject) = script.reject.iter().find(|re| re.is_match(&text)) {
+                watched.rejected = Some((reject.as_str().to_string(), text));
+                watched.next = Cursor(seq + 1);
+                return Ok(watched);
+            }
+            let Some(expect) = script
+                .expect
+                .get(watched.expected.len())
+                .filter(|re| re.is_match(&text))
+            else {
+                continue;
+            };
+            watched.expected.push(expect.as_str().to_string());
+            if watched.expected.len() == script.expect.len() {
+                watched.matched = Some(expect.as_str().to_string());
+                watched.next = Cursor(seq + 1);
+                return Ok(watched);
+            }
+        }
+        if watched.events.len() >= watch.max {
+            watched.full = true;
+            return Ok(watched);
+        }
+        if !waits(script) && !watched.events.is_empty() {
+            return Ok(watched);
+        }
+        if Instant::now() >= deadline {
+            return Ok(watched);
+        }
+    }
+}
+
+fn compile_pattern(pattern: Option<&str>) -> Result<Option<Regex>, Error> {
+    pattern
+        .map(|pattern| {
+            Regex::new(pattern).map_err(|e| Error::BadPattern {
+                pattern: pattern.to_string(),
+                message: e.to_string(),
+            })
+        })
+        .transpose()
+}
+
+fn script(until: Option<&String>, expect: &[String], reject: &[String]) -> Result<Script, Error> {
+    let expect: Vec<String> = until.into_iter().chain(expect).cloned().collect();
+    Script::script(&expect, reject, None)
+}
+
+fn first_crash(shaped: &Shaped) -> Option<String> {
+    shaped
+        .events
+        .iter()
+        .find(|event| matches!(event["event"].as_str(), Some("panic" | "exception")))
+        .map(|event| {
+            let headline = match event["event"].as_str() {
+                Some("exception") => {
+                    let address = event["address"]
+                        .as_u64()
+                        .map(|address| format!(" at {address:#010x}"))
+                        .unwrap_or_default();
+                    format!(
+                        "the CPU raised {}{address}",
+                        event["kind"].as_str().unwrap_or("an exception")
+                    )
+                }
+                _ => format!(
+                    "the firmware panicked: {}",
+                    event["message"].as_str().unwrap_or("")
+                ),
+            };
+            let place = event["frames"]
+                .as_array()
+                .and_then(|frames| frames.iter().find(|frame| frame.get("source").is_some()))
+                .and_then(|frame| {
+                    Some(format!(
+                        " in {} at {}:{}",
+                        frame["function"].as_str()?,
+                        frame["file"].as_str()?,
+                        frame["line"].as_u64()?
+                    ))
+                })
+                .unwrap_or_default();
+            format!("{headline}{place}")
+        })
+}
+
+fn boots(shaped: &Shaped) -> Vec<BootReason> {
+    shaped
+        .events
+        .iter()
+        .filter(|event| event["event"] == "boot")
+        .filter_map(|event| serde_json::from_value(event["reason"].clone()).ok())
+        .collect()
+}
+
+pub fn boot_summary(reasons: &[BootReason]) -> String {
+    let Some(last) = reasons.last() else {
+        return String::new();
+    };
+    let mut text = if reasons.len() == 1 {
+        format!(" The board booted once ({}).", last.describe())
+    } else {
+        let listed: Vec<&str> = reasons.iter().map(|reason| reason.describe()).collect();
+        format!(
+            " The board booted {} times: {}.",
+            reasons.len(),
+            listed.join(", ")
+        )
+    };
+    let note = match last {
+        BootReason::Watchdog => {
+            " It was rebooted by the watchdog: something blocked or looped without feeding it."
+        }
+        BootReason::Panic => " It rebooted after a panic.",
+        BootReason::Brownout => " It browned out: the supply voltage dropped.",
+        _ => "",
+    };
+    text.push_str(note);
+    if reasons.len() > 2 && reasons.iter().all(|reason| reason == last) {
+        text.push_str(" It is stuck in a reset loop.");
+    }
+    text
+}
+
+pub struct LogReply<'a> {
+    pub session: SessionId,
+    pub port: String,
+    pub script: &'a Script,
+    pub wait: Duration,
+    pub since_boot: bool,
+}
+
+fn script_summary(watched: &Watched, request: &LogReply) -> String {
+    let script = request.script;
+    if let Some((pattern, line)) = &watched.rejected {
+        return format!(" Rejected: `{pattern}` matched \"{line}\".");
+    }
+    match (&watched.matched, script.expect.len()) {
+        (Some(pattern), 1) => format!(" Matched `{pattern}`."),
+        (Some(pattern), n) => format!(" Matched all {n} expected patterns, the last `{pattern}`."),
+        (None, 0) => String::new(),
+        (None, n) => {
+            let pending = script.expect[watched.expected.len()].as_str();
+            let done = if watched.expected.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "{} of {n} expected patterns matched; ",
+                    watched.expected.len()
+                )
+            };
+            format!(
+                " {done}No line matched `{pending}` within {} s.",
+                request.wait.as_secs()
+            )
+        }
+    }
+}
+
+fn log_reply(meta: &mut Meta, request: &LogReply, watched: &Watched, limits: Limits) -> Reply {
+    let shaped = shape::shape(&watched.events, meta.root.as_deref(), limits);
+    let next = watched
+        .events
+        .get(shaped.consumed)
+        .map_or(watched.next, |item| Cursor(item.seq));
+    let more = watched.full || shaped.truncated;
+    meta.cursor = next;
+    let mut summary = format!(
+        "{} from {} (session {}{}): {}.",
+        plural(watched.events.len(), "event", "events"),
+        request.port,
+        request.session.0,
+        if request.since_boot {
+            ", since boot"
+        } else {
+            ""
+        },
+        shaped.counts.describe()
+    );
+    summary.push_str(&script_summary(watched, request));
+    let reasons = boots(&shaped);
+    summary.push_str(&boot_summary(&reasons));
+    if let Some(crash) = first_crash(&shaped) {
+        let mut chars = crash.chars();
+        let crash = chars
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+            .unwrap_or_default();
+        let _ = write!(summary, " {crash}.");
+    }
+    if watched.dropped > 0 {
+        let _ = write!(
+            summary,
+            " {} older events left the buffer before this read.",
+            watched.dropped
+        );
+    }
+    if more {
+        summary.push_str(" More events are waiting; call monitor_read again.");
+    }
+    let body = if shaped.text.is_empty() {
+        "(no events)".to_string()
+    } else {
+        shaped.text.clone()
+    };
+    Reply::ok(
+        summary,
+        json!({
+            "session": request.session.0,
+            "port": request.port,
+            "cursor": next.0,
+            "dropped": watched.dropped,
+            "expected": watched.expected,
+            "matched": watched.matched,
+            "rejected": watched.rejected.as_ref().map(|(pattern, line)| json!({"pattern": pattern, "line": line})),
+            "boots": reasons,
+            "more": more,
+            "events": shaped.events,
+        }),
+    )
+    .with_body(body)
+}
+
+fn session_meta(call: &Call, session: Option<u64>) -> Result<(SessionId, Meta), Error> {
+    let sessions = call.shared.session_list();
+    match session {
+        Some(id) => sessions
+            .into_iter()
+            .find(|(sid, _)| sid.0 == id)
+            .ok_or(Error::SessionClosed(id)),
+        None => match sessions.as_slice() {
+            [only] => Ok(only.clone()),
+            [] => Err(Error::CommandFailed(
+                "no monitor session is open. Open one with monitor_start or run.".to_string(),
+            )),
+            many => Err(Error::CommandFailed(format!(
+                "several monitor sessions are open ({}); pass session",
+                many.iter()
+                    .map(|(id, meta)| format!("{} on {}", id.0, meta.port))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        },
+    }
+}
+
+fn store_cursor(call: &Call, session: SessionId, meta: &Meta) {
+    if let Some(stored) = call.shared.sessions().get_mut(&session) {
+        stored.cursor = meta.cursor;
+    }
+}
+
+fn open_session(
+    call: &Call,
+    board: BoardId,
+    port: String,
+    root: Option<PathBuf>,
+    options: MonitorOptions,
+) -> Result<(SessionId, bool), Error> {
+    let existing = call.shared.session_for(board.as_str()).map(|(id, _)| id);
+    let id = call.hub().attach(&board, options)?;
+    let mut sessions = call.shared.sessions();
+    let meta = sessions.entry(id).or_insert(Meta {
+        board,
+        port,
+        root: root.clone(),
+        cursor: Cursor::START,
+    });
+    if root.is_some() {
+        meta.root = root;
+    }
+    Ok((id, existing == Some(id)))
+}
+
+pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Error> {
+    let script = script(args.until.as_ref(), &args.expect, &args.reject)?;
+    let project = call.project(args.dir.as_deref())?;
+    let target = call.target(Some(&project.dir), args.port.as_deref())?;
+    Call::allow(Action::Flash, &target, Some(&project.dir))?;
+    let baud = project_baud(&project, None)?;
+    if args.extra.is_empty() {
+        if let Compiled::Failed(reply) = compile(&project, &[], job)? {
+            return Ok(*reply);
+        }
+    }
+    let board = key(&target);
+    let (session, _) = open_session(
+        call,
+        board.clone(),
+        target.port.clone(),
+        Some(project.dir.clone()),
+        MonitorOptions {
+            reset: false,
+            ..MonitorOptions::for_project(Some(&project))
+        },
+    )?;
+    let from = call.hub().end(session)?;
+    let mut flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
+    let result = std::mem::replace(&mut flashed.result, Ok(()));
+    if let Err(error) = result {
+        return flash_failure(error, &flashed);
+    }
+    job.progress("flashed; watching the boot log", None);
+    let wait = Duration::from_secs(args.timeout_s.unwrap_or(if script.expect.is_empty() {
+        5
+    } else {
+        30
+    }));
+    let filter = Filter {
+        since_boot: true,
+        ..Filter::default()
+    };
+    let max = args.max_events.unwrap_or(200).clamp(1, MAX_EVENTS);
+    let watched = watch(
+        call.hub(),
+        &Watch {
+            session,
+            cursor: from,
+            filter: &filter,
+            script: &script,
+            wait,
+            max,
+            cancel: &job.cancel,
+        },
+    )?;
+    let mut meta = session_meta(call, Some(session.0))?.1;
+    let request = LogReply {
+        session,
+        port: target.port.clone(),
+        script: &script,
+        wait,
+        since_boot: true,
+    };
+    let mut reply = log_reply(
+        &mut meta,
+        &request,
+        &watched,
+        Limits {
+            max_events: max,
+            ..Limits::default()
+        },
+    );
+    store_cursor(call, session, &meta);
+    reply.summary = format!(
+        "Built and flashed {} to {}. {} Session {} stays open; continue with monitor_read.",
+        project.describe(),
+        target.port,
+        reply.summary,
+        session.0
+    );
+    reply.error =
+        watched.rejected.is_some() || (!script.expect.is_empty() && watched.matched.is_none());
+    Ok(reply.with("board", value(&target)))
+}
+
+pub fn monitor_start(call: &mut Call, args: &params::MonitorStart) -> Result<Reply, Error> {
+    let project = call.optional_project(args.dir.as_deref())?;
+    let options = MonitorOptions {
+        baud: args.baud,
+        decoding: hub::decoding(project.as_ref()),
+        record: None,
+        reset: args.reset.unwrap_or(true),
+    };
+    let (board, port) = if let Some(path) = &args.replay {
+        let port = call.shared.recordings.add(&call.dir(Some(path)))?;
+        (BoardId(port.path.clone()), port.path)
+    } else {
+        let dir = call.dir(args.dir.as_deref());
+        let target = call.target(Some(&dir), args.port.as_deref())?;
+        (key(&target), target.port)
+    };
+    let decoding = match (&options.decoding.elf, options.decoding.defmt) {
+        (Some(elf), true) => format!(
+            "; defmt frames and backtraces decode against {}",
+            elf.display()
+        ),
+        (Some(elf), false) => format!("; backtraces resolve against {}", elf.display()),
+        (None, true) => {
+            "; the project has not been built, so defmt frames stay raw until it is".to_string()
+        }
+        (None, false) => String::new(),
+    };
+    let root = project.map(|project| project.dir);
+    let (session, reused) = open_session(call, board.clone(), port.clone(), root, options)?;
+    let summary = if reused {
+        format!(
+            "Monitor session {} was already open on {port}. Read it with monitor_read.",
+            session.0
+        )
+    } else {
+        format!(
+            "Monitor session {} is open on {port} (board {board}){decoding}. Read it with monitor_read (since \"boot\" for the whole boot log, until a pattern to wait for a line).",
+            session.0
+        )
+    };
+    Ok(Reply::ok(
+        summary,
+        json!({ "session": session.0, "board": board, "port": port, "reused": reused }),
+    ))
+}
+
+pub fn monitor_read(
+    call: &Call,
+    args: &params::MonitorRead,
+    cancel: &AtomicBool,
+) -> Result<Reply, Error> {
+    let (session, mut meta) = session_meta(call, args.session)?;
+    let script = script(args.until.as_ref(), &args.expect, &args.reject)?;
+    let since = args.since.unwrap_or(params::Since::New);
+    let cursor = args.cursor.map_or(
+        match since {
+            params::Since::New => meta.cursor,
+            params::Since::Boot | params::Since::Start => Cursor::START,
+        },
+        Cursor,
+    );
+    let filter = Filter {
+        min_level: args.level,
+        module: args.module.clone(),
+        pattern: compile_pattern(args.pattern.as_deref())?,
+        since_boot: since == params::Since::Boot,
+    };
+    let wait = Duration::from_secs(args.wait_s.unwrap_or(if waits(&script) { 25 } else { 2 }));
+    let limits = Limits {
+        max_events: args.max_events.unwrap_or(200).clamp(1, MAX_EVENTS),
+        max_bytes: args
+            .max_bytes
+            .unwrap_or(Limits::default().max_bytes)
+            .max(256),
+    };
+    let watched = watch(
+        call.hub(),
+        &Watch {
+            session,
+            cursor,
+            filter: &filter,
+            script: &script,
+            wait,
+            max: limits.max_events,
+            cancel,
+        },
+    )?;
+    let request = LogReply {
+        session,
+        port: meta.port.clone(),
+        script: &script,
+        wait,
+        since_boot: filter.since_boot,
+    };
+    let reply = log_reply(&mut meta, &request, &watched, limits);
+    store_cursor(call, session, &meta);
+    Ok(reply)
+}
+
+pub fn board_log(shared: &Arc<Shared>, board: &str) -> Result<String, Error> {
+    let (session, meta) = shared
+        .session_for(board)
+        .ok_or_else(|| Error::NotAttached(board.to_string()))?;
+    let batch = shared.hub.read(
+        session,
+        Cursor::START,
+        MAX_EVENTS,
+        Duration::ZERO,
+        &Filter {
+            since_boot: true,
+            ..Filter::default()
+        },
+    )?;
+    let rendered = shape::shape(&batch.events, meta.root.as_deref(), Limits::default());
+    Ok(rendered.text)
+}
+
+pub fn monitor_write(call: &Call, args: &params::MonitorWrite) -> Result<Reply, Error> {
+    let (session, meta) = session_meta(call, args.session)?;
+    let mut bytes = args.data.clone().into_bytes();
+    if args.newline.unwrap_or(true) {
+        bytes.push(b'\n');
+    }
+    call.hub().write(&meta.board, &bytes)?;
+    Ok(Reply::ok(
+        format!(
+            "Sent {} to {} (session {}). Read the answer with monitor_read.",
+            plural(bytes.len(), "byte", "bytes"),
+            meta.port,
+            session.0
+        ),
+        json!({ "session": session.0, "bytes": bytes.len() }),
+    ))
+}
+
+pub fn monitor_stop(call: &Call, args: &params::MonitorStop) -> Result<Reply, Error> {
+    let (session, meta) = session_meta(call, args.session)?;
+    call.hub().detach(session);
+    call.shared.sessions().remove(&session);
+    Ok(Reply::ok(
+        format!("Closed monitor session {} on {}.", session.0, meta.port),
+        json!({ "session": session.0, "port": meta.port }),
+    ))
+}

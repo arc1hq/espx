@@ -11,6 +11,7 @@ repository = "https://github.com/arc1hq/espx"
 
 [workspace.dependencies]
 espx-core = { path = "crates/espx-core" }
+espx-mcp = { path = "crates/espx-mcp" }
 
 addr2line = "0.27.1"
 clap = { version = "4", features = ["derive"] }
@@ -19,6 +20,7 @@ defmt-decoder = "1.1.0"
 dirs = "6"
 object = { version = "0.40.0", default-features = false, features = ["read", "compression"] }
 regex-lite = "0.1"
+rmcp = { version = "3.9.0", default-features = false, features = ["server", "transport-io"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,6 +28,7 @@ serialport = { version = "4.10.1", default-features = false }
 sha2 = "0.11"
 thiserror = "2"
 toml = "1.2.1"
+tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "sync", "time", "io-std", "io-util"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
