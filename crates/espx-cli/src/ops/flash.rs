@@ -2,6 +2,7 @@ use super::build::sink;
 use super::monitor;
 use crate::output::{emit, ok, step};
 use espx_core::cargo::{self, Project};
+use espx_core::config::ProjectConfig;
 use espx_core::error::Error;
 use espx_core::event::Event;
 use espx_core::paths::resolve_dir;
@@ -21,6 +22,7 @@ pub fn run(
         return Err(Error::NotATty("espx flash -i"));
     }
     let project = Project::open(&resolve_dir(dir))?;
+    let baud = baud.or(ProjectConfig::load(&project.dir)?.baud());
     let where_ = port.map_or_else(String::new, |p| format!(" to {p}"));
     step(&format!(
         "flashing {}{where_} (cargo espflash flash --release)",

@@ -29,6 +29,9 @@ pub enum Command {
         /// Pin the board's serial port in espflash_ports.toml
         #[arg(long)]
         port: Option<String>,
+        /// Bind the project to a physical board (its id, port or name) in espx.toml's [board] section
+        #[arg(long = "board-id", value_name = "ID")]
+        board_id: Option<String>,
         /// Extra esp-generate options (wifi, embassy, alloc, defmt, probe-rs, ...); `log` is on unless `defmt` is
         #[arg(short = 'o', long = "option")]
         options: Vec<String>,
@@ -176,10 +179,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List supported boards
+    /// List supported boards, or name a connected one
     Boards {
         #[arg(long)]
         json: bool,
+        #[command(subcommand)]
+        action: Option<BoardsAction>,
     },
     /// Print board pins, USB identities and documentation
     Board {
@@ -240,6 +245,15 @@ pub enum Command {
         #[arg(short = 'i', long)]
         interactive: bool,
     },
+    /// Show the agent audit log (~/.espx/agent.log): every tool call an agent made through espx
+    Log {
+        /// One JSON document on stdout
+        #[arg(long)]
+        json: bool,
+        /// Only the last N entries
+        #[arg(long, value_name = "N")]
+        tail: Option<usize>,
+    },
     /// Print the shell exports that put espx's tools on the PATH: eval "$(espx env)"
     Env,
     /// Speak JSON-RPC 2.0, one message per line, on stdio or on a Unix socket
@@ -259,6 +273,17 @@ pub enum Command {
         /// Print nothing (used by the daily background check)
         #[arg(long, hide = true)]
         quiet: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum BoardsAction {
+    /// Name a physical board in ~/.espx/boards.toml; `espx devices` shows it
+    Name {
+        /// The board's id, its port, or its current name
+        board: String,
+        /// The name: letters, digits, `-`, `_` and `.`
+        name: String,
     },
 }
 
@@ -283,6 +308,35 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(cli.command, Command::New { chip: Some(chip), .. } if chip == "esp32s3"));
+    }
+
+    #[test]
+    fn boards_lists_or_names_and_log_takes_a_tail() {
+        let cli = Cli::try_parse_from(["espx", "boards", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Boards {
+                json: true,
+                action: None
+            }
+        ));
+        let cli = Cli::try_parse_from(["espx", "boards", "name", "/dev/cu.usbmodem2101", "bench"])
+            .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Boards { action: Some(BoardsAction::Name { board, name }), .. }
+                if board == "/dev/cu.usbmodem2101" && name == "bench"
+        ));
+        let cli = Cli::try_parse_from(["espx", "log", "--tail", "5", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Log {
+                json: true,
+                tail: Some(5)
+            }
+        ));
+        let cli = Cli::try_parse_from(["espx", "new", "x", "--board-id", "bench"]).unwrap();
+        assert!(matches!(cli.command, Command::New { board_id: Some(id), .. } if id == "bench"));
     }
 
     #[test]

@@ -5,15 +5,29 @@ use espx_core::paths::resolve_dir;
 use espx_core::scaffold::{self, NewProject};
 use std::io::IsTerminal;
 
-pub fn run(
-    name: &str,
-    chip: Option<&str>,
-    board: Option<&str>,
-    dir: &str,
-    port: Option<&str>,
-    options: &[String],
-    interactive: bool,
-) -> Result<(), Error> {
+#[derive(Clone, Copy)]
+pub struct Args<'a> {
+    pub name: &'a str,
+    pub chip: Option<&'a str>,
+    pub board: Option<&'a str>,
+    pub dir: &'a str,
+    pub port: Option<&'a str>,
+    pub board_id: Option<&'a str>,
+    pub options: &'a [String],
+    pub interactive: bool,
+}
+
+pub fn run(args: &Args) -> Result<(), Error> {
+    let Args {
+        name,
+        chip,
+        board,
+        dir,
+        port,
+        board_id,
+        options,
+        interactive,
+    } = *args;
     if interactive && !std::io::stdin().is_terminal() {
         return Err(Error::NotATty("espx new -i"));
     }
@@ -29,12 +43,16 @@ pub fn run(
             name,
             dir: &directory,
             port,
+            board_id,
             options,
             interactive,
         },
         Sink::Inherit,
     )?;
     ok(&format!("created {}", project.display()));
+    if let Some(id) = board_id {
+        ok(&format!("bound to board {id} in espx.toml"));
+    }
     ok(&format!("next: cd {name} && espx run"));
     Ok(())
 }
