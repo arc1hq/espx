@@ -1,6 +1,7 @@
 use crate::boards::{self, Board};
 use crate::chips::{Arch, Chip};
 use crate::config::ProjectConfig;
+use crate::context;
 use crate::error::Error;
 use crate::exec::Sink;
 use crate::rustup;
@@ -45,13 +46,13 @@ pub fn create(target: Target, new: &NewProject, sink: Sink) -> Result<PathBuf, E
         sink,
     )?;
     let project = new.dir.join(new.name);
-    finish(&project, new.name, target, new.port)?;
     if let Some(id) = new.board_id {
         write(
             &ProjectConfig::path(&project),
             &ProjectConfig::bound_to(id).text(),
         )?;
     }
+    finish(&project, new.name, target, new.port)?;
     Ok(project)
 }
 
@@ -67,8 +68,16 @@ fn finish(project: &Path, name: &str, target: Target, port: Option<&str>) -> Res
             board.id, board.name, board.link, board.id
         );
     }
-    write(&project.join("README.md"), &text)
+    write(&project.join("README.md"), &text)?;
+    write_agents(project, target.board.map(|board| board.id))
 }
+
+pub fn write_agents(project: &Path, board: Option<&str>) -> Result<(), Error> {
+    let context = context::gather(project, board)?;
+    write(&project.join(AGENTS_FILE), &context::markdown(&context))
+}
+
+pub const AGENTS_FILE: &str = "AGENTS.md";
 
 fn write(path: &Path, content: &str) -> Result<(), Error> {
     std::fs::write(path, content).map_err(|source| Error::WriteFailed {

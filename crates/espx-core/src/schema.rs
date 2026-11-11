@@ -20,6 +20,8 @@ pub fn document() -> Value {
     generator.subschema_for::<Chip>();
     generator.subschema_for::<crate::boards::Board>();
     generator.subschema_for::<crate::deps::Dependency>();
+    generator.subschema_for::<crate::context::Context>();
+    generator.subschema_for::<crate::recover::NeedsHuman>();
     generator.subschema_for::<Port>();
     generator.subschema_for::<BoardInfo>();
     generator.subschema_for::<Project>();
@@ -99,7 +101,10 @@ mod tests {
             "BoardInfo",
             "Check",
             "Chip",
+            "Context",
             "Device",
+            "HumanAction",
+            "NeedsHuman",
             "ErrorCode",
             "ErrorReport",
             "Event",
