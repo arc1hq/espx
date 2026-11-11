@@ -53,6 +53,7 @@ pub fn run(args: &Args) -> Result<(), Error> {
     if let Some(id) = board_id {
         ok(&format!("bound to board {id} in espx.toml"));
     }
+    ok("wrote AGENTS.md: the espx loop, the board's pins and the esp-hal version for coding agents");
     ok(&format!("next: cd {name} && espx run"));
     Ok(())
 }

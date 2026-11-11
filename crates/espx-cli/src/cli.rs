@@ -280,6 +280,23 @@ pub enum Command {
     },
     /// Print the shell exports that put espx's tools on the PATH: eval "$(espx env)"
     Env,
+    /// Print what an agent needs to write firmware here: chip, board pins, esp-hal version and features, matching examples, attached boards
+    Context {
+        /// Project directory
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Board id (see `espx boards`) when the project does not record one
+        #[arg(long)]
+        board: Option<String>,
+        /// One JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Serve the Model Context Protocol on stdio for AI agents (Claude Code, Cursor, Codex, ...)
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
+    },
     /// Update espx itself to the latest release
     Update {
         /// Only report whether a newer release exists
@@ -292,6 +309,28 @@ pub enum Command {
         #[arg(long, hide = true)]
         quiet: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum McpAction {
+    /// Add espx to an MCP client: write its config file, or print the command that does
+    Install {
+        /// The client to configure
+        #[arg(long, value_enum)]
+        client: McpClient,
+        /// Print the config instead of writing it
+        #[arg(long)]
+        print: bool,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum McpClient {
+    ClaudeCode,
+    ClaudeDesktop,
+    Cursor,
+    Codex,
+    Vscode,
 }
 
 #[derive(Subcommand)]
@@ -406,6 +445,26 @@ mod tests {
         ));
         assert!(Cli::try_parse_from(["espx", "devices", "--watch", "--probe"]).is_err());
         assert!(Cli::try_parse_from(["espx", "serve"]).is_err());
+    }
+
+    #[test]
+    fn mcp_serves_by_default_and_installs_per_client() {
+        let cli = Cli::try_parse_from(["espx", "mcp"]).unwrap();
+        assert!(matches!(cli.command, Command::Mcp { action: None }));
+        let cli =
+            Cli::try_parse_from(["espx", "mcp", "install", "--client", "claude-code"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Mcp {
+                action: Some(McpAction::Install {
+                    client: McpClient::ClaudeCode,
+                    print: false
+                })
+            }
+        ));
+        assert!(Cli::try_parse_from(["espx", "mcp", "install", "--client", "emacs"]).is_err());
+        let cli = Cli::try_parse_from(["espx", "context", "--json"]).unwrap();
+        assert!(matches!(cli.command, Command::Context { json: true, .. }));
     }
 
     #[test]

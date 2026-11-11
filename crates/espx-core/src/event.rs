@@ -99,6 +99,20 @@ impl Level {
         }
     }
 
+    pub fn of_text(text: &str) -> Option<Level> {
+        let mut plain = String::with_capacity(text.len());
+        let mut chars = text.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\u{1b}' {
+                chars.by_ref().find(char::is_ascii_alphabetic);
+            } else {
+                plain.push(ch);
+            }
+        }
+        let head = plain.trim_start().split([' ', ']']).next()?;
+        Level::parse(&head.trim_start_matches('[').to_ascii_lowercase())
+    }
+
     pub fn tag(self) -> &'static str {
         match self {
             Level::Trace => "TRACE",
@@ -244,6 +258,12 @@ mod tests {
         assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), line);
         assert_eq!(Level::parse("warn"), Some(Level::Warn));
         assert_eq!(Level::parse("loud"), None);
+        assert_eq!(Level::of_text("INFO - Hello world!"), Some(Level::Info));
+        assert_eq!(
+            Level::of_text("\u{1b}[32mWARN - low\u{1b}[0m"),
+            Some(Level::Warn)
+        );
+        assert_eq!(Level::of_text("ESP-ROM:esp32c6-20220919"), None);
         assert_eq!(Level::Info.tag(), "INFO ");
         assert!(Level::Error > Level::Warn);
     }

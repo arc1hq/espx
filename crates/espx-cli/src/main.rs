@@ -13,7 +13,10 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    let announce_updates = !matches!(cli.command, Command::Update { .. } | Command::Doctor { .. });
+    let announce_updates = !matches!(
+        cli.command,
+        Command::Update { .. } | Command::Doctor { .. } | Command::Mcp { .. }
+    );
 
     let result = run(cli.command);
     if announce_updates {
@@ -197,6 +200,11 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             ops::uninstall::run(&selected, interactive)
         }
         Command::Env => ops::env::run(),
+        Command::Context { dir, board, json } => ops::mcp::context(&dir, board.as_deref(), json),
+        Command::Mcp { action: None } => espx_mcp::run(),
+        Command::Mcp {
+            action: Some(cli::McpAction::Install { client, print }),
+        } => ops::mcp::install(client, print),
         Command::New { .. }
         | Command::Build { .. }
         | Command::Flash { .. }

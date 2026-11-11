@@ -472,6 +472,27 @@ pub fn print_source(source: &str) {
     print!("{source}");
 }
 
+pub fn print_mcp_install(client: &str, install: &espx_mcp::install::Install) {
+    match install {
+        espx_mcp::install::Install::Command(command) => {
+            eprintln!("{} run this to add espx to {client}:", "=>".cyan().bold());
+            println!("{command}");
+        }
+        espx_mcp::install::Install::File {
+            path,
+            content,
+            written: false,
+        } => {
+            eprintln!("{} add this to {}:", "=>".cyan().bold(), path.display());
+            print!("{content}");
+        }
+        espx_mcp::install::Install::File { path, .. } => {
+            ok(&format!("added espx to {client} in {}", path.display()));
+            println!("  restart {client} to load it");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

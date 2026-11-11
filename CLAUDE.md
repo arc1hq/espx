@@ -60,6 +60,7 @@ all behavior; each interface is a thin crate on top of it.
 
 ```
 crates/espx-core      library: every behavior, as data; never prints, never reads stdin
+crates/espx-mcp       library: the MCP server (`espx mcp`) for AI agents, an interface over the core
 crates/espx-cli       binary `espx`: clap, terminal prompts, every line of output
 ```
 
@@ -85,6 +86,8 @@ crates/espx-core/
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy
     audit.rs       the agent audit log: Entry, Outcome, Call, record, read
+    context.rs     Context (project, chip, board, bound board, crates, features, examples, attached), gather, markdown
+    recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
     fetch.rs       curl + sha256 + tar + rename, shared by update and tools
@@ -106,10 +109,23 @@ crates/espx-core/
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
     backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker, exception parsing
     boot.rs        BootReason, Rom family, the `rst:0x..` banner parser and code table
-    scaffold.rs    resolve (chip/board/toolchain checks) and create: the `new` flow
+    scaffold.rs    resolve (chip/board/toolchain checks) and create: the `new` flow, README, AGENTS.md
     setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork
     uninstall.rs   Item, Inventory, remove with typed Progress
     shell.rs       the `eval "$(espx env)"` rc line: find, add, remove
+crates/espx-mcp/
+  src/
+    lib.rs         run(): a tokio runtime serving Espx over stdio
+    server.rs      Espx: the rmcp ServerHandler (tools, resources, prompts), jobs vs direct calls, audit
+    catalog.rs     every tool: name, title, description, annotations, input schema
+    params.rs      the tool argument structs (Deserialize + JsonSchema, deny_unknown_fields)
+    tools.rs       one blocking function per tool over the core; Shared (the Arc<Hub>, jobs, sessions), Call
+    jobs.rs        Job and Jobs: tail, progress, outcome, cancel flag; wait() for wait_s
+    reply.rs       Reply: summary + structured data, into CallToolResult
+    shape.rs       log shaping: collapse repeats, caps, rendering, source snippets around frames
+    replay.rs      Recordings: a hub Backend that serves `monitor --record` files as `replay:` ports
+    resources.rs   espx:// resources and the three prompts
+    install.rs     `espx mcp install`: client config files and commands
 crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -118,9 +134,10 @@ crates/espx-cli/
     ops/
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
-      boards.rs (`boards name`) log.rs
+      boards.rs (`boards name`) log.rs mcp.rs (`mcp install`, `context`)
   tests/
     e2e.rs         ignored-by-default hardware suite
+    mcp.rs         `espx mcp` over a pipe against shell-script tools and replayed recordings
 tests/
   fixtures/        captured tool output, shared by every crate's tests;
                    recording-c6-*.jsonl are `monitor --record` files from the C6,
@@ -150,7 +167,9 @@ crate.
 One direction only:
 
 ```
-espx-cli:     main → ops → output
+espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
+                      ↓
+espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
 espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, board, tools, cargo, espflash, rustup, update, chips, lease, monitor) → (env, fetch, exec)
                                                           ↓                                                   ↓
@@ -158,7 +177,8 @@ espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, bo
 ```
 
 Interfaces depend on the core; the core knows nothing about any interface,
-and interfaces never depend on each other.
+and interfaces never depend on each other except the CLI starting the MCP
+server.
 
 - `ops/*` translate flags into core calls and core results into terminal
   output. They hold TTY checks, `-i` prompts and wording, nothing else. Ops
@@ -337,7 +357,11 @@ reopens, clears the input and resets it so the boot log is complete, and
 answers once the link has been up for 500 ms; a board that never returns is
 `Error::BoardGone` (the thread keeps looking). `hub.reset` does the same
 settle-then-answer through `Reset`, or opens, resets and closes when nothing
-is attached. `hub.write` needs an attached board (`NotAttached`). `detach`
+is attached. `hub.borrow(board, holder, work)` is the same pause for any
+other tool that needs the port (the MCP server's erase and board-info): it
+takes the lease, sends `Release`, runs `work(&port)`, and sends `Reacquire`
+with the decoding the session already had (`Reacquire(None)`), so the
+session resumes at a fresh boot. `hub.write` needs an attached board (`NotAttached`). `detach`
 closes the ring for that session (`read` is then `SessionClosed`) and joins
 the thread; dropping the hub detaches everything. `hub::stream` adapts a
 session to the channel `monitor::Session` that `watch::observe` and the
@@ -355,7 +379,8 @@ back, and `dropped`, the events evicted before this reader saw them. It
 blocks up to `wait` for the first match. `Cursor::START` is the oldest kept,
 `Cursor::END` clamps to the end (with `max == 0` it returns the current end
 and nothing else). `Filter` applies to `Line`s only: `min_level` drops lines
-below it (lines without a level pass), `module` keeps lines whose module
+below it (a line without a decoded level takes it from esp-println's `INFO -`
+prefix through `Level::of_text`, ANSI colours stripped; lines with neither pass), `module` keeps lines whose module
 starts with it, `pattern` matches `text`; every other event passes.
 `since_boot` starts at the last boot marker, `Event::is_boot` (`Reset`,
 `Reconnected`, `Boot`). A `Boot` (the ROM's `rst:` line, a few lines into the
@@ -368,8 +393,9 @@ marker.
 fails with `BoardLeased` when another holder has it and is idempotent for
 the same holder; `hub.release` refuses another holder's lease. `flash` and
 `reset` are exclusive: they take the lease for the call under
-`FlashOptions.holder` (or `hub::HOLDER`, `espx`, when none is given, which is
-also what `reset` uses) and release it afterwards only if they acquired it.
+`FlashOptions.holder` or `reset`'s `holder` argument (or `hub::HOLDER`,
+`espx`, when none is given; the CLI passes none, the MCP server its
+client's name), and so does `borrow`, and release it afterwards only if they acquired it.
 An explicit lease therefore blocks every other holder's flash and every
 anonymous reset. Reads and `write` take no lease. `BoardState.lease` shows
 the holder.
@@ -559,6 +585,110 @@ board to be listed. `check(action, board_id)` returns
 `Error::PolicyDenied { action, board }`, whose message says which keys to
 set. Every flash, erase and reset an agent asks for goes through it.
 
+**The MCP server.** `espx mcp` is `espx_mcp::run()`: rmcp (the official
+Rust SDK) over stdio on a multi-threaded tokio runtime, the only place tokio
+is allowed. `server.rs` implements `ServerHandler` by hand (no `#[tool]`
+macros): `catalog::tools()` is the tool list, each input schema generated
+from a `params` struct with `Tool::with_input_schema` and described with
+`#[schemars(description = ..)]` (attributes, not comments). Every call is
+parsed with `deny_unknown_fields`; bad arguments, espx errors and failed
+builds are tool results with `isError: true`, never JSON-RPC errors, so the
+agent reads them. Core calls run in `spawn_blocking`. A `Reply` is a
+one-paragraph `summary` plus structured data: `structuredContent` is
+`{summary, ..data}`, and the text content is the summary followed by a body
+(the rendered log, diagnostics, a source file, the context markdown) or the
+data as compact JSON. Nothing but the transport may write to stdout, so
+every child the server runs goes through `Sink::Lines`/`Sink::Cancellable`
+and the two `Sink::Inherit` sites setup reaches (`rustup` target and
+component adds, `espup install`) are `Sink::Stderr`.
+
+**One hub per server.** `tools::Shared` holds one `Arc<Hub>` for the
+server's lifetime, built with `Hub::with_backend(replay::Recordings)`, a
+`Backend` that is `hub::System` plus recordings: `monitor_start {replay}`
+registers a `monitor --record` file as the port `replay:<path>`, whose
+`Link` plays the file's `bytes` with their gaps (capped at 1 s), restarts on
+`reset` and swallows writes. The hub re-decodes those bytes like a live
+port, which is how the tests drive monitor, write and reset without a
+board; a replay port is never policy-checked and cannot be flashed. Boards
+are `BoardId`s from `config::resolve_board` (`tools::key`), so a project's
+`[board] id` is the USB serial. The server keeps per-session `Meta` (board,
+port, project root for source snippets, the last read `Cursor`). Flash goes
+through `hub.flash` with `FlashOptions.holder` = the client's
+`clientInfo.name`, reset through `hub.reset(board, Some(client))`, erase and
+board-info through `hub.borrow(board, Some(client), ..)`, so every exclusive
+operation is leased under the agent's name and refused with `BoardLeased`
+while someone else holds the board. After a flash or reset with a session
+open the tool waits up to 3 s for the new `Boot` and names its reason.
+
+**Builds over MCP.** `tools::compile` is the CLI's `build::checked` flow:
+`cargo::build` (JSON messages, `color: false`) with stderr through
+`Sink::Cancellable`, collecting `Event::Diagnostic` (cargo's "N warnings
+emitted" and "aborting due to" summaries dropped) and `Event::Size`.
+`BuildFailed` and `ImageTooLarge` become a failed `Reply` whose summary names
+the first error and its location and whose body is rustc's `rendered` text;
+`flash` and `run` compile first (when no extra espflash arguments are given)
+so compile errors come back the same way and an oversized image never
+reaches the board. `hub.flash` itself cannot be cancelled mid-write; a
+cancelled flash job stops after the write.
+
+**Jobs.** `setup`, `build`, `flash`, `erase` and `run` are jobs
+(`catalog::JOBS`): `Jobs::start` runs the work in `spawn_blocking` and the
+call waits `wait_s` (default 25 s). Done in time, the call returns the
+result; otherwise `{job, state: "running", tail, progress}` and the job
+keeps going, for `job_status`, `job_wait` (same result shape once done) and
+`job_cancel`. A client `notifications/cancelled` for the starting call or for
+a `job_wait` cancels the job: the flag is `Job.cancel`, which build and
+erase hand to `exec` as `Sink::Cancellable` (`exec::run` and
+`exec::run_split` alike); that child runs in its own process group and on
+cancel the group gets SIGTERM (so cargo's children die too), then SIGKILL
+after 3 s, and the call returns `Interrupted`. `setup` cannot stop mid-step;
+a cancelled setup finishes its current download in the background. With a
+`progressToken` in `_meta`, every `Job::progress` (cargo's
+`Compiling`/`Finished` lines, setup's steps) goes out as
+`notifications/progress`, and `job_wait` resends the latest. Jobs live in
+memory (the newest 64), so a restart forgets them; shutting down cancels
+every running job and detaches every session.
+
+**Watching and shaping.** Monitor tools read the hub with a `Cursor` and a
+`Filter` (`level`, `module`, `pattern`, `since: "boot"`). `run` and
+`monitor_read` take `expect` (ordered) and `reject` regexes, compiled by
+`watch::Watch::script` with `until` as the first expect; `tools::watch`
+keeps reading until the last expect matches, a reject matches (a line, a
+panic message or an exception kind), `wait_s` runs out or `max_events` is
+reached, and cuts the batch right after the deciding event. A rejected
+`run`, or one whose expects did not all match, is `isError`. `shape::shape`
+strips ANSI, collapses runs of identical lines into one event with `repeat`
+(`×N` in the text) and runs of `Flashing` into the last one, stops at
+`max_events` or `max_bytes` on a whole event (the returned `cursor` resumes
+exactly there), renders `Boot` with its reason and raw `rst:` line and
+`Exception` with its kind and address, and adds `source` to every frame of a
+panic or exception whose file is in the project: seven numbered lines, the
+frame's marked with `>`. The summary lists the boots and their reasons and
+says so when the last one was the watchdog, a panic or a brownout, or when
+the same reason repeats (a reset loop). Each session remembers its last
+cursor, so `monitor_read` with no `since`/`cursor` returns only what is new.
+
+**Needing a person.** When cargo-espflash cannot talk to the bootloader
+(`recover::connection_failed` on its output) the flash is retried once at
+`recover::RETRY_BAUD`; if that fails too, or the board is not on the bus at
+all (`BoardNotAttached`, no port, `Serial port not found`), the result
+carries `needs_human: {action: download_mode | replug, message}` from
+`recover::diagnose`. Nothing else asks for a person.
+
+**AGENTS.md and context.** `scaffold::create` writes `AGENTS.md` after
+`README.md` and `espx.toml`: `context::markdown` of `context::gather`, which
+reads the project, the catalog board (`--board`, else the `Board: \`id\``
+line in AGENTS.md or README.md), the bound board id from espx.toml, the
+esp-rs crates from Cargo.lock (or the requirements in Cargo.toml before the
+first build), the esp-hal features, and the matching examples when their tag
+is cached (never fetched here). `espx context` and the `context` tool print
+the same markdown plus attached boards (`attached: Some(..)`); the tool adds
+open sessions. `espx mcp install --client <c>` (`install.rs`) prints `claude
+mcp add espx -- <exe> mcp` or `codex mcp add ..`, and merges an `espx` entry
+into Claude Desktop's, Cursor's or the project's `.vscode/mcp.json`, always
+with the absolute path of the running binary; `--print` shows the result
+without writing.
+
 **The audit log.** `audit::record(&Entry)` appends one JSON line to
 `~/.espx/agent.log`: `{ts, client, tool, args, board?, outcome, detail?,
 ms}`, `outcome` being `ok`, `denied` (a `PolicyDenied`) or `failed`, with the
@@ -664,6 +794,15 @@ it, wire it in `main.rs`'s `match`, and add printing to `output.rs` if it
 reports anything structured. Follow `ops/flash.rs` for the project shape and
 `ops/info.rs` for the "ensure tool, call, print" shape.
 
+**A new MCP tool:** an argument struct in `espx-mcp/src/params.rs`, an entry
+in `catalog::tools()` with honest `readOnly`/`destructive` hints (add it to
+`catalog::JOBS` if it can take longer than a few seconds), a function in
+`tools.rs` returning a `Reply` with a one-paragraph summary, and an arm in
+`server::run_direct` (or `job_call`). Anything that touches a board resolves
+it with `Call::target`, passes `Call::allow` for flash, erase and reset, and
+gives the hub `Call::holder()`. Bump the tool count in `catalog`'s test and
+`tests/mcp.rs`.
+
 **A new chip:** the table in `chips.rs`. Mark preview silicon `stable: false`,
 set `arch` and the bare-metal `rust_target` triple (`riscv32imc` for C2/C3,
 `riscv32imac` for C6/H2 class, `xtensa-<chip>-none-elf` for Xtensa). The
@@ -697,6 +836,18 @@ an `Item` with an inventory check and a `Progress` variant, then give it a
 flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 
 ## Gotchas
+
+- rmcp 3.9 targets MCP 2026-07-28 but negotiates older versions in
+  `initialize`; the pipe tests speak 2025-06-18. On 2026-07-28 results carry
+  `resultType` and a request without `initialize` must send its own `_meta`,
+  which rmcp checks. `ServerConfig`, `CallToolResponse` and the `*Response`
+  enums are this version's names; `Tool` and `ToolAnnotations` are
+  `#[non_exhaustive]`, so build them with their constructors.
+- The pipe tests in `crates/espx-cli/tests/mcp.rs` run the real binary with
+  `ESPX_HOME` pointing at shell-script tools (a `cargo` whose JSON build
+  sleeps, or reports E0425 when a `broken` file exists), because `env::get`
+  is memoized per process. The hub still sees the real serial ports, so
+  those tests assert nothing about what is attached.
 
 - `espflash monitor` takes the serial speed as `--monitor-baud`; `--baud` is
   the bootloader connection speed. `--non-interactive` is required when stdin
@@ -751,7 +902,8 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   re-enumeration it never resets (that would undo a wake), and the first
   half second or so of output is lost: the chip prints while the host is
   still enumerating it, and esp-println drops USB output nobody drains.
-- No async, no tokio. Dependencies stay minimal (`clap`, `colored`, `dirs`,
+- No async, no tokio outside `crates/espx-mcp`, which adds `rmcp` and
+  `tokio` and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
   `toml` for espx's own config files, and
   for the owned monitor `serialport` without default features so Linux needs

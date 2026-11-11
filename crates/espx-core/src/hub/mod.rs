@@ -350,9 +350,9 @@ impl Hub {
         ask(&commands, |reply| Command::Write(data.to_vec(), reply))
     }
 
-    pub fn reset(&self, board: &BoardId) -> Result<(), Error> {
+    pub fn reset(&self, board: &BoardId, holder: Option<&str>) -> Result<(), Error> {
         let (id, port) = self.resolve(board)?;
-        let _held = self.exclusive(&id, None)?;
+        let _held = self.exclusive(&id, holder)?;
         if let Some(commands) = self.commands(&id) {
             return ask(&commands, Command::Reset);
         }
@@ -426,11 +426,34 @@ impl Hub {
         }
         let back = match &commands {
             Some(commands) => ask(commands, |reply| {
-                Command::Reacquire(decoding(Some(project)), reply)
+                Command::Reacquire(Some(decoding(Some(project))), reply)
             }),
             None => Ok(()),
         };
         flashed.and(back)
+    }
+
+    pub fn borrow<T>(
+        &self,
+        board: &BoardId,
+        holder: Option<&str>,
+        work: impl FnOnce(&Port) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let (id, port) = self.resolve(board)?;
+        let _held = self.exclusive(&id, holder)?;
+        let commands = self.commands(&id);
+        if let Some(commands) = &commands {
+            let (reply, answer) = mpsc::channel();
+            if commands.send(Command::Release(reply)).is_ok() {
+                let _ = answer.recv();
+            }
+        }
+        let result = work(&port);
+        let back = match &commands {
+            Some(commands) => ask(commands, |reply| Command::Reacquire(None, reply)),
+            None => Ok(()),
+        };
+        result.and_then(|value| back.map(|()| value))
     }
 
     pub fn detach(&self, session: SessionId) {

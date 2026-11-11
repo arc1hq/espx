@@ -9,6 +9,7 @@ pub mod flash;
 pub mod grounding;
 pub mod info;
 pub mod log;
+pub mod mcp;
 pub mod monitor;
 pub mod new;
 pub mod replay;

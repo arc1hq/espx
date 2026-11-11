@@ -496,6 +496,80 @@
       ],
       "type": "object"
     },
+    "Context": {
+      "properties": {
+        "attached": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "binary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Board"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bound": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Chip"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "crates": {
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          },
+          "type": "array"
+        },
+        "examples": {
+          "$ref": "#/$defs/Examples"
+        },
+        "hal_features": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project",
+        "locked",
+        "crates",
+        "hal_features",
+        "examples"
+      ],
+      "type": "object"
+    },
     "Dependency": {
       "properties": {
         "name": {
@@ -1037,6 +1111,32 @@
         }
       ]
     },
+    "Examples": {
+      "properties": {
+        "cache": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Frame": {
       "properties": {
         "address": {
@@ -1069,6 +1169,13 @@
         "address"
       ],
       "type": "object"
+    },
+    "HumanAction": {
+      "enum": [
+        "download_mode",
+        "replug"
+      ],
+      "type": "string"
     },
     "Lease": {
       "properties": {
@@ -1107,6 +1214,21 @@
       "required": [
         "id",
         "name"
+      ],
+      "type": "object"
+    },
+    "NeedsHuman": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/HumanAction"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "message"
       ],
       "type": "object"
     },

@@ -3,9 +3,20 @@ use crate::{chips, deps, fetch, paths, Error};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub fn read(project: &Project, name: Option<&str>) -> Result<String, Error> {
+pub struct Cache {
+    pub tag: String,
+    pub url: String,
+    pub dir: PathBuf,
+}
+
+impl Cache {
+    pub fn is_complete(&self) -> bool {
+        self.dir.join(".complete").is_file()
+    }
+}
+
+pub fn cache(project: &Project) -> Result<Cache, Error> {
     let hal = deps::hal(project)?;
-    let tag = format!("esp-hal-v{}", hal.version);
     if !hal
         .version
         .bytes()
@@ -15,11 +26,24 @@ pub fn read(project: &Project, name: Option<&str>) -> Result<String, Error> {
             "invalid esp-hal version in Cargo.lock".into(),
         ));
     }
-    let root = fetch::source_archive(
-        &format!("https://github.com/esp-rs/esp-hal/archive/refs/tags/{tag}.tar.gz"),
-        &paths::home().join("cache").join(&tag),
-    )?;
+    let tag = format!("esp-hal-v{}", hal.version);
+    Ok(Cache {
+        url: format!("https://github.com/esp-rs/esp-hal/archive/refs/tags/{tag}.tar.gz"),
+        dir: paths::home().join("cache").join(&tag),
+        tag,
+    })
+}
+
+pub fn read(project: &Project, name: Option<&str>) -> Result<String, Error> {
+    let cache = cache(project)?;
+    let root = fetch::source_archive(&cache.url, &cache.dir)?;
     render(&root, project.chip.map(|chip| chip.id), name)
+}
+
+pub fn cached(project: &Project) -> Option<Vec<String>> {
+    let cache = cache(project).ok().filter(Cache::is_complete)?;
+    let list = render(&cache.dir, project.chip.map(|chip| chip.id), None).ok()?;
+    Some(list.lines().map(str::to_string).collect())
 }
 
 fn collect(
