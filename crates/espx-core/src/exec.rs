@@ -3,8 +3,10 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 pub type EnvMap = HashMap<String, String>;
 
@@ -12,7 +14,11 @@ pub enum Sink<'a> {
     Inherit,
     Stderr,
     Lines(&'a mut dyn FnMut(String)),
+    Cancellable(&'a mut dyn FnMut(String), &'a AtomicBool),
 }
+
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+const TERM_GRACE: Duration = Duration::from_secs(3);
 
 fn build_command(
     program: impl AsRef<OsStr>,
@@ -57,7 +63,7 @@ pub fn run(
     sink: Sink,
 ) -> Result<ExitStatus, Error> {
     let mut cmd = build_command(&program, args, envs, cwd);
-    let on_line = match sink {
+    let (on_line, cancel) = match sink {
         Sink::Inherit => return cmd.status().map_err(|e| spawn_error(program.as_ref(), e)),
         Sink::Stderr => {
             return cmd
@@ -65,7 +71,11 @@ pub fn run(
                 .status()
                 .map_err(|e| spawn_error(program.as_ref(), e))
         }
-        Sink::Lines(on_line) => on_line,
+        Sink::Lines(on_line) => (on_line, None),
+        Sink::Cancellable(on_line, cancel) => {
+            own_process_group(&mut cmd);
+            (on_line, Some(cancel))
+        }
     };
     let mut child = cmd
         .stdin(Stdio::null())
@@ -83,8 +93,16 @@ pub fn run(
         std::thread::spawn(move || read_lines(stderr, &tx));
     }
     drop(tx);
-    for line in rx {
-        on_line(line);
+    loop {
+        match rx.recv_timeout(CANCEL_POLL) {
+            Ok(line) => on_line(line),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            stop(&mut child);
+            return Err(Error::Interrupted);
+        }
     }
     child.wait().map_err(Error::Io)
 }
@@ -98,11 +116,16 @@ pub fn run_split(
     stderr: Sink,
 ) -> Result<ExitStatus, Error> {
     let mut cmd = build_command(&program, args, envs, cwd);
-    let on_stderr = match stderr {
-        Sink::Inherit | Sink::Stderr => None,
+    let (on_stderr, cancel) = match stderr {
+        Sink::Inherit | Sink::Stderr => (None, None),
         Sink::Lines(on_line) => {
             cmd.stderr(Stdio::piped());
-            Some(on_line)
+            (Some(on_line), None)
+        }
+        Sink::Cancellable(on_line, cancel) => {
+            cmd.stderr(Stdio::piped());
+            own_process_group(&mut cmd);
+            (Some(on_line), Some(cancel))
         }
     };
     let mut child = cmd
@@ -122,11 +145,20 @@ pub fn run_split(
     }
     drop(out_tx);
     let mut on_stderr = on_stderr;
-    for (is_stdout, line) in rx {
-        match (is_stdout, on_stderr.as_mut()) {
-            (true, _) => on_stdout(line),
-            (false, Some(on_line)) => on_line(line),
-            (false, None) => {}
+    loop {
+        match rx.recv_timeout(CANCEL_POLL) {
+            Ok((true, line)) => on_stdout(line),
+            Ok((false, line)) => {
+                if let Some(on_line) = on_stderr.as_mut() {
+                    on_line(line);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            stop(&mut child);
+            return Err(Error::Interrupted);
         }
     }
     for reader in readers {
@@ -137,6 +169,36 @@ pub fn run_split(
 
 fn tag_lines(reader: impl Read, tx: &mpsc::Sender<(bool, String)>, is_stdout: bool) {
     each_line(reader, |text| tx.send((is_stdout, text)).is_ok());
+}
+
+#[cfg(unix)]
+fn own_process_group(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+}
+
+#[cfg(not(unix))]
+fn own_process_group(_cmd: &mut Command) {}
+
+fn stop(child: &mut Child) {
+    if cfg!(unix) {
+        let group = format!("-{}", child.id());
+        let _ = Command::new("kill")
+            .args(["-s", "TERM", "--", &group])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let deadline = Instant::now() + TERM_GRACE;
+        while Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(CANCEL_POLL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 pub fn read_lines(reader: impl Read, tx: &mpsc::Sender<String>) {
@@ -224,6 +286,46 @@ mod tests {
         assert_eq!(status.code(), Some(2));
         assert_eq!(out, ["{\"a\":1}", "done"]);
         assert_eq!(err, ["progress"]);
+    }
+
+    #[test]
+    fn a_cancelled_sink_stops_the_child_and_its_group() {
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let mut lines = Vec::new();
+        let result = run(
+            "sh",
+            &["-c", "echo started; sleep 30 & wait"],
+            None,
+            None,
+            Sink::Cancellable(
+                &mut |line| {
+                    lines.push(line);
+                    cancel.store(true, Ordering::SeqCst);
+                },
+                &cancel,
+            ),
+        );
+        assert!(matches!(result, Err(Error::Interrupted)));
+        assert_eq!(lines, ["started"]);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_cancelled_split_run_stops_the_build() {
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let mut out = Vec::new();
+        let result = run_split(
+            "sh",
+            &["-c", "echo '{}'; echo Compiling >&2; sleep 30 & wait"],
+            None,
+            None,
+            &mut |line| out.push(line),
+            Sink::Cancellable(&mut |_| cancel.store(true, Ordering::SeqCst), &cancel),
+        );
+        assert!(matches!(result, Err(Error::Interrupted)));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

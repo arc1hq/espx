@@ -89,7 +89,7 @@ pub fn espup_install(chips: &[&Chip]) -> Result<(), Error> {
         &["install", "--targets", &targets, "--export-file", &export],
         None,
         None,
-        Sink::Inherit,
+        Sink::Stderr,
     )?;
     exec::check_status(status, "espup install")
 }

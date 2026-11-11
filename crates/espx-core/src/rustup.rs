@@ -82,7 +82,7 @@ pub fn missing<'a>(wanted: &[&'a str], installed: &[String]) -> Vec<&'a str> {
 
 fn run(args: &[&str]) -> Result<(), Error> {
     let env = env::get()?;
-    let status = exec::run("rustup", args, Some(env), None, Sink::Inherit)?;
+    let status = exec::run("rustup", args, Some(env), None, Sink::Stderr)?;
     exec::check_status(status, &format!("rustup {}", args.join(" ")))
 }
 
