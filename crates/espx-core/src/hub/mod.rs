@@ -1,0 +1,512 @@
+mod reader;
+mod ring;
+
+#[cfg(test)]
+mod tests;
+
+pub use reader::{Decoding, RECONNECT};
+pub use ring::{Batch, Cursor, Filter, Limits, Ring, Sequenced, SessionId, LIMITS};
+
+use crate::board::{self, BoardId};
+use crate::cargo::{self, Project};
+use crate::error::Error;
+use crate::espflash::{self, FlashLine, Port};
+use crate::event::{self, Event};
+use crate::exec::Sink;
+use crate::lease::Leases;
+use crate::monitor::{self, Link, Recorder, Session};
+use reader::{Command, Reader};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+pub const HOLDER: &str = "espx";
+
+pub trait Backend: Send + Sync {
+    fn ports(&self) -> Result<Vec<Port>, Error>;
+    fn open(&self, path: &str, baud: u32) -> Result<Box<dyn Link>, Error>;
+    fn flash(
+        &self,
+        path: &str,
+        project: &Project,
+        options: &FlashOptions,
+        line: &mut dyn FnMut(String),
+    ) -> Result<(), Error>;
+}
+
+pub struct System;
+
+impl Backend for System {
+    fn ports(&self) -> Result<Vec<Port>, Error> {
+        board::ports(true)
+    }
+
+    fn open(&self, path: &str, baud: u32) -> Result<Box<dyn Link>, Error> {
+        monitor::open_port(path, baud)
+    }
+
+    fn flash(
+        &self,
+        path: &str,
+        project: &Project,
+        options: &FlashOptions,
+        line: &mut dyn FnMut(String),
+    ) -> Result<(), Error> {
+        cargo::flash(
+            project,
+            Some(path),
+            options.baud,
+            false,
+            false,
+            &options.extra,
+            Sink::Lines(line),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MonitorOptions {
+    pub baud: Option<u32>,
+    pub decoding: Decoding,
+    pub record: Option<PathBuf>,
+    pub reset: bool,
+}
+
+impl MonitorOptions {
+    pub fn for_project(project: Option<&Project>) -> MonitorOptions {
+        MonitorOptions {
+            baud: None,
+            decoding: decoding(project),
+            record: None,
+            reset: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FlashOptions {
+    pub baud: Option<u32>,
+    pub extra: Vec<String>,
+    pub holder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct BoardState {
+    pub id: BoardId,
+    pub port: Port,
+    pub connected: bool,
+    pub lease: Option<String>,
+    pub session: Option<SessionId>,
+}
+
+pub fn decoding(project: Option<&Project>) -> Decoding {
+    Decoding {
+        elf: project.and_then(Project::release_binary),
+        defmt: project.is_some_and(|project| project.defmt),
+        root: project.map(|project| project.dir.clone()),
+    }
+}
+
+pub fn session_file(board: &BoardId) -> PathBuf {
+    crate::paths::sessions()
+        .join(board.file_name())
+        .join(format!("{}.jsonl", event::now_ms()))
+}
+
+struct Open {
+    session: SessionId,
+    commands: Sender<Command>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Open {
+    fn close(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Slot {
+    port: Port,
+    ring: Arc<Ring>,
+    open: Option<Open>,
+}
+
+pub struct Hub {
+    backend: Arc<dyn Backend>,
+    limits: Limits,
+    slots: Mutex<HashMap<BoardId, Slot>>,
+    attaching: Mutex<()>,
+    leases: Leases,
+    next: AtomicU64,
+}
+
+impl Default for Hub {
+    fn default() -> Hub {
+        Hub::new()
+    }
+}
+
+struct Held<'a> {
+    leases: &'a Leases,
+    board: BoardId,
+    holder: String,
+    acquired: bool,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        if self.acquired {
+            let _ = self.leases.release(&self.board, &self.holder);
+        }
+    }
+}
+
+impl Hub {
+    pub fn new() -> Hub {
+        Hub::with_backend(Arc::new(System), LIMITS)
+    }
+
+    pub fn with_backend(backend: Arc<dyn Backend>, limits: Limits) -> Hub {
+        Hub {
+            backend,
+            limits,
+            slots: Mutex::new(HashMap::new()),
+            attaching: Mutex::new(()),
+            leases: Leases::default(),
+            next: AtomicU64::new(1),
+        }
+    }
+
+    fn slots(&self) -> MutexGuard<'_, HashMap<BoardId, Slot>> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn known(&self, wanted: &BoardId) -> Option<(BoardId, Port)> {
+        let slots = self.slots();
+        slots
+            .get_key_value(wanted)
+            .or_else(|| {
+                slots
+                    .iter()
+                    .find(|(_, slot)| slot.port.path == wanted.as_str())
+            })
+            .map(|(id, slot)| (id.clone(), slot.port.clone()))
+    }
+
+    fn resolve(&self, wanted: &BoardId) -> Result<(BoardId, Port), Error> {
+        if let Some(known) = self.known(wanted) {
+            return Ok(known);
+        }
+        let ports = self.backend.ports()?;
+        board::find(&ports, wanted.as_str())
+            .map(|port| (BoardId::of(port), port.clone()))
+            .ok_or_else(|| Error::BoardNotAttached(wanted.to_string()))
+    }
+
+    fn ring(&self, id: &BoardId, port: &Port) -> Arc<Ring> {
+        let mut slots = self.slots();
+        let slot = slots.entry(id.clone()).or_insert_with(|| Slot {
+            port: port.clone(),
+            ring: Arc::new(Ring::new(self.limits)),
+            open: None,
+        });
+        slot.port = port.clone();
+        Arc::clone(&slot.ring)
+    }
+
+    fn commands(&self, id: &BoardId) -> Option<Sender<Command>> {
+        self.slots()
+            .get(id)
+            .and_then(|slot| slot.open.as_ref())
+            .map(|open| open.commands.clone())
+    }
+
+    fn exclusive(&self, id: &BoardId, holder: Option<&str>) -> Result<Held<'_>, Error> {
+        let holder = holder.unwrap_or(HOLDER);
+        let acquired = self.leases.acquire(id, holder)?;
+        Ok(Held {
+            leases: &self.leases,
+            board: id.clone(),
+            holder: holder.to_string(),
+            acquired,
+        })
+    }
+
+    pub fn boards(&self) -> Vec<BoardState> {
+        let ports = self.backend.ports().unwrap_or_default();
+        let slots = self.slots();
+        let state = |id: BoardId, port: Port, connected: bool| BoardState {
+            lease: self.leases.holder(&id),
+            session: slots
+                .get(&id)
+                .and_then(|slot| slot.open.as_ref())
+                .map(|open| open.session),
+            id,
+            port,
+            connected,
+        };
+        let mut boards: Vec<BoardState> = ports
+            .iter()
+            .filter(|port| board::is_dev_board(port) || slots.contains_key(&BoardId::of(port)))
+            .map(|port| state(BoardId::of(port), port.clone(), true))
+            .collect();
+        for (id, slot) in slots.iter() {
+            if slot.open.is_some() && !boards.iter().any(|board| &board.id == id) {
+                boards.push(state(id.clone(), slot.port.clone(), false));
+            }
+        }
+        boards
+    }
+
+    pub fn attach(&self, board: &BoardId, options: MonitorOptions) -> Result<SessionId, Error> {
+        let _attaching = self
+            .attaching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (id, port) = self.resolve(board)?;
+        if let Some(open) = self.slots().get(&id).and_then(|slot| slot.open.as_ref()) {
+            return Ok(open.session);
+        }
+        let baud = monitor::baud_or_default(options.baud);
+        let link = self.backend.open(&port.path, baud)?;
+        let recorder = options
+            .record
+            .as_deref()
+            .map(Recorder::create)
+            .transpose()?;
+        let ring = self.ring(&id, &port);
+        let session = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
+        ring.open(session);
+        let (commands, receiver) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = Reader {
+            board: id.clone(),
+            path: port.path.clone(),
+            baud,
+            backend: Arc::clone(&self.backend),
+            ring,
+            decoding: options.decoding,
+            recorder,
+            commands: receiver,
+            stop: Arc::clone(&stop),
+        };
+        let reset = options.reset;
+        let thread = std::thread::spawn(move || reader.run(link, reset));
+        if let Some(slot) = self.slots().get_mut(&id) {
+            slot.open = Some(Open {
+                session,
+                commands,
+                stop,
+                thread: Some(thread),
+            });
+        }
+        Ok(session)
+    }
+
+    fn session_ring(&self, session: SessionId) -> Result<Arc<Ring>, Error> {
+        self.slots()
+            .values()
+            .find(|slot| {
+                slot.open
+                    .as_ref()
+                    .is_some_and(|open| open.session == session)
+            })
+            .map(|slot| Arc::clone(&slot.ring))
+            .ok_or(Error::SessionClosed(session.0))
+    }
+
+    pub fn read(
+        &self,
+        session: SessionId,
+        cursor: Cursor,
+        max: usize,
+        wait: Duration,
+        filter: &Filter,
+    ) -> Result<Batch, Error> {
+        self.session_ring(session)?
+            .read(session, cursor, max, wait, filter)
+    }
+
+    pub fn end(&self, session: SessionId) -> Result<Cursor, Error> {
+        Ok(self.session_ring(session)?.end())
+    }
+
+    pub fn write(&self, board: &BoardId, data: &[u8]) -> Result<(), Error> {
+        let (id, _) = self.resolve(board)?;
+        let commands = self
+            .commands(&id)
+            .ok_or_else(|| Error::NotAttached(id.to_string()))?;
+        ask(&commands, |reply| Command::Write(data.to_vec(), reply))
+    }
+
+    pub fn reset(&self, board: &BoardId) -> Result<(), Error> {
+        let (id, port) = self.resolve(board)?;
+        let _held = self.exclusive(&id, None)?;
+        if let Some(commands) = self.commands(&id) {
+            return ask(&commands, Command::Reset);
+        }
+        let mut link = self
+            .backend
+            .open(&port.path, monitor::baud_or_default(None))?;
+        link.reset().map_err(|e| Error::BoardUnreachable {
+            port: Some(port.path.clone()),
+            detail: e.to_string(),
+        })?;
+        self.ring(&id, &port).push(Event::Reset);
+        Ok(())
+    }
+
+    pub fn flash(
+        &self,
+        board: &BoardId,
+        project: &Project,
+        mut options: FlashOptions,
+        sink: &mut dyn FnMut(&str),
+    ) -> Result<(), Error> {
+        let (id, port) = self.resolve(board)?;
+        let holder = options.holder.take();
+        let _held = self.exclusive(&id, holder.as_deref())?;
+        let ring = self.ring(&id, &port);
+        let commands = self.commands(&id);
+        if let Some(commands) = &commands {
+            let (reply, answer) = mpsc::channel();
+            if commands.send(Command::Release(reply)).is_ok() {
+                let _ = answer.recv();
+            }
+        }
+        let started = Instant::now();
+        let mut size = None;
+        let mut percent = None;
+        ring.push(Event::Flashing { percent: 0 });
+        let flashed = self
+            .backend
+            .flash(&port.path, project, &options, &mut |line| {
+                match espflash::parse_flash_line(&line) {
+                    Some(FlashLine::Size(bytes)) => size = Some(bytes),
+                    Some(FlashLine::Progress(now)) if percent.is_none_or(|last| now > last) => {
+                        percent = Some(now);
+                        ring.push(Event::Flashing { percent: now });
+                    }
+                    _ => {}
+                }
+                sink(&line);
+            });
+        if flashed.is_ok() {
+            if percent != Some(100) {
+                ring.push(Event::Flashing { percent: 100 });
+            }
+            ring.push(Event::Flashed {
+                bytes: size.unwrap_or_default(),
+                ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            });
+        }
+        let back = match &commands {
+            Some(commands) => ask(commands, |reply| {
+                Command::Reacquire(decoding(Some(project)), reply)
+            }),
+            None => Ok(()),
+        };
+        flashed.and(back)
+    }
+
+    pub fn detach(&self, session: SessionId) {
+        let open = self.slots().values_mut().find_map(|slot| {
+            if slot
+                .open
+                .as_ref()
+                .is_some_and(|open| open.session == session)
+            {
+                slot.ring.close();
+                slot.open.take()
+            } else {
+                None
+            }
+        });
+        if let Some(open) = open {
+            open.close();
+        }
+    }
+
+    pub fn lease(&self, board: &BoardId, holder: &str) -> Result<(), Error> {
+        let (id, _) = self.resolve(board)?;
+        self.leases.acquire(&id, holder).map(|_| ())
+    }
+
+    pub fn release(&self, board: &BoardId, holder: &str) -> Result<(), Error> {
+        let id = self
+            .known(board)
+            .map_or_else(|| board.clone(), |(id, _)| id);
+        self.leases.release(&id, holder)
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        let open: Vec<Open> = self
+            .slots()
+            .values_mut()
+            .filter_map(|slot| {
+                slot.ring.close();
+                slot.open.take()
+            })
+            .collect();
+        for open in open {
+            open.close();
+        }
+    }
+}
+
+fn ask(
+    commands: &Sender<Command>,
+    command: impl FnOnce(Sender<Result<(), Error>>) -> Command,
+) -> Result<(), Error> {
+    let (reply, answer) = mpsc::channel();
+    commands
+        .send(command(reply))
+        .map_err(|_| Error::Interrupted)?;
+    answer.recv().unwrap_or(Err(Error::Interrupted))
+}
+
+pub fn stream(hub: &Arc<Hub>, session: SessionId, from: Cursor) -> Session {
+    let hub = Arc::clone(hub);
+    Session::spawn(move |tx, stop| {
+        let mut cursor = from;
+        let all = Filter::default();
+        while !stop.load(Ordering::SeqCst) {
+            let batch = match hub.read(session, cursor, 512, Duration::from_millis(100), &all) {
+                Ok(batch) => batch,
+                Err(Error::SessionClosed(_)) => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            if batch.dropped > 0 {
+                let warning = Event::Warning {
+                    message: format!(
+                        "{} events were dropped because this reader fell behind",
+                        batch.dropped
+                    ),
+                };
+                if tx.send(warning).is_err() {
+                    return Ok(());
+                }
+            }
+            for item in batch.events {
+                if tx.send(item.event).is_err() {
+                    return Ok(());
+                }
+            }
+            cursor = batch.next;
+        }
+        Ok(())
+    })
+}

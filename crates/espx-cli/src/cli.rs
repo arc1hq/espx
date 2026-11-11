@@ -56,7 +56,7 @@ pub enum Command {
         /// Project directory
         #[arg(long, default_value = ".")]
         dir: String,
-        /// Serial port (auto-detected when one board is connected, or read from espflash_ports.toml)
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
         #[arg(long)]
         port: Option<String>,
         /// Flashing speed (espflash's default, or espflash.toml, when omitted)
@@ -80,7 +80,7 @@ pub enum Command {
         /// Project directory
         #[arg(long, default_value = ".")]
         dir: String,
-        /// Serial port (auto-detected when one board is connected, or read from espflash_ports.toml)
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
         #[arg(long)]
         port: Option<String>,
         /// Exit 0 once a monitor line matches this regex
@@ -102,12 +102,12 @@ pub enum Command {
         #[arg(last = true)]
         extra: Vec<String>,
     },
-    /// Watch a board's serial output (espflash monitor; Ctrl+R resets, Ctrl+C exits). With --until, --expect, --reject, --timeout, --json or --record espx reads the port itself
+    /// Watch a board's serial output. In a terminal without other flags this is espflash monitor (Ctrl+R resets, Ctrl+C exits); otherwise espx reads the port itself and follows the board through resets
     Monitor {
         /// Project directory; its release binary, if built, resolves backtraces
         #[arg(long, default_value = ".")]
         dir: String,
-        /// Serial port (auto-detected when one board is connected, or read from espflash_ports.toml)
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
         #[arg(long)]
         port: Option<String>,
         /// Serial speed (115200, or MONITOR_BAUD, when omitted)
@@ -131,6 +131,9 @@ pub enum Command {
         /// Write every event and the raw bytes to this file, for `espx replay`
         #[arg(long, value_name = "PATH")]
         record: Option<String>,
+        /// Send each line typed on stdin to the board (espx reads the port itself)
+        #[arg(long)]
+        input: bool,
         /// Extra arguments for espflash monitor, after --
         #[arg(last = true)]
         extra: Vec<String>,
@@ -178,6 +181,9 @@ pub enum Command {
         /// Identify the chip on each port. This connects to and resets every board listed
         #[arg(long)]
         probe: bool,
+        /// Keep running and report boards as they are plugged in and unplugged
+        #[arg(long, conflicts_with_all = ["probe", "all"])]
+        watch: bool,
         /// One JSON document on stdout
         #[arg(long)]
         json: bool,
@@ -383,6 +389,23 @@ mod tests {
         assert_eq!(port.as_deref(), Some("/dev/x"));
 
         assert!(Cli::try_parse_from(["espx", "build", "--features", "wifi"]).is_err());
+    }
+
+    #[test]
+    fn monitor_takes_input_and_devices_takes_watch() {
+        let cli = Cli::try_parse_from(["espx", "monitor", "--input", "--port", "bench"]).unwrap();
+        assert!(matches!(cli.command, Command::Monitor { input: true, .. }));
+        let cli = Cli::try_parse_from(["espx", "devices", "--watch", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Devices {
+                watch: true,
+                json: true,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["espx", "devices", "--watch", "--probe"]).is_err());
+        assert!(Cli::try_parse_from(["espx", "serve"]).is_err());
     }
 
     #[test]

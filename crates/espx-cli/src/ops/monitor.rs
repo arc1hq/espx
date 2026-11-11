@@ -1,52 +1,88 @@
-use crate::output::{emit, print_event, step};
+use crate::output::{self, emit, print_event, step, warn};
+use espx_core::board::BoardId;
 use espx_core::cargo::Project;
+use espx_core::config::{self, BoardTarget};
 use espx_core::error::Error;
 use espx_core::espflash;
 use espx_core::event::Event;
+use espx_core::hub::{Hub, MonitorOptions};
 use espx_core::monitor;
 use espx_core::paths::resolve_dir;
 use espx_core::tools::{self, Tool};
 use espx_core::watch::{self, Watch};
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-pub fn run(
-    dir: &str,
-    port: Option<&str>,
-    baud: Option<u32>,
-    watch: &Watch,
-    json: bool,
-    record: Option<&str>,
-    extra: &[String],
-) -> Result<(), Error> {
-    let dir = resolve_dir(dir);
+pub struct Args<'a> {
+    pub dir: &'a str,
+    pub port: Option<&'a str>,
+    pub baud: Option<u32>,
+    pub watch: &'a Watch,
+    pub json: bool,
+    pub record: Option<&'a str>,
+    pub input: bool,
+    pub extra: &'a [String],
+}
+
+pub fn run(args: &Args) -> Result<(), Error> {
+    let dir = resolve_dir(args.dir);
     let project = Project::open(&dir).ok();
-    if json || watch.active() || record.is_some() {
-        if !extra.is_empty() {
+    let target = config::resolve_board(Some(&dir), args.port)?;
+    let flagged = args.json || args.watch.active() || args.record.is_some() || args.input;
+    let terminal = std::io::stdin().is_terminal();
+    if flagged || (!terminal && args.extra.is_empty()) {
+        if !args.extra.is_empty() {
             return Err(Error::MonitorExtraArgs);
         }
-        observe_board(
-            project.as_ref(),
-            &dir,
-            port,
-            baud,
-            watch,
-            record.map(Path::new),
-            json,
-        )?;
+        let hub = Arc::new(Hub::new());
+        let board = BoardId(target.id.clone());
+        let baud = monitor::baud_or_default(args.baud);
+        announce(&target, baud, args.watch);
+        if let Some(record) = args.record {
+            step(&format!("recording to {record}"));
+        }
+        let options = MonitorOptions {
+            baud: Some(baud),
+            record: args.record.map(PathBuf::from),
+            ..MonitorOptions::for_project(project.as_ref())
+        };
+        let session = watch::open_board(&hub, &board, options)?;
+        if args.input {
+            forward_input(&hub, board);
+        }
+        watch::observe(session, args.watch, &mut print(args.json))?;
         return Ok(());
     }
     tools::ensure(&[Tool::Espflash])?;
     let elf = project.as_ref().and_then(Project::release_binary);
     let defmt = project.as_ref().is_some_and(|project| project.defmt);
-    let interactive = std::io::stdin().is_terminal();
-    let hint = if interactive {
+    let hint = if terminal {
         " (Ctrl+R resets, Ctrl+C exits)"
     } else {
         ""
     };
-    step(&format!("monitoring{}{hint}", where_at(port, baud)));
-    espflash::monitor(port, baud, elf.as_deref(), defmt, interactive, extra)
+    step(&format!("monitoring{}{hint}", where_at(&target, args.baud)));
+    espflash::monitor(
+        Some(&target.port),
+        args.baud,
+        elf.as_deref(),
+        defmt,
+        terminal,
+        args.extra,
+    )
+}
+
+fn forward_input(hub: &Arc<Hub>, board: BoardId) {
+    let hub = Arc::clone(hub);
+    std::thread::spawn(move || {
+        output::forward_stdin(|line| {
+            if let Err(e) = hub.write(&board, format!("{line}\n").as_bytes()) {
+                warn(&format!("not sent: {e}"));
+            }
+            true
+        });
+    });
 }
 
 pub fn print(json: bool) -> impl FnMut(&Event) -> Result<(), Error> {
@@ -60,39 +96,26 @@ pub fn print(json: bool) -> impl FnMut(&Event) -> Result<(), Error> {
     }
 }
 
-pub fn observe_board(
-    project: Option<&Project>,
-    dir: &Path,
-    port: Option<&str>,
-    baud: Option<u32>,
-    watch: &Watch,
-    record: Option<&Path>,
-    json: bool,
-) -> Result<Event, Error> {
-    let port = if let Some(port) = port {
-        port.to_string()
-    } else {
-        tools::ensure(&[Tool::Espflash])?;
-        espflash::pick_port(Some(dir))?
-    };
-    let baud = monitor::baud_or_default(baud);
+pub fn target(dir: &Path, port: Option<&str>) -> Result<BoardTarget, Error> {
+    config::resolve_board(Some(dir), port)
+}
+
+pub fn announce(target: &BoardTarget, baud: u32, watch: &Watch) {
     step(
         format!(
             "monitoring{} {}",
-            where_at(Some(&port), Some(baud)),
+            where_at(target, Some(baud)),
             watch.describe()
         )
         .trim_end(),
     );
-    if let Some(record) = record {
-        step(&format!("recording to {}", record.display()));
-    }
-    let session = watch::open_board(project, &port, Some(baud), record)?;
-    watch::observe(session, watch, &mut print(json))
 }
 
-fn where_at(port: Option<&str>, baud: Option<u32>) -> String {
-    let port = port.map_or_else(String::new, |p| format!(" {p}"));
+fn where_at(target: &BoardTarget, baud: Option<u32>) -> String {
+    let name = target
+        .name
+        .as_ref()
+        .map_or_else(String::new, |name| format!(" ({name})"));
     let baud = baud.map_or_else(String::new, |b| format!(" at {b} baud"));
-    format!("{port}{baud}")
+    format!(" {}{name}{baud}", target.port)
 }

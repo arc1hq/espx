@@ -1,11 +1,15 @@
 use super::build::sink;
 use super::monitor;
-use crate::output::step;
+use crate::output::{step, tool_line};
+use espx_core::board::BoardId;
 use espx_core::cargo::{self, Project};
+use espx_core::config::ProjectConfig;
 use espx_core::error::Error;
+use espx_core::hub::{FlashOptions, Hub};
 use espx_core::paths::resolve_dir;
-use espx_core::watch::Watch;
+use espx_core::watch::{self, Watch};
 use std::io::IsTerminal;
+use std::sync::Arc;
 
 pub fn run(
     dir: &str,
@@ -15,22 +19,46 @@ pub fn run(
     extra: &[String],
 ) -> Result<(), Error> {
     let project = Project::open(&resolve_dir(dir))?;
+    let target = monitor::target(&project.dir, port)?;
+    let baud = ProjectConfig::load(&project.dir)?.baud();
     if extra.is_empty() {
         super::build::checked(&project, json, extra)?;
     }
-    let interactive = std::io::stdin().is_terminal();
-    if !json && !watch.active() {
+    if !json && !watch.active() && std::io::stdin().is_terminal() {
         step(&format!(
-            "building, flashing and monitoring {} (Ctrl+R resets, Ctrl+C exits)",
-            project.describe()
+            "building, flashing and monitoring {} on {} (Ctrl+R resets, Ctrl+C exits)",
+            project.describe(),
+            target.port
         ));
-        return cargo::flash(&project, port, None, true, interactive, extra, sink(false));
+        return cargo::flash(
+            &project,
+            Some(&target.port),
+            baud,
+            true,
+            true,
+            extra,
+            sink(false),
+        );
     }
     step(&format!(
-        "building and flashing {} (cargo espflash flash --release)",
-        project.describe()
+        "building and flashing {} on {} (cargo espflash flash --release)",
+        project.describe(),
+        target.port
     ));
-    cargo::flash(&project, port, None, false, interactive, extra, sink(json))?;
-    monitor::observe_board(Some(&project), &project.dir, port, None, watch, None, json)?;
+    let hub = Arc::new(Hub::new());
+    let options = FlashOptions {
+        baud,
+        extra: extra.to_vec(),
+        holder: None,
+    };
+    let session = watch::flash_and_open(
+        &hub,
+        &BoardId(target.id.clone()),
+        &project,
+        options,
+        &mut tool_line,
+    )?;
+    monitor::announce(&target, espx_core::monitor::baud_or_default(None), watch);
+    watch::observe(session, watch, &mut monitor::print(json))?;
     Ok(())
 }

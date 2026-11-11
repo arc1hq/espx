@@ -6,15 +6,35 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct Usb {
     pub vid: u16,
     pub pid: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manufacturer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<String>,
 }
 
 impl Usb {
-    pub fn interface(self) -> Option<&'static str> {
+    pub const fn ids(vid: u16, pid: u16) -> Usb {
+        Usb {
+            vid,
+            pid,
+            serial_number: None,
+            manufacturer: None,
+            product: None,
+        }
+    }
+
+    pub fn same_model(&self, other: &Usb) -> bool {
+        self.vid == other.vid && self.pid == other.pid
+    }
+
+    pub fn interface(&self) -> Option<&'static str> {
         match self.vid {
             0x303A => Some("native USB"),
             0x10C4 => Some("CP210x bridge"),
@@ -25,7 +45,7 @@ impl Usb {
         }
     }
 
-    pub fn describe(self) -> String {
+    pub fn describe(&self) -> String {
         self.interface().map_or_else(
             || format!("{:04X}:{:04X}", self.vid, self.pid),
             str::to_string,
@@ -63,44 +83,6 @@ pub struct Device {
     pub lease: Option<Lease>,
 }
 
-pub fn parse_list_ports(stdout: &str) -> Vec<Port> {
-    stdout
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            if !line.starts_with('/') {
-                return None;
-            }
-            let (path, rest) = match line.split_once(char::is_whitespace) {
-                Some((path, rest)) => (path, rest.trim()),
-                None => (line, ""),
-            };
-            let (usb, description) = split_usb(rest);
-            Some(Port {
-                path: path.to_string(),
-                usb,
-                description: description.to_string(),
-                board_id: usb
-                    .and_then(crate::boards::identify)
-                    .map(|board| board.id.to_string()),
-            })
-        })
-        .collect()
-}
-
-fn split_usb(rest: &str) -> (Option<Usb>, &str) {
-    let Some((head, tail)) = rest.split_once(char::is_whitespace) else {
-        return (None, rest);
-    };
-    let Some((pid, vid)) = head.split_once(':') else {
-        return (None, rest);
-    };
-    match (u16::from_str_radix(pid, 16), u16::from_str_radix(vid, 16)) {
-        (Ok(pid), Ok(vid)) => (Some(Usb { vid, pid }), tail.trim()),
-        _ => (None, rest),
-    }
-}
-
 pub fn parse_board_info(text: &str) -> Option<BoardInfo> {
     let value = |key: &str| {
         text.lines().find_map(|line| {
@@ -132,6 +114,34 @@ pub fn parse_board_info(text: &str) -> Option<BoardInfo> {
         features: value("Features"),
         mac: value("MAC address"),
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashLine {
+    Size(u64),
+    Progress(u8),
+}
+
+pub fn parse_flash_line(line: &str) -> Option<FlashLine> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix("App/part. size:") {
+        let used = rest.trim().split('/').next()?.replace(',', "");
+        return used.trim().parse().ok().map(FlashLine::Size);
+    }
+    if line.contains("Flashing has completed") {
+        return Some(FlashLine::Progress(100));
+    }
+    let bar = line.split(']').rfind(|part| !part.trim().is_empty())?;
+    let (done, total) = bar.split_whitespace().find_map(|word| {
+        let (done, total) = word.split_once('/')?;
+        Some((done.parse::<u64>().ok()?, total.parse::<u64>().ok()?))
+    })?;
+    if total == 0 || !line.starts_with('[') {
+        return None;
+    }
+    u8::try_from((done.min(total) * 100) / total)
+        .ok()
+        .map(FlashLine::Progress)
 }
 
 fn port_args<'a>(port: Option<&'a str>, args: &mut Vec<&'a str>) {
@@ -178,42 +188,6 @@ pub fn pinned_port(project: &Path) -> Option<String> {
     std::fs::read_to_string(project.join("espflash_ports.toml"))
         .ok()
         .and_then(|text| parse_pinned_port(&text))
-}
-
-pub fn dev_ports(ports: Vec<Port>) -> Vec<Port> {
-    let paths: Vec<String> = ports.iter().map(|p| p.path.clone()).collect();
-    ports
-        .into_iter()
-        .filter(|port| port.usb.is_some())
-        .filter(|port| {
-            port.path
-                .strip_prefix("/dev/tty.")
-                .is_none_or(|name| !paths.iter().any(|p| p == &format!("/dev/cu.{name}")))
-        })
-        .collect()
-}
-
-pub fn pick_port(project: Option<&Path>) -> Result<String, Error> {
-    if let Some(port) = project.and_then(pinned_port) {
-        return Ok(port);
-    }
-    let ports = dev_ports(list_ports(false)?);
-    match ports.as_slice() {
-        [one] => Ok(one.path.clone()),
-        _ => Err(Error::PortRequired {
-            ports: ports.into_iter().map(|p| p.path).collect(),
-        }),
-    }
-}
-
-pub fn list_ports(all: bool) -> Result<Vec<Port>, Error> {
-    let mut args = vec!["list-ports"];
-    if all {
-        args.push("--list-all-ports");
-    }
-    let output = exec::capture(Tool::Espflash.path(), &args, None, None)?;
-    exec::check_status(output.status, "espflash list-ports")?;
-    Ok(parse_list_ports(&String::from_utf8_lossy(&output.stdout)))
 }
 
 pub fn board_info(port: Option<&str>) -> Result<BoardInfo, Error> {
@@ -288,41 +262,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_ports_with_no_board_is_empty() {
-        let none = include_str!("../../../tests/fixtures/list-ports-none.txt");
-        assert!(parse_list_ports(none).is_empty());
-        assert!(parse_list_ports("").is_empty());
-    }
-
-    #[test]
-    fn list_ports_splits_the_usb_ids_from_the_description() {
-        let board = parse_list_ports(include_str!("../../../tests/fixtures/list-ports-board.txt"));
-        assert_eq!(board.len(), 2);
-        assert_eq!(
-            board[0],
-            Port {
-                path: "/dev/cu.usbmodem101".to_string(),
-                usb: Some(Usb {
-                    vid: 0x303A,
-                    pid: 0x1001
-                }),
-                description: "Espressif  USB JTAG/serial debug unit".to_string(),
-                board_id: None,
-            }
-        );
-        assert_eq!(board[1].path, "/dev/tty.usbmodem101");
-
-        let all = include_str!("../../../tests/fixtures/list-ports-all.txt");
-        let ports = parse_list_ports(all);
-        assert_eq!(ports.len(), 4);
-        assert_eq!(ports[0].path, "/dev/cu.Bluetooth-Incoming-Port");
-        assert_eq!(ports[0].usb, None);
-        assert_eq!(ports[3].description, "PCI serial port");
-    }
-
-    #[test]
     fn usb_vendors_name_the_serial_interface() {
-        let usb = |vid| Usb { vid, pid: 0x1001 };
+        let usb = |vid| Usb::ids(vid, 0x1001);
         assert_eq!(usb(0x303A).interface(), Some("native USB"));
         assert_eq!(usb(0x10C4).interface(), Some("CP210x bridge"));
         assert_eq!(usb(0x1A86).interface(), Some("CH34x bridge"));
@@ -331,14 +272,14 @@ mod tests {
         assert_eq!(usb(0xBEEF).interface(), None);
         assert_eq!(usb(0x303A).describe(), "native USB");
         assert_eq!(usb(0xBEEF).describe(), "BEEF:1001");
-    }
-
-    #[test]
-    fn a_line_without_hex_ids_keeps_its_whole_description() {
-        let ports = parse_list_ports("/dev/ttyUSB0  Some  vendor string\n");
-        assert_eq!(ports[0].usb, None);
-        assert_eq!(ports[0].description, "Some  vendor string");
-        assert!(parse_list_ports("/dev/ttyUSB0\n")[0].description.is_empty());
+        let mut serial = usb(0x303A);
+        serial.serial_number = Some("58:8C:81:53:AD:2C".to_string());
+        assert!(serial.same_model(&usb(0x303A)));
+        assert_ne!(serial, usb(0x303A));
+        assert_eq!(
+            serde_json::to_string(&usb(0x303A)).unwrap(),
+            r#"{"vid":12346,"pid":4097}"#
+        );
     }
 
     #[test]
@@ -409,22 +350,37 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_port_and_the_single_board_are_the_only_automatic_picks() {
+    fn the_pinned_port_is_read_from_the_connection_table() {
         assert_eq!(
             parse_pinned_port("[connection]\nserial = \"/dev/cu.usbmodem101\"\n").as_deref(),
             Some("/dev/cu.usbmodem101")
         );
         assert_eq!(parse_pinned_port("[[usb_device]]\nvid = \"303a\"\n"), None);
-        let board = parse_list_ports(include_str!("../../../tests/fixtures/list-ports-board.txt"));
-        let picked = dev_ports(board);
-        assert_eq!(picked.len(), 1);
-        assert_eq!(picked[0].path, "/dev/cu.usbmodem101");
-        let all = parse_list_ports(include_str!("../../../tests/fixtures/list-ports-all.txt"));
-        let picked = dev_ports(all);
-        assert!(picked.iter().all(|p| p.usb.is_some()));
-        assert!(dev_ports(Vec::new()).is_empty());
-        let lone_tty = parse_list_ports("/dev/tty.usbserial-0001  EA60:10C4  Silicon Labs\n");
-        assert_eq!(dev_ports(lone_tty).len(), 1);
+    }
+
+    #[test]
+    fn flash_output_gives_the_size_and_the_progress() {
+        assert_eq!(
+            parse_flash_line("App/part. size:    41,232/4,128,768 bytes, 1.00%"),
+            Some(FlashLine::Size(41_232))
+        );
+        assert_eq!(
+            parse_flash_line("[2026-11-11T13:52:52Z INFO ] Flashing has completed!"),
+            Some(FlashLine::Progress(100))
+        );
+        assert_eq!(
+            parse_flash_line("[00:00:01] [=========>         ]      9/18      0x10000"),
+            Some(FlashLine::Progress(50))
+        );
+        assert_eq!(
+            parse_flash_line("[INFO ] Serial port: '/dev/cu.usbmodem2101'"),
+            None
+        );
+        assert_eq!(
+            parse_flash_line("Chip type:         esp32c6 (revision v0.2)"),
+            None
+        );
+        assert_eq!(parse_flash_line("   Compiling esp-hal v1.1.0 1/2"), None);
     }
 
     #[test]

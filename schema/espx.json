@@ -169,6 +169,32 @@
       ],
       "type": "object"
     },
+    "Batch": {
+      "properties": {
+        "dropped": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/Sequenced"
+          },
+          "type": "array"
+        },
+        "next": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events",
+        "next",
+        "dropped"
+      ],
+      "type": "object"
+    },
     "Board": {
       "properties": {
         "button": {
@@ -291,6 +317,39 @@
       },
       "required": [
         "chip"
+      ],
+      "type": "object"
+    },
+    "BoardState": {
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lease": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "$ref": "#/$defs/Port"
+        },
+        "session": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "port",
+        "connected"
       ],
       "type": "object"
     },
@@ -577,7 +636,10 @@
         "rejected",
         "build_failed",
         "image_too_large",
-        "port_leased",
+        "board_leased",
+        "board_gone",
+        "not_attached",
+        "session_closed",
         "port_required",
         "monitor_extra_args",
         "recording",
@@ -881,6 +943,97 @@
             "event"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "attached",
+              "type": "string"
+            },
+            "port": {
+              "$ref": "#/$defs/Port"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "detached",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reconnected",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "flashing",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "flashed",
+              "type": "string"
+            },
+            "ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -919,16 +1072,16 @@
     },
     "Lease": {
       "properties": {
-        "client": {
+        "board": {
           "type": "string"
         },
-        "port": {
+        "holder": {
           "type": "string"
         }
       },
       "required": [
-        "port",
-        "client"
+        "board",
+        "holder"
       ],
       "type": "object"
     },
@@ -1090,6 +1243,392 @@
         "single"
       ],
       "type": "string"
+    },
+    "Sequenced": {
+      "oneOf": [
+        {
+          "properties": {
+            "event": {
+              "const": "line",
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Level"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "location": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "module": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "warning",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "panic",
+              "type": "string"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "type": "array"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "message",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "bytes",
+              "type": "string"
+            },
+            "hex": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "hex"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "code": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "boot",
+              "type": "string"
+            },
+            "raw": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "address": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "event": {
+              "const": "exception",
+              "type": "string"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "properties": {
+            "event": {
+              "const": "diagnostic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "properties": {
+            "event": {
+              "const": "size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "expected",
+              "type": "string"
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "rejected",
+              "type": "string"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "matched",
+              "type": "string"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "after_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "timeout",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "after_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "attached",
+              "type": "string"
+            },
+            "port": {
+              "$ref": "#/$defs/Port"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "detached",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reconnected",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "flashing",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "flashed",
+              "type": "string"
+            },
+            "ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ts": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "ts"
+      ],
+      "type": "object"
     },
     "Size": {
       "properties": {
@@ -1393,6 +1932,97 @@
             "event"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "attached",
+              "type": "string"
+            },
+            "port": {
+              "$ref": "#/$defs/Port"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "detached",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reconnected",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "flashing",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "flashed",
+              "type": "string"
+            },
+            "ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -1517,11 +2147,29 @@
     },
     "Usb": {
       "properties": {
+        "manufacturer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pid": {
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serial_number": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "vid": {
           "format": "uint16",
@@ -1538,6 +2186,6 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Every type espx-core returns, as espx --json prints it. Generated from the Rust types by cargo test; do not edit.",
+  "description": "Every type espx-core returns, as espx --json prints it and as the board hub hands it to its readers. Generated from the Rust types by cargo test; do not edit.",
   "title": "espx"
 }

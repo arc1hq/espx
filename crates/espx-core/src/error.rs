@@ -116,13 +116,22 @@ pub enum Error {
     #[error("the image is {flash} bytes and the app partition holds {partition}. Shrink the firmware (opt-level = \"z\", fewer features), or give it a bigger partition with `[flash] size` or a partition table in espflash.toml.")]
     ImageTooLarge { flash: u64, partition: u64 },
 
-    #[error("{port} is leased by {client}. Wait for it to be released, or pick another port from `devices`.")]
-    PortLeased { port: String, client: String },
+    #[error("{board} is leased by {holder}. Wait for it to be released, or pick another board from `espx devices`.")]
+    BoardLeased { board: String, holder: String },
+
+    #[error("{board} did not come back within {after}. Press its reset button or replug it; espx keeps looking for it.")]
+    BoardGone { board: String, after: String },
+
+    #[error("nothing is monitoring {0}. Attach to it first.")]
+    NotAttached(String),
+
+    #[error("monitor session {0} is closed. Attach to the board again.")]
+    SessionClosed(u64),
 
     #[error("{}", if ports.is_empty() { "no board found. Connect one, or pass --port.".to_string() } else { format!("several boards are connected ({}). Pass --port, or pin one in espflash_ports.toml.", ports.join(", ")) })]
     PortRequired { ports: Vec<String> },
 
-    #[error("arguments after -- are for espflash monitor, which --until, --expect, --reject, --timeout, --json and --record do not run: espx reads the port itself. Drop them, or drop those flags.")]
+    #[error("arguments after -- are for espflash monitor, which --until, --expect, --reject, --timeout, --json, --record and --input do not run: espx reads the port itself. Drop them, or drop those flags.")]
     MonitorExtraArgs,
 
     #[error("could not read the recording {path}: {detail}")]
@@ -184,7 +193,10 @@ pub enum ErrorCode {
     Rejected,
     BuildFailed,
     ImageTooLarge,
-    PortLeased,
+    BoardLeased,
+    BoardGone,
+    NotAttached,
+    SessionClosed,
     PortRequired,
     MonitorExtraArgs,
     Recording,
@@ -238,7 +250,10 @@ impl Error {
             Error::Rejected { .. } => ErrorCode::Rejected,
             Error::BuildFailed { .. } => ErrorCode::BuildFailed,
             Error::ImageTooLarge { .. } => ErrorCode::ImageTooLarge,
-            Error::PortLeased { .. } => ErrorCode::PortLeased,
+            Error::BoardLeased { .. } => ErrorCode::BoardLeased,
+            Error::BoardGone { .. } => ErrorCode::BoardGone,
+            Error::NotAttached(..) => ErrorCode::NotAttached,
+            Error::SessionClosed(..) => ErrorCode::SessionClosed,
             Error::PortRequired { .. } => ErrorCode::PortRequired,
             Error::MonitorExtraArgs => ErrorCode::MonitorExtraArgs,
             Error::Recording { .. } => ErrorCode::Recording,

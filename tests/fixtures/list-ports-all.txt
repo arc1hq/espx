@@ -1,4 +1,0 @@
-/dev/cu.Bluetooth-Incoming-Port              PCI serial port
-/dev/cu.debug-console                        PCI serial port
-/dev/tty.Bluetooth-Incoming-Port             PCI serial port
-/dev/tty.debug-console                       PCI serial port

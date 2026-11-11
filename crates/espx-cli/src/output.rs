@@ -64,6 +64,29 @@ pub fn print_event(event: &Event) {
         }
         Event::Reset => step("board reset"),
         Event::Warning { message } => warn(message),
+        Event::Attached { port } => println!(
+            "{} {:<40} {:<14} {}",
+            "attached".green(),
+            port.path.bold(),
+            port.usb
+                .as_ref()
+                .map(Usb::describe)
+                .unwrap_or_default()
+                .cyan(),
+            port.description.dimmed()
+        ),
+        Event::Detached { path } => println!("{} {}", "detached".yellow(), path.bold()),
+        Event::Reconnected { path } => step(&format!("reconnected on {path}")),
+        Event::Flashing { percent } => step(&format!("flashing {percent}%")),
+        Event::Flashed { bytes, ms } => step(&format!(
+            "flashed {} in {:.1}s",
+            if *bytes == 0 {
+                "the app".to_string()
+            } else {
+                format!("{bytes} bytes")
+            },
+            *ms as f64 / 1000.0
+        )),
         Event::Bytes { .. }
         | Event::Rejected { .. }
         | Event::Matched { .. }
@@ -140,6 +163,22 @@ fn print_frames(frames: &[Frame]) {
     }
 }
 
+pub fn tool_line(text: &str) {
+    eprintln!("{text}");
+}
+
+pub fn forward_stdin(mut send: impl FnMut(String) -> bool) {
+    use std::io::BufRead;
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else {
+            return;
+        };
+        if !send(line) {
+            return;
+        }
+    }
+}
+
 pub fn confirm(question: &str) -> bool {
     use std::io::{BufRead, Write};
     eprint!("{} {question} {} ", "?".cyan().bold(), "[y/N]".dimmed());
@@ -178,7 +217,7 @@ pub fn print_ports(ports: &[Port], names: &Names) {
         return;
     }
     for port in ports {
-        let usb = port.usb.map(Usb::describe).unwrap_or_default();
+        let usb = port.usb.as_ref().map(Usb::describe).unwrap_or_default();
         println!(
             "{:<40} {:<14} {}",
             port.path.bold(),
@@ -199,7 +238,7 @@ pub fn print_devices(devices: &[Device], names: &Names) {
     }
     for device in devices {
         let port = &device.port;
-        let usb = port.usb.map(Usb::describe).unwrap_or_default();
+        let usb = port.usb.as_ref().map(Usb::describe).unwrap_or_default();
         match (&device.board, &device.error) {
             (Some(info), _) => println!(
                 "{:<40} {:<10} {:<14} {}",

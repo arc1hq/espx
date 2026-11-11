@@ -134,6 +134,7 @@ fn project_lifecycle_on_the_board() {
         output.contains(HELLO),
         "espx run never showed hello:\n{output}"
     );
+    run_follows_the_board_through_the_flash(&project, &port);
 
     espx_ok(&["clean"], &project);
     assert!(!project.join("target").exists(), "cargo clean left target/");
@@ -205,6 +206,17 @@ fn devices_probe_and_info_name_the_chip() {
 
     let devices = espx_ok(&["devices"], cwd);
     assert!(stdout(&devices).contains(&port), "{}", stdout(&devices));
+    let listed = espx_ok(&["devices", "--json"], cwd);
+    let ports: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let mine = ports
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["path"] == port.as_str())
+        .unwrap_or_else(|| panic!("{port} not in {ports}"));
+    if mine["usb"]["vid"] == 0x303A {
+        assert!(mine["usb"]["serial_number"].is_string(), "{mine}");
+    }
 
     let probed = espx_ok(&["devices", "--probe"], cwd);
     let text = stdout(&probed);
@@ -244,6 +256,43 @@ fn monitor_json_says_hello(project: &Path, port: &str) {
             .any(|line| line.contains("\"event\":\"reset\"")),
         "no reset event before the boot log:\n{output}"
     );
+}
+
+fn run_follows_the_board_through_the_flash(project: &Path, port: &str) {
+    let output = espx_ok(
+        &[
+            "run",
+            "--port",
+            port,
+            "--json",
+            "--until",
+            HELLO,
+            "--timeout",
+            MONITOR_TIMEOUT,
+        ],
+        project,
+    );
+    let events: Vec<Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let at = |name: &str| {
+        events
+            .iter()
+            .position(|e| e["event"] == name)
+            .unwrap_or_else(|| panic!("no {name} event in {events:?}"))
+    };
+    let hello = events
+        .iter()
+        .position(|e| e["event"] == "line" && e["text"].as_str().unwrap().contains(HELLO))
+        .unwrap();
+    assert!(at("flashing") < at("flashed"), "{events:?}");
+    assert!(at("flashed") < at("reconnected"), "{events:?}");
+    assert!(at("reconnected") < hello, "{events:?}");
+    assert!(events
+        .iter()
+        .any(|e| e["event"] == "flashing" && e["percent"] == 100));
+    assert_eq!(events.last().unwrap()["event"], "matched");
 }
 
 fn record_and_replay(ws: &Path, project: &Path, port: &str) {

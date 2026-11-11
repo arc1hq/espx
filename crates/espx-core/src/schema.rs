@@ -5,6 +5,7 @@ use crate::error::ErrorReport;
 use crate::espflash::{BoardInfo, Device, Port};
 use crate::event::{Event, Stamped};
 use crate::fetch::Artifact;
+use crate::hub::{Batch, BoardState, Sequenced};
 use crate::lease::Lease;
 use crate::manifest::{Release, ToolRelease};
 use crate::tools::Sync;
@@ -36,6 +37,9 @@ pub fn document() -> Value {
     generator.subschema_for::<ErrorReport>();
     generator.subschema_for::<Device>();
     generator.subschema_for::<Lease>();
+    generator.subschema_for::<BoardState>();
+    generator.subschema_for::<Sequenced>();
+    generator.subschema_for::<Batch>();
     generator.subschema_for::<crate::config::ProjectConfig>();
     generator.subschema_for::<crate::config::BoardTarget>();
     generator.subschema_for::<crate::config::Named>();
@@ -45,7 +49,7 @@ pub fn document() -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "espx",
-        "description": "Every type espx-core returns, as espx --json prints it. Generated from the Rust types by cargo test; do not edit.",
+        "description": "Every type espx-core returns, as espx --json prints it and as the board hub hands it to its readers. Generated from the Rust types by cargo test; do not edit.",
         "$defs": generator.take_definitions(true),
     })
 }
@@ -103,6 +107,9 @@ mod tests {
             "Level",
             "Stamped",
             "Lease",
+            "BoardState",
+            "Batch",
+            "Sequenced",
             "Port",
             "Project",
             "Release",
@@ -116,12 +123,24 @@ mod tests {
         let codes = defs["ErrorCode"]["enum"].as_array().unwrap();
         assert!(codes.iter().any(|code| code == "tool_missing"));
         assert!(codes.iter().any(|code| code == "interrupted"));
-        assert!(codes.iter().any(|code| code == "port_leased"));
+        assert!(codes.iter().any(|code| code == "board_leased"));
         assert!(codes.iter().any(|code| code == "policy_denied"));
         let events = defs["Event"]["oneOf"].as_array().unwrap();
-        assert!(events
-            .iter()
-            .any(|e| e["properties"]["event"]["const"] == "panic"));
+        for name in [
+            "panic",
+            "attached",
+            "detached",
+            "reconnected",
+            "flashing",
+            "flashed",
+        ] {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["properties"]["event"]["const"] == name),
+                "{name} missing from Event"
+            );
+        }
     }
 
     #[test]
@@ -133,10 +152,7 @@ mod tests {
         assert_eq!(s3["arch"], "xtensa");
         let port = Port {
             path: "/dev/x".to_string(),
-            usb: Some(Usb {
-                vid: 0x303A,
-                pid: 0x1001,
-            }),
+            usb: Some(Usb::ids(0x303A, 0x1001)),
             description: "board".to_string(),
             board_id: None,
         };

@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod backtrace;
+pub mod board;
 pub mod boards;
 pub mod boot;
 pub mod cargo;
@@ -16,6 +17,7 @@ pub mod event;
 pub mod examples;
 pub mod exec;
 pub mod fetch;
+pub mod hub;
 pub mod lease;
 pub mod manifest;
 pub mod monitor;

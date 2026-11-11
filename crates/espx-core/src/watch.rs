@@ -1,9 +1,10 @@
+use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::Error;
 use crate::event::Event;
-use crate::monitor::{self, Options, Session};
+use crate::hub::{self, Cursor, FlashOptions, Hub, MonitorOptions};
+use crate::monitor::Session;
 use regex_lite::Regex;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -115,21 +116,31 @@ pub fn describe_duration(duration: Duration) -> String {
 }
 
 pub fn open_board(
-    project: Option<&Project>,
-    port: &str,
-    baud: Option<u32>,
-    record: Option<&Path>,
+    hub: &Arc<Hub>,
+    board: &BoardId,
+    options: MonitorOptions,
 ) -> Result<Session, Error> {
-    let elf = project.and_then(Project::release_binary);
-    monitor::open(&Options {
-        port,
-        baud,
-        elf: elf.as_deref(),
-        defmt: project.is_some_and(|project| project.defmt),
-        root: project.map(|project| project.dir.as_path()),
-        record,
-        reset: true,
-    })
+    let session = hub.attach(board, options)?;
+    Ok(hub::stream(hub, session, Cursor::START))
+}
+
+pub fn flash_and_open(
+    hub: &Arc<Hub>,
+    board: &BoardId,
+    project: &Project,
+    flash: FlashOptions,
+    sink: &mut dyn FnMut(&str),
+) -> Result<Session, Error> {
+    let session = hub.attach(
+        board,
+        MonitorOptions {
+            reset: false,
+            ..MonitorOptions::default()
+        },
+    )?;
+    let from = hub.end(session)?;
+    hub.flash(board, project, flash, sink)?;
+    Ok(hub::stream(hub, session, from))
 }
 
 pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event, Error> {
@@ -210,6 +221,8 @@ pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::monitor;
+    use std::path::Path;
 
     const RECORDING: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),

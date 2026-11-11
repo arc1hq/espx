@@ -1,5 +1,6 @@
 use crate::boot::BootReason;
 use crate::cargo::Diagnostic;
+use crate::espflash::Port;
 use crate::size::Size;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,22 @@ pub enum Event {
         after_ms: u64,
     },
     Done,
+    Attached {
+        port: Port,
+    },
+    Detached {
+        path: String,
+    },
+    Reconnected {
+        path: String,
+    },
+    Flashing {
+        percent: u8,
+    },
+    Flashed {
+        bytes: u64,
+        ms: u64,
+    },
 }
 
 #[derive(
@@ -123,6 +140,13 @@ impl Event {
         Event::Bytes { hex: hex(data) }
     }
 
+    pub fn is_boot(&self) -> bool {
+        matches!(
+            self,
+            Event::Reset | Event::Reconnected { .. } | Event::Boot { .. }
+        )
+    }
+
     pub fn stamped(&self) -> Stamped {
         Stamped {
             ts: now_ms(),
@@ -181,6 +205,27 @@ mod tests {
         let parsed: Event =
             serde_json::from_str(r#"{"event":"timeout","after_ms":30000}"#).unwrap();
         assert_eq!(parsed, Event::Timeout { after_ms: 30_000 });
+        let flashed = Event::Flashed {
+            bytes: 41_232,
+            ms: 2_100,
+        };
+        assert_eq!(
+            serde_json::to_string(&flashed).unwrap(),
+            r#"{"event":"flashed","bytes":41232,"ms":2100}"#
+        );
+        let gone = Event::Detached {
+            path: "/dev/cu.usbmodem101".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&gone).unwrap(),
+            r#"{"event":"detached","path":"/dev/cu.usbmodem101"}"#
+        );
+        assert!(Event::Reset.is_boot());
+        assert!(Event::Reconnected {
+            path: "/dev/x".to_string()
+        }
+        .is_boot());
+        assert!(!gone.is_boot());
     }
 
     #[test]
