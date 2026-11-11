@@ -1,3 +1,4 @@
+use crate::board::BoardId;
 use crate::error::Error;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -6,81 +7,63 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct Lease {
-    pub port: String,
-    pub client: String,
-}
-
-struct Held {
-    owner: usize,
-    lease: Lease,
+    pub board: BoardId,
+    pub holder: String,
 }
 
 #[derive(Default)]
 pub struct Leases {
-    held: Mutex<Vec<Held>>,
+    held: Mutex<Vec<Lease>>,
 }
 
 impl Leases {
-    fn lock(&self) -> MutexGuard<'_, Vec<Held>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<Lease>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn acquire(&self, port: &str, owner: usize, client: &str) -> Result<bool, Error> {
+    pub fn acquire(&self, board: &BoardId, holder: &str) -> Result<bool, Error> {
         let mut held = self.lock();
-        match held.iter().find(|h| h.lease.port == port) {
-            Some(h) if h.owner == owner => Ok(false),
-            Some(h) => Err(Error::PortLeased {
-                port: port.to_string(),
-                client: h.lease.client.clone(),
-            }),
+        match held.iter().find(|lease| &lease.board == board) {
+            Some(lease) if lease.holder == holder => Ok(false),
+            Some(lease) => Err(leased(lease)),
             None => {
-                held.push(Held {
-                    owner,
-                    lease: Lease {
-                        port: port.to_string(),
-                        client: client.to_string(),
-                    },
+                held.push(Lease {
+                    board: board.clone(),
+                    holder: holder.to_string(),
                 });
                 Ok(true)
             }
         }
     }
 
-    pub fn release(&self, port: &str, owner: usize) -> Result<(), Error> {
+    pub fn release(&self, board: &BoardId, holder: &str) -> Result<(), Error> {
         let mut held = self.lock();
-        match held.iter().position(|h| h.lease.port == port) {
-            Some(i) if held[i].owner == owner => {
+        match held.iter().position(|lease| &lease.board == board) {
+            Some(i) if held[i].holder == holder => {
                 held.remove(i);
                 Ok(())
             }
-            Some(i) => Err(Error::PortLeased {
-                port: port.to_string(),
-                client: held[i].lease.client.clone(),
-            }),
+            Some(i) => Err(leased(&held[i])),
             None => Ok(()),
         }
     }
 
-    pub fn release_all(&self, owner: usize) {
-        self.lock().retain(|h| h.owner != owner);
-    }
-
-    pub fn owner(&self, port: &str) -> Option<usize> {
+    pub fn holder(&self, board: &BoardId) -> Option<String> {
         self.lock()
             .iter()
-            .find(|h| h.lease.port == port)
-            .map(|h| h.owner)
-    }
-
-    pub fn holder(&self, port: &str) -> Option<Lease> {
-        self.lock()
-            .iter()
-            .find(|h| h.lease.port == port)
-            .map(|h| h.lease.clone())
+            .find(|lease| &lease.board == board)
+            .map(|lease| lease.holder.clone())
     }
 
     pub fn list(&self) -> Vec<Lease> {
-        self.lock().iter().map(|h| h.lease.clone()).collect()
+        self.lock().clone()
+    }
+}
+
+fn leased(lease: &Lease) -> Error {
+    Error::BoardLeased {
+        board: lease.board.to_string(),
+        holder: lease.holder.clone(),
     }
 }
 
@@ -89,44 +72,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_port_has_one_holder_at_a_time() {
+    fn a_board_has_one_holder_at_a_time() {
         let leases = Leases::default();
-        assert!(matches!(leases.acquire("/dev/a", 1, "alice"), Ok(true)));
-        assert!(matches!(leases.acquire("/dev/a", 1, "alice"), Ok(false)));
+        let a = BoardId::from("58:8C:81:53:AD:2C");
+        let b = BoardId::from("/dev/cu.usbserial-1");
+        assert!(matches!(leases.acquire(&a, "alice"), Ok(true)));
+        assert!(matches!(leases.acquire(&a, "alice"), Ok(false)));
         assert!(matches!(
-            leases.acquire("/dev/a", 2, "bob"),
-            Err(Error::PortLeased { port, client }) if port == "/dev/a" && client == "alice"
+            leases.acquire(&a, "bob"),
+            Err(Error::BoardLeased { board, holder }) if board == "58:8C:81:53:AD:2C" && holder == "alice"
         ));
-        assert!(matches!(leases.acquire("/dev/b", 2, "bob"), Ok(true)));
-        assert_eq!(
-            leases.holder("/dev/a").map(|l| l.client),
-            Some("alice".to_string())
-        );
-        assert_eq!(leases.owner("/dev/a"), Some(1));
-        assert_eq!(leases.owner("/dev/c"), None);
+        assert!(matches!(leases.acquire(&b, "bob"), Ok(true)));
+        assert_eq!(leases.holder(&a).as_deref(), Some("alice"));
         assert_eq!(leases.list().len(), 2);
 
         assert!(matches!(
-            leases.release("/dev/a", 2),
-            Err(Error::PortLeased { .. })
+            leases.release(&a, "bob"),
+            Err(Error::BoardLeased { .. })
         ));
-        assert!(leases.release("/dev/a", 1).is_ok());
-        assert!(leases.release("/dev/a", 1).is_ok());
-        assert_eq!(leases.holder("/dev/a"), None);
-
-        leases.release_all(2);
-        assert!(leases.list().is_empty());
-    }
-
-    #[test]
-    fn leases_serialize_flat() {
-        let lease = Lease {
-            port: "/dev/a".to_string(),
-            client: "alice".to_string(),
-        };
+        assert!(leases.release(&a, "alice").is_ok());
+        assert!(leases.release(&a, "alice").is_ok());
+        assert_eq!(leases.holder(&a), None);
         assert_eq!(
-            serde_json::to_string(&lease).unwrap(),
-            r#"{"port":"/dev/a","client":"alice"}"#
+            serde_json::to_string(&leases.list()[0]).unwrap(),
+            r#"{"board":"/dev/cu.usbserial-1","holder":"bob"}"#
         );
     }
 }

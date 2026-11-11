@@ -19,14 +19,8 @@ pub struct Board {
     pub link: &'static str,
 }
 
-const NATIVE: Usb = Usb {
-    vid: 0x303a,
-    pid: 0x1001,
-};
-const CP210X: Usb = Usb {
-    vid: 0x10c4,
-    pid: 0xea60,
-};
+const NATIVE: Usb = Usb::ids(0x303a, 0x1001);
+const CP210X: Usb = Usb::ids(0x10c4, 0xea60);
 
 pub const BOARDS: &[Board] = &[
     Board { id: "xiao-esp32c6", name: "Seeed Studio XIAO ESP32C6", chip: "esp32c6", usb: &[NATIVE], led: Some(15), led_kind: "active-low", button: 9, uart_tx: 16, uart_rx: 17, link: "https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/" },
@@ -45,11 +39,13 @@ pub fn find(id: &str) -> Result<&'static Board, Error> {
         .ok_or_else(|| Error::UnknownBoard(id.into()))
 }
 
-pub fn identify(usb: Usb) -> Option<&'static Board> {
-    if usb == NATIVE || matches!(usb.vid, 0x10c4 | 0x1a86 | 0x0403 | 0x067b) {
+pub fn identify(usb: &Usb) -> Option<&'static Board> {
+    if usb.same_model(&NATIVE) || matches!(usb.vid, 0x10c4 | 0x1a86 | 0x0403 | 0x067b) {
         return None;
     }
-    let mut matches = BOARDS.iter().filter(|board| board.usb.contains(&usb));
+    let mut matches = BOARDS
+        .iter()
+        .filter(|board| board.usb.iter().any(|known| known.same_model(usb)));
     let board = matches.next()?;
     matches.next().is_none().then_some(board)
 }
@@ -79,8 +75,8 @@ mod tests {
         assert_eq!(select(None, Some("xiao-esp32c6")).unwrap().id, "esp32c6");
         assert!(select(Some("esp32s3"), Some("xiao-esp32c6")).is_err());
         assert!(find("missing").is_err());
-        assert!(identify(NATIVE).is_none());
-        assert!(identify(CP210X).is_none());
+        assert!(identify(&NATIVE).is_none());
+        assert!(identify(&CP210X).is_none());
         for (index, board) in BOARDS.iter().enumerate() {
             assert!(chips::find(board.chip).is_some());
             assert!(!BOARDS[..index].iter().any(|other| other.id == board.id));

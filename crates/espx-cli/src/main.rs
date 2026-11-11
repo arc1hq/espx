@@ -13,10 +13,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    let announce_updates = !matches!(
-        cli.command,
-        Command::Update { .. } | Command::Doctor { .. } | Command::Serve { .. }
-    );
+    let announce_updates = !matches!(cli.command, Command::Update { .. } | Command::Doctor { .. });
 
     let result = run(cli.command);
     if announce_updates {
@@ -99,18 +96,20 @@ fn run(command: Command) -> Result<(), Error> {
             timeout,
             json,
             record,
+            input,
             extra,
         } => {
             let watch = script(until, expect, &reject, timeout.as_deref())?;
-            ops::monitor::run(
-                &dir,
-                port.as_deref(),
+            ops::monitor::run(&ops::monitor::Args {
+                dir: &dir,
+                port: port.as_deref(),
                 baud,
-                &watch,
+                watch: &watch,
                 json,
-                record.as_deref(),
-                &extra,
-            )
+                record: record.as_deref(),
+                input,
+                extra: &extra,
+            })
         }
         Command::Replay {
             path,
@@ -126,7 +125,6 @@ fn run(command: Command) -> Result<(), Error> {
         }
         Command::Erase { port } => ops::erase::run(port.as_deref()),
         Command::Clean { dir } => ops::clean::run(&dir),
-        Command::Devices { all, probe, json } => ops::devices::run(all, probe, json),
         Command::Info { port, json } => ops::info::run(port.as_deref(), json),
         other => run_tooling(other),
     }
@@ -144,6 +142,18 @@ fn script(
 
 fn run_tooling(command: Command) -> Result<(), Error> {
     match command {
+        Command::Devices {
+            all,
+            probe,
+            watch,
+            json,
+        } => {
+            if watch {
+                ops::devices::watch(json)
+            } else {
+                ops::devices::run(all, probe, json)
+            }
+        }
         Command::Chips { json } => {
             if json {
                 output::print_json(&espx_core::chips::CHIPS);
@@ -187,9 +197,6 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             ops::uninstall::run(&selected, interactive)
         }
         Command::Env => ops::env::run(),
-        Command::Serve { socket } => espx_daemon::run(socket.as_deref(), |path| {
-            output::step(&format!("listening on {}", path.display()));
-        }),
         Command::New { .. }
         | Command::Build { .. }
         | Command::Flash { .. }
@@ -198,7 +205,6 @@ fn run_tooling(command: Command) -> Result<(), Error> {
         | Command::Replay { .. }
         | Command::Erase { .. }
         | Command::Clean { .. }
-        | Command::Devices { .. }
         | Command::Info { .. } => Ok(()),
     }
 }

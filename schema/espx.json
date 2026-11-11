@@ -169,6 +169,32 @@
       ],
       "type": "object"
     },
+    "Batch": {
+      "properties": {
+        "dropped": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/Sequenced"
+          },
+          "type": "array"
+        },
+        "next": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events",
+        "next",
+        "dropped"
+      ],
+      "type": "object"
+    },
     "Board": {
       "properties": {
         "button": {
@@ -294,15 +320,36 @@
       ],
       "type": "object"
     },
-    "BoardParams": {
-      "additionalProperties": false,
+    "BoardState": {
       "properties": {
+        "connected": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
+        },
+        "lease": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "$ref": "#/$defs/Port"
+        },
+        "session": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
-        "id"
+        "id",
+        "port",
+        "connected"
       ],
       "type": "object"
     },
@@ -344,25 +391,6 @@
         "unknown"
       ],
       "type": "string"
-    },
-    "BuildParams": {
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "type": "string"
-        },
-        "extra": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "dir"
-      ],
-      "type": "object"
     },
     "Check": {
       "oneOf": [
@@ -526,20 +554,6 @@
       ],
       "type": "object"
     },
-    "DevicesParams": {
-      "additionalProperties": false,
-      "properties": {
-        "all": {
-          "default": false,
-          "type": "boolean"
-        },
-        "probe": {
-          "default": false,
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
     "Diagnostic": {
       "properties": {
         "code": {
@@ -589,18 +603,6 @@
       ],
       "type": "object"
     },
-    "DirParams": {
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "dir"
-      ],
-      "type": "object"
-    },
     "ErrorCode": {
       "enum": [
         "not_project",
@@ -634,8 +636,10 @@
         "rejected",
         "build_failed",
         "image_too_large",
-        "port_leased",
-        "socket_busy",
+        "board_leased",
+        "board_gone",
+        "not_attached",
+        "session_closed",
         "port_required",
         "monitor_extra_args",
         "recording",
@@ -939,63 +943,99 @@
             "event"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "attached",
+              "type": "string"
+            },
+            "port": {
+              "$ref": "#/$defs/Port"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "detached",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reconnected",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "flashing",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "flashed",
+              "type": "string"
+            },
+            "ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ],
+          "type": "object"
         }
       ]
-    },
-    "ExamplesParams": {
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "type": "string"
-        },
-        "name": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "dir"
-      ],
-      "type": "object"
-    },
-    "FlashParams": {
-      "additionalProperties": false,
-      "properties": {
-        "baud": {
-          "default": null,
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "dir": {
-          "type": "string"
-        },
-        "extra": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "monitor": {
-          "default": false,
-          "type": "boolean"
-        },
-        "port": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "dir",
-        "port"
-      ],
-      "type": "object"
     },
     "Frame": {
       "properties": {
@@ -1030,31 +1070,18 @@
       ],
       "type": "object"
     },
-    "HelloParams": {
-      "additionalProperties": false,
-      "properties": {
-        "client": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
     "Lease": {
       "properties": {
-        "client": {
+        "board": {
           "type": "string"
         },
-        "port": {
+        "holder": {
           "type": "string"
         }
       },
       "required": [
-        "port",
-        "client"
+        "board",
+        "holder"
       ],
       "type": "object"
     },
@@ -1067,80 +1094,6 @@
         "error"
       ],
       "type": "string"
-    },
-    "Method": {
-      "enum": [
-        "hello",
-        "chips",
-        "boards",
-        "board",
-        "deps",
-        "examples",
-        "doctor",
-        "devices",
-        "info",
-        "new",
-        "build",
-        "flash",
-        "run",
-        "monitor",
-        "replay",
-        "erase",
-        "clean",
-        "env",
-        "port.lease",
-        "port.release"
-      ],
-      "type": "string"
-    },
-    "MonitorParams": {
-      "additionalProperties": false,
-      "properties": {
-        "baud": {
-          "default": null,
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "dir": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "port": {
-          "type": "string"
-        },
-        "record": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "timeout": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "until": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "port"
-      ],
-      "type": "object"
     },
     "Named": {
       "properties": {
@@ -1157,22 +1110,57 @@
       ],
       "type": "object"
     },
-    "NewParams": {
-      "additionalProperties": false,
+    "Port": {
       "properties": {
-        "board": {
-          "default": null,
+        "board_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "usb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "description"
+      ],
+      "type": "object"
+    },
+    "Project": {
+      "properties": {
+        "channel": {
           "type": [
             "string",
             "null"
           ]
         },
         "chip": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Chip"
+            },
+            {
+              "type": "null"
+            }
           ]
+        },
+        "defmt": {
+          "type": "boolean"
         },
         "dir": {
           "type": "string"
@@ -1180,15 +1168,7 @@
         "name": {
           "type": "string"
         },
-        "options": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "port": {
-          "default": null,
+        "target": {
           "type": [
             "string",
             "null"
@@ -1196,12 +1176,75 @@
         }
       },
       "required": [
+        "dir",
         "name",
-        "dir"
+        "defmt"
       ],
       "type": "object"
     },
-    "Notice": {
+    "ProjectConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Release": {
+      "properties": {
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "Selection": {
+      "enum": [
+        "flag",
+        "name",
+        "project",
+        "single"
+      ],
+      "type": "string"
+    },
+    "Sequenced": {
       "oneOf": [
         {
           "properties": {
@@ -1476,10 +1519,105 @@
             "event"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "attached",
+              "type": "string"
+            },
+            "port": {
+              "$ref": "#/$defs/Port"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "detached",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reconnected",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "flashing",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "flashed",
+              "type": "string"
+            },
+            "ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
-        "id": true,
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "ts": {
           "format": "uint64",
           "minimum": 0,
@@ -1487,326 +1625,8 @@
         }
       },
       "required": [
-        "id",
+        "seq",
         "ts"
-      ],
-      "type": "object"
-    },
-    "Notification": {
-      "properties": {
-        "jsonrpc": {
-          "type": "string"
-        },
-        "method": {
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/$defs/Notice"
-        }
-      },
-      "required": [
-        "jsonrpc",
-        "method",
-        "params"
-      ],
-      "type": "object"
-    },
-    "Port": {
-      "properties": {
-        "board_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "description": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "usb": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Usb"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "path",
-        "description"
-      ],
-      "type": "object"
-    },
-    "PortParams": {
-      "additionalProperties": false,
-      "properties": {
-        "port": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "port"
-      ],
-      "type": "object"
-    },
-    "Project": {
-      "properties": {
-        "channel": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "chip": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Chip"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "defmt": {
-          "type": "boolean"
-        },
-        "dir": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "target": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "dir",
-        "name",
-        "defmt"
-      ],
-      "type": "object"
-    },
-    "ProjectConfig": {
-      "additionalProperties": false,
-      "properties": {
-        "agent": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "board": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BoardBinding"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "Release": {
-      "properties": {
-        "artifact": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Artifact"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "notes_url": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "version"
-      ],
-      "type": "object"
-    },
-    "ReplayParams": {
-      "additionalProperties": false,
-      "properties": {
-        "fast": {
-          "default": false,
-          "type": "boolean"
-        },
-        "path": {
-          "type": "string"
-        },
-        "timeout": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "until": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "type": "object"
-    },
-    "Request": {
-      "properties": {
-        "id": {
-          "default": null
-        },
-        "jsonrpc": {
-          "type": "string"
-        },
-        "method": {
-          "type": "string"
-        },
-        "params": {
-          "default": null
-        }
-      },
-      "required": [
-        "jsonrpc",
-        "method"
-      ],
-      "type": "object"
-    },
-    "Response": {
-      "properties": {
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RpcError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "id": true,
-        "jsonrpc": {
-          "type": "string"
-        },
-        "result": true
-      },
-      "required": [
-        "jsonrpc",
-        "id"
-      ],
-      "type": "object"
-    },
-    "RpcError": {
-      "properties": {
-        "code": {
-          "format": "int64",
-          "type": "integer"
-        },
-        "data": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ErrorReport"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "code",
-        "message"
-      ],
-      "type": "object"
-    },
-    "RunParams": {
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "type": "string"
-        },
-        "extra": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "port": {
-          "type": "string"
-        },
-        "timeout": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "until": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "dir",
-        "port"
-      ],
-      "type": "object"
-    },
-    "Selection": {
-      "enum": [
-        "flag",
-        "name",
-        "project",
-        "single"
-      ],
-      "type": "string"
-    },
-    "Session": {
-      "properties": {
-        "client": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "client",
-        "version"
       ],
       "type": "object"
     },
@@ -2112,6 +1932,97 @@
             "event"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "attached",
+              "type": "string"
+            },
+            "port": {
+              "$ref": "#/$defs/Port"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "detached",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "reconnected",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "event": {
+              "const": "flashing",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "flashed",
+              "type": "string"
+            },
+            "ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -2236,11 +2147,29 @@
     },
     "Usb": {
       "properties": {
+        "manufacturer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pid": {
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serial_number": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "vid": {
           "format": "uint16",
@@ -2257,6 +2186,6 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Every type espx-core returns, as espx --json prints it and as espx serve sends it over JSON-RPC. Generated from the Rust types by cargo test; do not edit.",
+  "description": "Every type espx-core returns, as espx --json prints it and as the board hub hands it to its readers. Generated from the Rust types by cargo test; do not edit.",
   "title": "espx"
 }

@@ -1,10 +1,7 @@
-mod common;
-
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
 
 const ESPX: &str = env!("CARGO_BIN_EXE_espx");
 const MONITOR_TIMEOUT: &str = "45s";
@@ -137,6 +134,7 @@ fn project_lifecycle_on_the_board() {
         output.contains(HELLO),
         "espx run never showed hello:\n{output}"
     );
+    run_follows_the_board_through_the_flash(&project, &port);
 
     espx_ok(&["clean"], &project);
     assert!(!project.join("target").exists(), "cargo clean left target/");
@@ -208,6 +206,17 @@ fn devices_probe_and_info_name_the_chip() {
 
     let devices = espx_ok(&["devices"], cwd);
     assert!(stdout(&devices).contains(&port), "{}", stdout(&devices));
+    let listed = espx_ok(&["devices", "--json"], cwd);
+    let ports: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let mine = ports
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["path"] == port.as_str())
+        .unwrap_or_else(|| panic!("{port} not in {ports}"));
+    if mine["usb"]["vid"] == 0x303A {
+        assert!(mine["usb"]["serial_number"].is_string(), "{mine}");
+    }
 
     let probed = espx_ok(&["devices", "--probe"], cwd);
     let text = stdout(&probed);
@@ -219,121 +228,6 @@ fn devices_probe_and_info_name_the_chip() {
         text.contains("chip:") && text.contains(&chip) && text.contains("MAC:"),
         "{text}"
     );
-}
-
-#[test]
-#[ignore = "needs a connected board and the tools from espx setup"]
-fn rpc_drives_the_board() {
-    let _board = BOARD.lock().unwrap_or_else(PoisonError::into_inner);
-    let port = port();
-    let chip = chip();
-    let ws = workspace("rpc");
-    espx_ok(&["setup", "--chip", &chip], &ws);
-
-    let (_daemon, mut rpc) = common::Daemon::stdio(None, &ws);
-    assert_eq!(
-        rpc.call("hello", json!({"client": "e2e"})).ok()["client"],
-        "e2e"
-    );
-
-    let devices = rpc.call("devices", Value::Null);
-    let mine = |devices: &Value| {
-        devices
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["port"]["path"] == port)
-            .cloned()
-            .unwrap_or_else(|| panic!("{port} not in {devices}"))
-    };
-    assert_eq!(mine(devices.ok())["lease"], Value::Null);
-
-    let created = rpc.call(
-        "new",
-        json!({"name": "hello", "chip": chip, "dir": ws, "port": port}),
-    );
-    assert_eq!(created.ok()["chip"]["id"], chip);
-    let project = ws.join("hello");
-    assert!(project.join("espflash_ports.toml").is_file());
-
-    let ran = rpc.call(
-        "run",
-        json!({"dir": project, "port": port, "until": HELLO, "timeout": MONITOR_TIMEOUT}),
-    );
-    assert_eq!(ran.ok()["event"], "matched");
-    let lines = ran.lines();
-    assert!(lines.iter().any(|l| l.contains(HELLO)), "{lines:?}");
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("Flashing has completed") || l.contains("Finished")),
-        "no build or flash output streamed: {lines:?}"
-    );
-    assert!(release_binary(&project, "hello").is_some());
-    let deps = rpc.call("deps", json!({"dir": project}));
-    assert!(deps
-        .ok()
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|dep| dep["name"] == "esp-hal"));
-    let examples = rpc.call("examples", json!({"dir": project}));
-    let path = examples.ok().as_str().unwrap().lines().next().unwrap();
-    let source = rpc.call("examples", json!({"dir": project, "name": path}));
-    assert!(source.ok().as_str().unwrap().contains("fn main"));
-
-    assert_eq!(rpc.call("info", json!({"port": port})).ok()["chip"], chip);
-
-    assert_eq!(
-        rpc.call("port.lease", json!({"port": port})).ok()["client"],
-        "e2e"
-    );
-    let probed = rpc.call("devices", json!({"probe": true}));
-    let device = mine(probed.ok());
-    assert_eq!(device["lease"]["client"], "e2e");
-    assert_eq!(device["board"]["chip"], chip, "{device}");
-
-    let timed_out = rpc.call_within(
-        "monitor",
-        json!({"dir": project, "port": port, "until": "never printed", "timeout": "3s"}),
-        Duration::from_secs(30),
-    );
-    assert_eq!(timed_out.err()["data"]["code"], "timeout");
-
-    assert_eq!(rpc.call("erase", json!({"port": port})).ok(), &Value::Null);
-    assert_eq!(
-        rpc.call("flash", json!({"dir": project, "port": port}))
-            .ok()["name"],
-        "hello"
-    );
-    let recording = ws.join("boot.jsonl");
-    let watched = rpc.call(
-        "monitor",
-        json!({"dir": project, "port": port, "until": HELLO, "timeout": MONITOR_TIMEOUT, "record": recording}),
-    );
-    assert_eq!(watched.ok()["event"], "matched");
-    assert_eq!(watched.events.first().unwrap()["event"], "reset");
-    assert!(recording.is_file());
-    let replayed = rpc.call(
-        "replay",
-        json!({"path": recording, "fast": true, "until": HELLO}),
-    );
-    assert_eq!(replayed.ok()["event"], "matched");
-    assert_eq!(replayed.lines(), watched.lines());
-    assert_eq!(
-        rpc.call("port.release", json!({"port": port})).ok(),
-        &Value::Null
-    );
-    assert_eq!(
-        mine(rpc.call("devices", Value::Null).ok())["lease"],
-        Value::Null
-    );
-
-    rpc.call("clean", json!({"dir": project})).ok();
-    assert!(!project.join("target").exists());
-
-    drop(rpc);
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 fn monitor_json_says_hello(project: &Path, port: &str) {
@@ -362,6 +256,43 @@ fn monitor_json_says_hello(project: &Path, port: &str) {
             .any(|line| line.contains("\"event\":\"reset\"")),
         "no reset event before the boot log:\n{output}"
     );
+}
+
+fn run_follows_the_board_through_the_flash(project: &Path, port: &str) {
+    let output = espx_ok(
+        &[
+            "run",
+            "--port",
+            port,
+            "--json",
+            "--until",
+            HELLO,
+            "--timeout",
+            MONITOR_TIMEOUT,
+        ],
+        project,
+    );
+    let events: Vec<Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let at = |name: &str| {
+        events
+            .iter()
+            .position(|e| e["event"] == name)
+            .unwrap_or_else(|| panic!("no {name} event in {events:?}"))
+    };
+    let hello = events
+        .iter()
+        .position(|e| e["event"] == "line" && e["text"].as_str().unwrap().contains(HELLO))
+        .unwrap();
+    assert!(at("flashing") < at("flashed"), "{events:?}");
+    assert!(at("flashed") < at("reconnected"), "{events:?}");
+    assert!(at("reconnected") < hello, "{events:?}");
+    assert!(events
+        .iter()
+        .any(|e| e["event"] == "flashing" && e["percent"] == 100));
+    assert_eq!(events.last().unwrap()["event"], "matched");
 }
 
 fn record_and_replay(ws: &Path, project: &Path, port: &str) {

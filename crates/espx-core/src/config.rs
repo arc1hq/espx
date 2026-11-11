@@ -1,7 +1,7 @@
+use crate::board::{self, BoardId};
 use crate::error::Error;
 use crate::espflash::{self, Port};
 use crate::paths;
-use crate::tools::{self, Tool};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -201,15 +201,11 @@ impl Attached {
 }
 
 pub fn board_id(port: &Port) -> String {
-    port.path.clone()
+    BoardId::of(port).0
 }
 
 pub fn attached() -> Result<Vec<Attached>, Error> {
-    tools::ensure(&[Tool::Espflash])?;
-    Ok(espflash::dev_ports(espflash::list_ports(false)?)
-        .iter()
-        .map(Attached::of)
-        .collect())
+    Ok(board::ports(false)?.iter().map(Attached::of).collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -523,6 +519,25 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn a_ports_board_id_is_its_serial_number_else_its_path() {
+        let mut usb = crate::espflash::Usb::ids(0x303A, 0x1001);
+        usb.serial_number = Some(C6.to_string());
+        let native = Port {
+            path: "/dev/cu.usbmodem2101".to_string(),
+            usb: Some(usb),
+            description: String::new(),
+            board_id: None,
+        };
+        assert_eq!(board_id(&native), C6);
+        assert_eq!(Attached::of(&native).port, "/dev/cu.usbmodem2101");
+        let bare = Port {
+            usb: None,
+            ..native
+        };
+        assert_eq!(board_id(&bare), "/dev/cu.usbmodem2101");
     }
 
     #[test]

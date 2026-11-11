@@ -11,7 +11,6 @@ repository = "https://github.com/arc1hq/espx"
 
 [workspace.dependencies]
 espx-core = { path = "crates/espx-core" }
-espx-daemon = { path = "crates/espx-daemon" }
 
 addr2line = "0.27.1"
 clap = { version = "4", features = ["derive"] }

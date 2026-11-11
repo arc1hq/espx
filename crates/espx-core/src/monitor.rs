@@ -1,9 +1,8 @@
-use crate::decode::Decoder;
 use crate::error::Error;
 use crate::event::{Event, Stamped};
 use serialport::SerialPort;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -12,20 +11,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_BAUD: u32 = 115_200;
-const READ_TIMEOUT: Duration = Duration::from_millis(100);
+pub const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const OPEN_ATTEMPTS: u32 = 20;
 const RETRY: Duration = Duration::from_millis(100);
 const RESET_HOLD: Duration = Duration::from_millis(100);
-
-pub struct Options<'a> {
-    pub port: &'a str,
-    pub baud: Option<u32>,
-    pub elf: Option<&'a Path>,
-    pub defmt: bool,
-    pub root: Option<&'a Path>,
-    pub record: Option<&'a Path>,
-    pub reset: bool,
-}
 
 pub struct Session {
     pub events: Receiver<Event>,
@@ -34,6 +23,20 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn spawn(
+        run: impl FnOnce(Sender<Event>, Arc<AtomicBool>) -> Result<(), Error> + Send + 'static,
+    ) -> Session {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let flag = Arc::clone(&stop);
+        let thread = thread::spawn(move || run(tx, flag));
+        Session {
+            events: rx,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
     pub fn stop(mut self) -> Result<(), Error> {
         self.stop.store(true, Ordering::SeqCst);
         self.join()
@@ -66,36 +69,39 @@ pub fn baud_or_default(baud: Option<u32>) -> u32 {
     .unwrap_or(DEFAULT_BAUD)
 }
 
-pub fn open(options: &Options) -> Result<Session, Error> {
-    let baud = baud_or_default(options.baud);
-    let port = open_port(options.port, baud)?;
-    let recorder = options.record.map(Recorder::create).transpose()?;
-    let mut out = Vec::new();
-    let decoder = Decoder::new(options.elf, options.defmt, options.root, &mut out);
-    let stop = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = mpsc::channel();
-    let reader = Reader {
-        path: options.port.to_string(),
-        baud,
-        reset: options.reset,
-        decoder,
-        recorder,
-        tx,
-        stop: Arc::clone(&stop),
-    };
-    let thread = thread::spawn(move || reader.run(port, out));
-    Ok(Session {
-        events: rx,
-        stop,
-        thread: Some(thread),
-    })
+pub trait Link: Send {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>;
+    fn write(&mut self, data: &[u8]) -> io::Result<()>;
+    fn reset(&mut self) -> io::Result<()>;
+    fn clear(&mut self);
 }
 
-fn open_port(path: &str, baud: u32) -> Result<Box<dyn SerialPort>, Error> {
+struct Serial(Box<dyn SerialPort>);
+
+impl Link for Serial {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        self.0.write_all(data)?;
+        self.0.flush()
+    }
+
+    fn reset(&mut self) -> io::Result<()> {
+        reset_board(self.0.as_mut()).map_err(io::Error::from)
+    }
+
+    fn clear(&mut self) {
+        let _ = self.0.clear(serialport::ClearBuffer::Input);
+    }
+}
+
+pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn Link>, Error> {
     let mut last = None;
     for _ in 0..OPEN_ATTEMPTS {
         match try_open(path, baud) {
-            Ok(port) => return Ok(port),
+            Ok(port) => return Ok(Box::new(Serial(port))),
             Err(e) if e.kind() == serialport::ErrorKind::NoDevice => {
                 last = Some(e);
                 break;
@@ -110,12 +116,17 @@ fn open_port(path: &str, baud: u32) -> Result<Box<dyn SerialPort>, Error> {
     })
 }
 
+pub fn try_open_port(path: &str, baud: u32) -> Option<Box<dyn Link>> {
+    try_open(path, baud)
+        .ok()
+        .map(|port| Box::new(Serial(port)) as Box<dyn Link>)
+}
+
 fn try_open(path: &str, baud: u32) -> serialport::Result<Box<dyn SerialPort>> {
     serialport::new(path, baud).timeout(READ_TIMEOUT).open()
 }
 
 fn reset_board(port: &mut dyn SerialPort) -> serialport::Result<()> {
-    let _ = port.clear(serialport::ClearBuffer::Input);
     port.write_data_terminal_ready(false)?;
     thread::sleep(RESET_HOLD);
     port.write_request_to_send(true)?;
@@ -125,93 +136,20 @@ fn reset_board(port: &mut dyn SerialPort) -> serialport::Result<()> {
     port.write_request_to_send(false)
 }
 
-struct Reader {
-    path: String,
-    baud: u32,
-    reset: bool,
-    decoder: Decoder,
-    recorder: Option<Recorder>,
-    tx: Sender<Event>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Reader {
-    fn run(mut self, mut port: Box<dyn SerialPort>, mut out: Vec<Event>) -> Result<(), Error> {
-        if self.reset {
-            reset_board(port.as_mut()).map_err(|e| Error::BoardUnreachable {
-                port: Some(self.path.clone()),
-                detail: e.description,
-            })?;
-            out.push(Event::Reset);
-        }
-        if !self.drain(&mut out)? {
-            return Ok(());
-        }
-        let mut buf = [0u8; 4096];
-        while !self.stop.load(Ordering::SeqCst) {
-            match port.read(&mut buf) {
-                Ok(0) => self.decoder.tick(&mut out),
-                Ok(n) => {
-                    if let Some(recorder) = self.recorder.as_mut() {
-                        recorder.write(&Event::bytes(&buf[..n]))?;
-                    }
-                    self.decoder.feed(&buf[..n], &mut out);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                    self.decoder.tick(&mut out);
-                }
-                Err(_) => {
-                    drop(port);
-                    self.decoder.tick(&mut out);
-                    if !self.drain(&mut out)? {
-                        return Ok(());
-                    }
-                    let Some(reopened) = self.reopen() else {
-                        return Ok(());
-                    };
-                    port = reopened;
-                    out.push(Event::Reset);
-                }
-            }
-            if !self.drain(&mut out)? {
-                return Ok(());
-            }
-        }
-        self.decoder.tick(&mut out);
-        self.drain(&mut out)?;
-        Ok(())
-    }
-
-    fn reopen(&self) -> Option<Box<dyn SerialPort>> {
-        while !self.stop.load(Ordering::SeqCst) {
-            if let Ok(port) = try_open(&self.path, self.baud) {
-                return Some(port);
-            }
-            thread::sleep(RETRY);
-        }
-        None
-    }
-
-    fn drain(&mut self, out: &mut Vec<Event>) -> Result<bool, Error> {
-        for event in out.drain(..) {
-            if let Some(recorder) = self.recorder.as_mut() {
-                recorder.write(&event)?;
-            }
-            if self.tx.send(event).is_err() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-}
-
-struct Recorder {
+pub struct Recorder {
     path: PathBuf,
     file: BufWriter<File>,
 }
 
 impl Recorder {
-    fn create(path: &Path) -> Result<Recorder, Error> {
+    pub fn create(path: &Path) -> Result<Recorder, Error> {
+        let failed = |source| Error::WriteFailed {
+            path: path.display().to_string(),
+            source,
+        };
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
         let file = File::create(path).map_err(|source| Error::WriteFailed {
             path: path.display().to_string(),
             source,
@@ -222,7 +160,7 @@ impl Recorder {
         })
     }
 
-    fn write(&mut self, event: &Event) -> Result<(), Error> {
+    pub fn write(&mut self, event: &Event) -> Result<(), Error> {
         let text = serde_json::to_string(&event.stamped())
             .map_err(|e| Error::CommandFailed(e.to_string()))?;
         self.file
@@ -255,10 +193,7 @@ pub fn read_recording(path: &Path) -> Result<Vec<Stamped>, Error> {
 
 pub fn replay(path: &Path, fast: bool) -> Result<Session, Error> {
     let recorded = read_recording(path)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = mpsc::channel();
-    let flag = Arc::clone(&stop);
-    let thread = thread::spawn(move || {
+    Ok(Session::spawn(move |tx, flag| {
         let mut previous: Option<u64> = None;
         let started = Instant::now();
         let mut offset = Duration::ZERO;
@@ -287,12 +222,7 @@ pub fn replay(path: &Path, fast: bool) -> Result<Session, Error> {
             }
         }
         Ok(())
-    });
-    Ok(Session {
-        events: rx,
-        stop,
-        thread: Some(thread),
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -306,17 +236,10 @@ mod tests {
 
     #[test]
     fn a_missing_port_is_unreachable_not_a_panic() {
-        let error = open(&Options {
-            port: "/dev/espx-no-such-port",
-            baud: None,
-            elf: None,
-            defmt: false,
-            root: None,
-            record: None,
-            reset: true,
-        })
-        .err()
-        .unwrap();
+        let error = open_port("/dev/espx-no-such-port", DEFAULT_BAUD)
+            .err()
+            .unwrap();
+        assert!(try_open_port("/dev/espx-no-such-port", DEFAULT_BAUD).is_none());
         assert!(
             matches!(&error, Error::BoardUnreachable { port: Some(p), .. } if p == "/dev/espx-no-such-port"),
             "{error}"

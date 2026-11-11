@@ -471,7 +471,6 @@ dependencies = [
  "clap",
  "colored",
  "espx-core",
- "espx-daemon",
  "serde",
  "serde_json",
 ]
@@ -492,15 +491,6 @@ dependencies = [
  "sha2",
  "thiserror",
  "toml",
-]
-
-[[package]]
-name = "espx-daemon"
-version = "0.1.0"
-dependencies = [
- "espx-core",
- "serde",
- "serde_json",
 ]
 
 [[package]]
