@@ -345,8 +345,3 @@ ESPX_E2E_PORT=/dev/cu.usbmodem101 ESPX_E2E_CHIP=esp32c6 \
 
 The chip defaults to `esp32c6`; the port to the single USB serial device
 under `/dev`. It must pass on an ESP32-C6 and an ESP32-S3 before a release.
-### Releasing
-
-There is no release pipeline yet. CI (`.github/workflows/ci.yml`) runs fmt,
-clippy and the tests on every push and pull request. Both crates take
-`version` from `[workspace.package]` in the root `Cargo.toml`.

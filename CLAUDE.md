@@ -30,7 +30,7 @@ generation stay upstream.
 ```sh
 cargo build
 cargo test                                  # unit tests, all hardware-free
-cargo clippy --all-targets -- -D warnings   # what CI runs
+cargo clippy --all-targets -- -D warnings   # keep this clean
 cargo fmt
 cargo run -- <args>                         # e.g. cargo run -- devices
 
@@ -105,8 +105,6 @@ tests/
 schema/
   espx.json      generated from the core types by cargo test; never edited
 
-.github/
-  workflows/ci.yml     fmt, clippy, test on push to main and on pull requests
 ```
 
 Both crates take `version` from `[workspace.package]`, so a release bumps one
@@ -190,8 +188,8 @@ file, under Conventions or Gotchas, not next to the code. If a line is unclear
 without a comment, rename or restructure it instead.
 
 **Lints.** `[workspace.lints.clippy]` in the root `Cargo.toml` denies `all`
-and warns on `pedantic`; both crates inherit it and CI runs with
-`-D warnings`, so pedantic findings fail the build. The allow list is
+and warns on `pedantic`; both crates inherit it and the check runs with
+`-D warnings`, so pedantic findings fail it. The allow list is
 `cast_precision_loss` (the human-readable size formatter), `doc_markdown` (it
 would put backticks in `--help` text), and `missing_errors_doc`,
 `missing_panics_doc` and `must_use_candidate`, which fire on every public
