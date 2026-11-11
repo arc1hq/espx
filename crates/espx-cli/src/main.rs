@@ -80,11 +80,13 @@ fn run(command: Command) -> Result<(), Error> {
             dir,
             port,
             until,
+            expect,
+            reject,
             timeout,
             json,
             extra,
         } => {
-            let watch = Watch::new(until.as_deref(), timeout.as_deref())?;
+            let watch = script(until, expect, &reject, timeout.as_deref())?;
             ops::run::run(&dir, port.as_deref(), &watch, json, &extra)
         }
         Command::Monitor {
@@ -92,12 +94,14 @@ fn run(command: Command) -> Result<(), Error> {
             port,
             baud,
             until,
+            expect,
+            reject,
             timeout,
             json,
             record,
             extra,
         } => {
-            let watch = Watch::new(until.as_deref(), timeout.as_deref())?;
+            let watch = script(until, expect, &reject, timeout.as_deref())?;
             ops::monitor::run(
                 &dir,
                 port.as_deref(),
@@ -112,10 +116,12 @@ fn run(command: Command) -> Result<(), Error> {
             path,
             fast,
             until,
+            expect,
+            reject,
             timeout,
             json,
         } => {
-            let watch = Watch::new(until.as_deref(), timeout.as_deref())?;
+            let watch = script(until, expect, &reject, timeout.as_deref())?;
             ops::replay::run(&path, fast, &watch, json)
         }
         Command::Erase { port } => ops::erase::run(port.as_deref()),
@@ -124,6 +130,16 @@ fn run(command: Command) -> Result<(), Error> {
         Command::Info { port, json } => ops::info::run(port.as_deref(), json),
         other => run_tooling(other),
     }
+}
+
+fn script(
+    until: Option<String>,
+    mut expect: Vec<String>,
+    reject: &[String],
+    timeout: Option<&str>,
+) -> Result<Watch, Error> {
+    expect.extend(until);
+    Watch::script(&expect, reject, timeout)
 }
 
 fn run_tooling(command: Command) -> Result<(), Error> {

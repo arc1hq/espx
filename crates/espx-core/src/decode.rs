@@ -1,4 +1,5 @@
-use crate::backtrace::{Symbols, Tracker};
+use crate::backtrace::{self, Panicked, Symbols, Tracker};
+use crate::boot::{self, BootReason, Rom};
 use crate::defmt::{Delimiter, Frames, Piece};
 use crate::event::Event;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,7 @@ pub struct Decoder {
     delimiter: Option<Delimiter>,
     frames: Option<Frames>,
     lines: Lines,
-    tracker: Tracker,
+    tracker: Signals,
     symbols: Option<Symbols>,
     elf: Option<PathBuf>,
     root: Option<PathBuf>,
@@ -82,7 +83,7 @@ impl Decoder {
             delimiter: frames.is_some().then(Delimiter::default),
             frames,
             lines: Lines::default(),
-            tracker: Tracker::default(),
+            tracker: Signals::default(),
             symbols,
             elf: elf.map(Path::to_path_buf),
             root: root.map(Path::to_path_buf),
@@ -135,30 +136,62 @@ impl Decoder {
         let tracker = &mut self.tracker;
         let symbols = (self.symbols.as_ref(), self.root.as_deref());
         lines.flush(|text| push_line(tracker, symbols, text, out));
-        if let Some(panicked) = tracker.flush() {
-            out.push(panic_event(symbols, &panicked));
+        if let Some(panicked) = tracker.panics.flush() {
+            out.push(tracker.crashed(symbols, &panicked));
         }
+    }
+}
+
+#[derive(Default)]
+struct Signals {
+    panics: Tracker,
+    rom: Rom,
+    crashed: bool,
+}
+
+impl Signals {
+    fn crashed(&mut self, symbols: Resolver, panicked: &Panicked) -> Event {
+        self.crashed = true;
+        crash_event(symbols, panicked)
+    }
+
+    fn boot(&mut self, text: &str) -> Option<Event> {
+        if let Some(rom) = Rom::announced_by(text) {
+            self.rom = rom;
+        }
+        let (mut reason, code) = boot::parse(text, self.rom)?;
+        if std::mem::take(&mut self.crashed) && reason == BootReason::Software {
+            reason = BootReason::Panic;
+        }
+        Some(Event::Boot {
+            reason,
+            code,
+            raw: text.trim().to_string(),
+        })
     }
 }
 
 type Resolver<'a> = (Option<&'a Symbols>, Option<&'a Path>);
 
-fn push_line(tracker: &mut Tracker, symbols: Resolver, text: String, out: &mut Vec<Event>) {
+fn push_line(tracker: &mut Signals, symbols: Resolver, text: String, out: &mut Vec<Event>) {
     push_event(tracker, symbols, Event::line(text), out);
 }
 
-fn push_event(tracker: &mut Tracker, symbols: Resolver, event: Event, out: &mut Vec<Event>) {
-    if let Event::Line { text, .. } = &event {
-        if let Some(panicked) = tracker.feed(text) {
-            out.push(panic_event(symbols, &panicked));
-        }
+fn push_event(tracker: &mut Signals, symbols: Resolver, event: Event, out: &mut Vec<Event>) {
+    let Event::Line { text, .. } = &event else {
+        out.push(event);
+        return;
+    };
+    if let Some(panicked) = tracker.panics.feed(text) {
+        out.push(tracker.crashed(symbols, &panicked));
     }
+    let boot = tracker.boot(text);
     out.push(event);
+    out.extend(boot);
 }
 
-fn panic_event((symbols, root): Resolver, panicked: &crate::backtrace::Panicked) -> Event {
-    let frames = panicked
-        .addresses
+fn resolve((symbols, root): Resolver, addresses: &[u64]) -> Vec<crate::event::Frame> {
+    addresses
         .iter()
         .flat_map(|&address| match symbols {
             Some(symbols) => symbols.resolve(address, root),
@@ -169,10 +202,27 @@ fn panic_event((symbols, root): Resolver, panicked: &crate::backtrace::Panicked)
                 line: None,
             }],
         })
-        .collect();
+        .collect()
+}
+
+fn crash_event(symbols: Resolver, panicked: &Panicked) -> Event {
+    if let Some(exception) = backtrace::exception(&panicked.message) {
+        let mut addresses: Vec<u64> = exception.pc.into_iter().collect();
+        addresses.extend(
+            panicked
+                .addresses
+                .iter()
+                .filter(|&&address| Some(address) != exception.pc),
+        );
+        return Event::Exception {
+            kind: exception.kind,
+            address: exception.address,
+            frames: resolve(symbols, &addresses),
+        };
+    }
     Event::Panic {
         message: panicked.message.clone(),
-        frames,
+        frames: resolve(symbols, &panicked.addresses),
     }
 }
 
@@ -274,10 +324,26 @@ mod fixture_tests {
     #[test]
     fn the_raw_bytes_decode_to_the_recorded_events() {
         let decoded = decode_recording(Some(Path::new(ELF)), true);
+        let boots: Vec<&Event> = decoded
+            .iter()
+            .filter(|e| matches!(e, Event::Boot { .. }))
+            .collect();
+        assert_eq!(
+            boots,
+            [&Event::Boot {
+                reason: BootReason::Usb,
+                code: Some(0x15),
+                raw: "rst:0x15 (USB_UART_HPSYS),boot:0x6c (SPI_FAST_FLASH_BOOT)".to_string(),
+            }]
+        );
         let expected: Vec<Event> = recorded()
             .into_iter()
             .map(|s| s.event)
             .filter(|e| !matches!(e, Event::Bytes { .. } | Event::Reset))
+            .collect();
+        let decoded: Vec<Event> = decoded
+            .into_iter()
+            .filter(|e| !matches!(e, Event::Boot { .. }))
             .collect();
         assert_eq!(decoded, expected);
     }

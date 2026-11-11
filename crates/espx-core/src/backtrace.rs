@@ -53,6 +53,59 @@ pub fn relative(file: &str, root: Option<&Path>) -> String {
         .map_or_else(|| file.to_string(), |p| p.display().to_string())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Exception {
+    pub kind: String,
+    pub address: Option<u64>,
+    pub pc: Option<u64>,
+}
+
+pub fn exception(message: &str) -> Option<Exception> {
+    let quoted = |line: &str| {
+        let start = line.find('\'')? + 1;
+        let end = start + line[start..].find('\'')?;
+        Some(line[start..end].to_string())
+    };
+    if let Some(line) = message
+        .lines()
+        .find(|line| line.trim_start().starts_with("Exception '"))
+    {
+        let kind = quoted(line)?;
+        let lower = kind.to_ascii_lowercase();
+        let faulted = lower.contains("fault") || lower.contains("misaligned");
+        return Some(Exception {
+            address: hex_after(line, "mtval=").filter(|_| faulted),
+            pc: hex_after(line, "mepc="),
+            kind,
+        });
+    }
+    let line = message
+        .lines()
+        .find(|line| line.trim_start().starts_with("Exception occurred on "))?;
+    Some(Exception {
+        kind: quoted(line)?,
+        address: hex_after(message, "EXCVADDR="),
+        pc: hex_after(message, "PC="),
+    })
+}
+
+fn hex_after(text: &str, key: &str) -> Option<u64> {
+    let mut rest = text;
+    while let Some(at) = rest.find(key) {
+        let before = rest[..at].chars().last();
+        rest = &rest[at + key.len()..];
+        if before.is_some_and(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let hex = rest.strip_prefix("0x")?;
+        let end = hex
+            .find(|c: char| !c.is_ascii_hexdigit())
+            .unwrap_or(hex.len());
+        return u64::from_str_radix(&hex[..end], 16).ok();
+    }
+    None
+}
+
 pub struct Panicked {
     pub message: String,
     pub addresses: Vec<u64>,
@@ -211,6 +264,32 @@ mod tests {
             tracker.flush().is_none(),
             "the runaway block should have been dropped"
         );
+    }
+
+    #[test]
+    fn exceptions_name_their_kind_and_faulting_address() {
+        let riscv = "panicked at esp-hal-1.1.2/src/exception_handler/mod.rs:115:5:\nException 'Load access fault' mepc=0x42000a5c, mtval=0x00000004\nTrapFrame\nPC=0x42000a5c         RA/x1=0x4200147a";
+        assert_eq!(
+            exception(riscv),
+            Some(Exception {
+                kind: "Load access fault".to_string(),
+                address: Some(4),
+                pc: Some(0x4200_0a5c),
+            })
+        );
+        let illegal = "Exception 'Illegal instruction' mepc=0x42000a5c, mtval=0x00000000";
+        assert_eq!(exception(illegal).unwrap().address, None);
+        let xtensa = "panicked at src/exception_handler/mod.rs:10:5:\n\nException occurred on ProCpu 'LoadProhibited'\nContext\nPC=0x400d1234       PS=0x00060530\nEXCCAUSE=0x0000001c EXCVADDR=0x00000000";
+        assert_eq!(
+            exception(xtensa),
+            Some(Exception {
+                kind: "LoadProhibited".to_string(),
+                address: Some(0),
+                pc: Some(0x400d_1234),
+            })
+        );
+        assert_eq!(exception("panicked at src/bin/main.rs:3:5:\nboom"), None);
+        assert_eq!(hex_after("EPC=0x1 PC=0x2", "PC="), Some(2));
     }
 
     #[test]

@@ -273,7 +273,7 @@ fn stdio_project_methods_stream_their_output() {
     assert!(build.lines().iter().any(|l| l.contains("Compiling c6demo")));
     assert_eq!(
         recorded(&home, "cargo-args").trim(),
-        "build --release --features wifi"
+        "build --release --message-format=json --features wifi"
     );
 
     let flash = rpc.call(

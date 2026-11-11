@@ -10,6 +10,7 @@ repository.workspace = true
 addr2line = { workspace = true }
 defmt-decoder = { workspace = true }
 dirs = { workspace = true }
+object = { workspace = true }
 regex-lite = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

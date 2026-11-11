@@ -89,7 +89,61 @@ pub fn run(
     child.wait().map_err(Error::Io)
 }
 
+pub fn run_split(
+    program: impl AsRef<OsStr>,
+    args: &[&str],
+    envs: Option<&EnvMap>,
+    cwd: Option<&Path>,
+    on_stdout: &mut dyn FnMut(String),
+    stderr: Sink,
+) -> Result<ExitStatus, Error> {
+    let mut cmd = build_command(&program, args, envs, cwd);
+    let on_stderr = match stderr {
+        Sink::Inherit | Sink::Stderr => None,
+        Sink::Lines(on_line) => {
+            cmd.stderr(Stdio::piped());
+            Some(on_line)
+        }
+    };
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| spawn_error(program.as_ref(), e))?;
+    let (out_tx, rx) = mpsc::channel::<(bool, String)>();
+    let mut readers = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let tx = out_tx.clone();
+        readers.push(std::thread::spawn(move || tag_lines(stdout, &tx, true)));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let tx = out_tx.clone();
+        readers.push(std::thread::spawn(move || tag_lines(stderr, &tx, false)));
+    }
+    drop(out_tx);
+    let mut on_stderr = on_stderr;
+    for (is_stdout, line) in rx {
+        match (is_stdout, on_stderr.as_mut()) {
+            (true, _) => on_stdout(line),
+            (false, Some(on_line)) => on_line(line),
+            (false, None) => {}
+        }
+    }
+    for reader in readers {
+        let _ = reader.join();
+    }
+    child.wait().map_err(Error::Io)
+}
+
+fn tag_lines(reader: impl Read, tx: &mpsc::Sender<(bool, String)>, is_stdout: bool) {
+    each_line(reader, |text| tx.send((is_stdout, text)).is_ok());
+}
+
 pub fn read_lines(reader: impl Read, tx: &mpsc::Sender<String>) {
+    each_line(reader, |text| tx.send(text).is_ok());
+}
+
+fn each_line(reader: impl Read, mut on: impl FnMut(String) -> bool) {
     let mut reader = BufReader::new(reader);
     let mut buf = Vec::new();
     loop {
@@ -98,8 +152,7 @@ pub fn read_lines(reader: impl Read, tx: &mpsc::Sender<String>) {
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 let text = String::from_utf8_lossy(&buf);
-                let text = text.trim_end_matches(['\n', '\r']);
-                if tx.send(text.to_string()).is_err() {
+                if !on(text.trim_end_matches(['\n', '\r']).to_string()) {
                     break;
                 }
             }
@@ -150,6 +203,27 @@ mod tests {
             check_status(status, "sh"),
             Err(Error::CommandFailed(message)) if message == "sh failed (exit code 3)"
         ));
+    }
+
+    #[test]
+    fn split_runs_keep_stdout_apart_from_stderr() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = run_split(
+            "sh",
+            &[
+                "-c",
+                "echo '{\"a\":1}'; echo progress >&2; echo done; exit 2",
+            ],
+            None,
+            None,
+            &mut |line| out.push(line),
+            Sink::Lines(&mut |line| err.push(line)),
+        )
+        .unwrap();
+        assert_eq!(status.code(), Some(2));
+        assert_eq!(out, ["{\"a\":1}", "done"]);
+        assert_eq!(err, ["progress"]);
     }
 
     #[test]

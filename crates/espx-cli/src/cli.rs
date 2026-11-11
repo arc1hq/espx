@@ -86,6 +86,12 @@ pub enum Command {
         /// Exit 0 once a monitor line matches this regex
         #[arg(long)]
         until: Option<String>,
+        /// Exit 0 once lines matching each of these regexes have appeared (repeatable; matched in order, one line each)
+        #[arg(long, value_name = "REGEX")]
+        expect: Vec<String>,
+        /// Exit 1 at once when a line matches this regex (repeatable)
+        #[arg(long, value_name = "REGEX")]
+        reject: Vec<String>,
         /// Stop monitoring after this long (30s, 2m) and exit 124
         #[arg(long)]
         timeout: Option<String>,
@@ -96,7 +102,7 @@ pub enum Command {
         #[arg(last = true)]
         extra: Vec<String>,
     },
-    /// Watch a board's serial output (espflash monitor; Ctrl+R resets, Ctrl+C exits). With --until, --timeout, --json or --record espx reads the port itself
+    /// Watch a board's serial output (espflash monitor; Ctrl+R resets, Ctrl+C exits). With --until, --expect, --reject, --timeout, --json or --record espx reads the port itself
     Monitor {
         /// Project directory; its release binary, if built, resolves backtraces
         #[arg(long, default_value = ".")]
@@ -110,6 +116,12 @@ pub enum Command {
         /// Exit 0 once a line matches this regex
         #[arg(long)]
         until: Option<String>,
+        /// Exit 0 once lines matching each of these regexes have appeared (repeatable; matched in order, one line each)
+        #[arg(long, value_name = "REGEX")]
+        expect: Vec<String>,
+        /// Exit 1 at once when a line matches this regex (repeatable)
+        #[arg(long, value_name = "REGEX")]
+        reject: Vec<String>,
         /// Stop after this long (30s, 2m) and exit 124
         #[arg(long)]
         timeout: Option<String>,
@@ -133,6 +145,12 @@ pub enum Command {
         /// Exit 0 once a line matches this regex
         #[arg(long)]
         until: Option<String>,
+        /// Exit 0 once lines matching each of these regexes have appeared (repeatable; matched in order, one line each)
+        #[arg(long, value_name = "REGEX")]
+        expect: Vec<String>,
+        /// Exit 1 at once when a line matches this regex (repeatable)
+        #[arg(long, value_name = "REGEX")]
+        reject: Vec<String>,
         /// Stop after this long (30s, 2m) and exit 124
         #[arg(long)]
         timeout: Option<String>,
@@ -401,6 +419,8 @@ mod tests {
         .unwrap();
         let Command::Run {
             until,
+            expect,
+            reject,
             timeout,
             extra,
             ..
@@ -409,6 +429,7 @@ mod tests {
             panic!("not run");
         };
         assert_eq!(until.as_deref(), Some("ready|panic"));
+        assert!(expect.is_empty() && reject.is_empty());
         assert_eq!(timeout.as_deref(), Some("2m"));
         assert_eq!(extra, ["--features", "wifi"]);
 
@@ -437,6 +458,22 @@ mod tests {
         assert_eq!(baud, None);
         assert_eq!(record.as_deref(), Some("boot.jsonl"));
         assert!(extra.is_empty());
+    }
+
+    #[test]
+    fn expect_and_reject_repeat() {
+        let cli = Cli::try_parse_from([
+            "espx", "monitor", "--expect", "boot", "--expect", "ready", "--reject", "PANIC",
+            "--reject", "rst:0x7",
+        ])
+        .unwrap();
+        let Command::Monitor { expect, reject, .. } = cli.command else {
+            panic!("not monitor");
+        };
+        assert_eq!(expect, ["boot", "ready"]);
+        assert_eq!(reject, ["PANIC", "rst:0x7"]);
+        let cli = Cli::try_parse_from(["espx", "replay", "x.jsonl", "--reject", "panic"]).unwrap();
+        assert!(matches!(cli.command, Command::Replay { reject, .. } if reject == ["panic"]));
     }
 
     #[test]

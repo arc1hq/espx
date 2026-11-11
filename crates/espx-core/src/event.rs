@@ -1,3 +1,6 @@
+use crate::boot::BootReason;
+use crate::cargo::Diagnostic;
+use crate::size::Size;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,6 +27,27 @@ pub enum Event {
     },
     Bytes {
         hex: String,
+    },
+    Boot {
+        reason: BootReason,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<u32>,
+        raw: String,
+    },
+    Exception {
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<u64>,
+        frames: Vec<Frame>,
+    },
+    Diagnostic(Diagnostic),
+    Size(Size),
+    Expected {
+        pattern: String,
+        index: usize,
+    },
+    Rejected {
+        pattern: String,
     },
     Matched {
         pattern: String,
@@ -194,6 +218,40 @@ mod tests {
         assert_eq!(value["event"], "panic");
         assert_eq!(value["frames"][0]["address"], 0x4200_0a5c);
         assert_eq!(value["frames"][0]["line"], 42);
+    }
+
+    #[test]
+    fn signals_are_tagged_and_round_trip() {
+        let boot = Event::Boot {
+            reason: BootReason::Watchdog,
+            code: Some(7),
+            raw: "rst:0x7 (TG0_WDT_HPSYS),boot:0x6c (SPI_FAST_FLASH_BOOT)".to_string(),
+        };
+        let text = serde_json::to_string(&boot).unwrap();
+        assert!(text.starts_with(r#"{"event":"boot","reason":"watchdog","code":7,"#));
+        assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), boot);
+        let size = Event::Size(Size {
+            flash: 1,
+            ram: 2,
+            app_partition: None,
+        });
+        assert_eq!(
+            serde_json::to_string(&size).unwrap(),
+            r#"{"event":"size","flash":1,"ram":2,"app_partition":null}"#
+        );
+        let expected = Event::Expected {
+            pattern: "ready".to_string(),
+            index: 0,
+        };
+        assert_eq!(
+            serde_json::to_string(&expected).unwrap(),
+            r#"{"event":"expected","pattern":"ready","index":0}"#
+        );
+        let parsed: Event = serde_json::from_str(
+            r#"{"event":"diagnostic","level":"error","code":"E0308","message":"mismatched types","file":"src/main.rs","line":3,"column":9,"rendered":"error"}"#,
+        )
+        .unwrap();
+        assert!(matches!(parsed, Event::Diagnostic(d) if d.line == Some(3)));
     }
 
     #[test]

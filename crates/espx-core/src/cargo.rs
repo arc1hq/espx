@@ -1,11 +1,14 @@
 use crate::chips::{self, Chip};
 use crate::env;
 use crate::error::Error;
+use crate::event::Event;
 use crate::exec::{self, Sink};
 use crate::rustup;
+use crate::size::{self, Size};
 use crate::tools::{self, Tool};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -160,19 +163,162 @@ fn ensure_toolchain(project: &Project) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_cargo(project: &Project, args: &[String], what: &str, sink: Sink) -> Result<(), Error> {
+fn prepare(project: &Project) -> Result<&'static exec::EnvMap, Error> {
     rustup::ensure()?;
     ensure_toolchain(project)?;
-    let env = env::get()?;
+    env::get()
+}
+
+fn run_cargo(project: &Project, args: &[String], what: &str, sink: Sink) -> Result<(), Error> {
+    let env = prepare(project)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let status = exec::run("cargo", &args, Some(env), Some(&project.dir), sink)?;
     exec::check_status(status, what)
 }
 
-pub fn build(project: &Project, extra: &[String], sink: Sink) -> Result<(), Error> {
-    let mut args = vec!["build".to_string(), "--release".to_string()];
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct Diagnostic {
+    pub level: String,
+    pub code: Option<String>,
+    pub message: String,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub rendered: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Message {
+    Diagnostic(Diagnostic),
+    Executable { name: String, path: PathBuf },
+    Other,
+    Text(String),
+}
+
+pub fn parse_message(line: &str) -> Message {
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return Message::Text(line.to_string());
+    };
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
+    let number = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    match value.get("reason").and_then(Value::as_str) {
+        Some("compiler-message") => {
+            let Some(message) = value.get("message") else {
+                return Message::Other;
+            };
+            let span = message
+                .get("spans")
+                .and_then(Value::as_array)
+                .and_then(|spans| {
+                    spans
+                        .iter()
+                        .find(|s| s.get("is_primary").and_then(Value::as_bool) == Some(true))
+                });
+            Message::Diagnostic(Diagnostic {
+                level: text(message, "level").unwrap_or_default(),
+                code: message.get("code").and_then(|code| text(code, "code")),
+                message: text(message, "message").unwrap_or_default(),
+                file: span.and_then(|s| text(s, "file_name")),
+                line: span.and_then(|s| number(s, "line_start")),
+                column: span.and_then(|s| number(s, "column_start")),
+                rendered: text(message, "rendered"),
+            })
+        }
+        Some("compiler-artifact") => match (
+            value.get("target").and_then(|t| text(t, "name")),
+            text(&value, "executable"),
+        ) {
+            (Some(name), Some(path)) => Message::Executable {
+                name,
+                path: PathBuf::from(path),
+            },
+            _ => Message::Other,
+        },
+        Some(_) => Message::Other,
+        None => Message::Text(line.to_string()),
+    }
+}
+
+fn build_args(color: bool, extra: &[String]) -> Vec<String> {
+    let format = if color {
+        "--message-format=json-diagnostic-rendered-ansi"
+    } else {
+        "--message-format=json"
+    };
+    let mut args = vec![
+        "build".to_string(),
+        "--release".to_string(),
+        format.to_string(),
+    ];
     args.extend(extra.iter().cloned());
-    run_cargo(project, &args, "cargo build", sink)
+    args
+}
+
+pub fn build(
+    project: &Project,
+    extra: &[String],
+    color: bool,
+    sink: Sink,
+    on_event: &mut dyn FnMut(&Event),
+) -> Result<Option<Size>, Error> {
+    let env = prepare(project)?;
+    let args = build_args(color, extra);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut errors = 0;
+    let mut executables = Vec::new();
+    let status = exec::run_split(
+        "cargo",
+        &args,
+        Some(env),
+        Some(&project.dir),
+        &mut |line| match parse_message(&line) {
+            Message::Diagnostic(diagnostic) => {
+                if diagnostic.level == "error" {
+                    errors += 1;
+                }
+                on_event(&Event::Diagnostic(diagnostic));
+            }
+            Message::Executable { name, path } => executables.push((name, path)),
+            Message::Text(text) => on_event(&Event::line(text)),
+            Message::Other => {}
+        },
+        sink,
+    )?;
+    match status.code() {
+        None => return Err(Error::Interrupted),
+        Some(code) if code != 0 => return Err(Error::BuildFailed { errors, code }),
+        Some(_) => {}
+    }
+    let elf = executables
+        .iter()
+        .rev()
+        .find(|(name, _)| *name == project.name)
+        .or(executables.last())
+        .map(|(_, path)| path.clone())
+        .or_else(|| project.release_binary());
+    let (Some(elf), Some(target)) = (elf, project.target.as_deref()) else {
+        return Ok(None);
+    };
+    let size = match size::read(&elf, target, &project.dir) {
+        Ok(size) => size,
+        Err(message) => {
+            on_event(&Event::Warning { message });
+            return Ok(None);
+        }
+    };
+    on_event(&Event::Size(size));
+    match size.app_partition {
+        Some(partition) if !size.fits() => Err(Error::ImageTooLarge {
+            flash: size.flash,
+            partition,
+        }),
+        _ => Ok(Some(size)),
+    }
 }
 
 pub fn clean(project: &Project, sink: Sink) -> Result<(), Error> {
@@ -342,6 +488,80 @@ mod tests {
         assert_eq!(
             flash_args(true, None, None, false, true, &[]),
             ["espflash", "flash", "--release"]
+        );
+    }
+
+    #[test]
+    fn a_failed_build_reports_its_error_and_warning() {
+        let messages: Vec<Message> =
+            include_str!("../../../tests/fixtures/cargo-build-c6-error.jsonl")
+                .lines()
+                .map(parse_message)
+                .collect();
+        let diagnostics: Vec<&Diagnostic> = messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Diagnostic(d) => Some(d),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(diagnostics.len(), 3);
+        let warning = diagnostics[0];
+        assert_eq!(warning.level, "warning");
+        assert_eq!(warning.code.as_deref(), Some("unused_parens"));
+        assert_eq!(warning.file.as_deref(), Some("src/bin/main.rs"));
+        assert_eq!((warning.line, warning.column), (Some(14), Some(22)));
+        let error = diagnostics[1];
+        assert_eq!(error.level, "error");
+        assert_eq!(error.code.as_deref(), Some("E0308"));
+        assert_eq!(error.message, "mismatched types");
+        assert_eq!((error.line, error.column), (Some(16), Some(26)));
+        assert!(error.rendered.as_deref().unwrap().contains("\u{1b}["));
+        assert_eq!(diagnostics[2].level, "failure-note");
+        assert_eq!(diagnostics[2].file, None);
+        assert!(!messages
+            .iter()
+            .any(|m| matches!(m, Message::Executable { name, .. } if name == "broken")));
+    }
+
+    #[test]
+    fn a_good_build_names_its_binary() {
+        let executables: Vec<Message> =
+            include_str!("../../../tests/fixtures/cargo-build-c6-ok.jsonl")
+                .lines()
+                .map(parse_message)
+                .filter(|m| matches!(m, Message::Executable { .. }))
+                .collect();
+        assert_eq!(
+            executables,
+            [Message::Executable {
+                name: "sig".to_string(),
+                path: PathBuf::from(
+                    "/private/tmp/espx-b/sig/target/riscv32imac-unknown-none-elf/release/sig"
+                ),
+            }]
+        );
+        assert_eq!(
+            parse_message("   Compiling sig v0.1.0"),
+            Message::Text("   Compiling sig v0.1.0".to_string())
+        );
+        assert_eq!(
+            parse_message(r#"{"reason":"build-finished","success":true}"#),
+            Message::Other
+        );
+        assert_eq!(
+            build_args(false, &["--features".to_string(), "wifi".to_string()]),
+            [
+                "build",
+                "--release",
+                "--message-format=json",
+                "--features",
+                "wifi"
+            ]
+        );
+        assert_eq!(
+            build_args(true, &[])[2],
+            "--message-format=json-diagnostic-rendered-ansi"
         );
     }
 

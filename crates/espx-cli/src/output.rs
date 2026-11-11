@@ -1,10 +1,12 @@
 use colored::Colorize;
 use espx_core::audit::{self, Outcome};
+use espx_core::boot::BootReason;
 use espx_core::chips::Chip;
 use espx_core::config::{self, Named, Names};
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{BoardInfo, Device, Port, Usb};
 use espx_core::event::{Event, Frame, Level};
+use espx_core::size::Size;
 use espx_core::update::UpdateCheck;
 use serde::Serialize;
 use std::path::Path;
@@ -46,10 +48,55 @@ pub fn print_event(event: &Event) {
             ..
         } => print_line(text, *level, location.as_deref()),
         Event::Panic { message, frames } => print_panic(message, frames),
+        Event::Exception {
+            kind,
+            address,
+            frames,
+        } => print_exception(kind, *address, frames),
+        Event::Boot { reason, raw, .. } => print_boot(*reason, raw),
+        Event::Diagnostic(diagnostic) => match &diagnostic.rendered {
+            Some(rendered) => eprint!("{rendered}"),
+            None => eprintln!("{}: {}", diagnostic.level, diagnostic.message),
+        },
+        Event::Size(size) => print_size(size),
+        Event::Expected { pattern, index } => {
+            step(&format!("expectation {} met: `{pattern}`", index + 1));
+        }
         Event::Reset => step("board reset"),
         Event::Warning { message } => warn(message),
-        Event::Bytes { .. } | Event::Matched { .. } | Event::Timeout { .. } | Event::Done => {}
+        Event::Bytes { .. }
+        | Event::Rejected { .. }
+        | Event::Matched { .. }
+        | Event::Timeout { .. }
+        | Event::Done => {}
     }
+}
+
+fn print_boot(reason: BootReason, raw: &str) {
+    let message = format!("board booted: {} ({raw})", reason.describe());
+    match reason {
+        BootReason::Watchdog | BootReason::Panic | BootReason::Brownout => warn(&message),
+        _ => step(&message),
+    }
+}
+
+fn print_size(size: &Size) {
+    let flash = human_size(size.flash);
+    let ram = human_size(size.ram);
+    match size.app_partition {
+        Some(partition) if partition > 0 => step(&format!(
+            "image {flash} of a {} app partition ({}%), {ram} of static RAM",
+            human_size(partition),
+            size.flash * 100 / partition
+        )),
+        _ => step(&format!("image {flash}, {ram} of static RAM")),
+    }
+}
+
+fn print_exception(kind: &str, address: Option<u64>, frames: &[Frame]) {
+    let at = address.map_or_else(String::new, |a| format!(" at 0x{a:08x}"));
+    println!("{}", format!("exception: {kind}{at}").red().bold());
+    print_frames(frames);
 }
 
 fn print_line(text: &str, level: Option<Level>, location: Option<&str>) {
@@ -73,6 +120,10 @@ fn print_line(text: &str, level: Option<Level>, location: Option<&str>) {
 
 fn print_panic(message: &str, frames: &[Frame]) {
     println!("{}", format!("panic: {message}").red().bold());
+    print_frames(frames);
+}
+
+fn print_frames(frames: &[Frame]) {
     for frame in frames {
         let function = frame.function.as_deref().unwrap_or("??");
         let at = match (&frame.file, frame.line) {

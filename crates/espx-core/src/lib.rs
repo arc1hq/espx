@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod backtrace;
 pub mod boards;
+pub mod boot;
 pub mod cargo;
 pub mod chips;
 pub mod config;
@@ -25,6 +26,7 @@ pub mod scaffold;
 pub mod schema;
 pub mod setup;
 pub mod shell;
+pub mod size;
 pub mod tools;
 pub mod uninstall;
 pub mod update;
