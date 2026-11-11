@@ -122,6 +122,21 @@ pub enum Error {
     #[error("could not read the recording {path}: {detail}")]
     Recording { path: String, detail: String },
 
+    #[error("{path}: {message}. Fix the file, or delete it to go back to the defaults.")]
+    Config { path: String, message: String },
+
+    #[error("board `{0}` is not connected. Plug it in, or pick another with --port from `espx devices`; a project's default board is `[board] id` in espx.toml.")]
+    BoardNotAttached(String),
+
+    #[error("`{0}` cannot be a board name: use letters, digits, `-`, `_` or `.`, starting with a letter or digit.")]
+    BadBoardName(String),
+
+    #[error("the name `{name}` already belongs to board {id}. Pick another name, or rename that board first with `espx boards name {id} <new-name>`.")]
+    NameTaken { name: String, id: String },
+
+    #[error("espx.toml does not let an agent {action} board {board}. A person can run the command, or allow it in the project's espx.toml with [agent] boards = [\"{board}\"]{}.", if *action == "reset" { String::new() } else { format!(" and {action} = true") })]
+    PolicyDenied { action: &'static str, board: String },
+
     #[error("interrupted")]
     Interrupted,
 
@@ -165,6 +180,11 @@ pub enum ErrorCode {
     PortRequired,
     MonitorExtraArgs,
     Recording,
+    Config,
+    BoardNotAttached,
+    BadBoardName,
+    NameTaken,
+    PolicyDenied,
     Interrupted,
     Io,
 }
@@ -212,6 +232,11 @@ impl Error {
             Error::PortRequired { .. } => ErrorCode::PortRequired,
             Error::MonitorExtraArgs => ErrorCode::MonitorExtraArgs,
             Error::Recording { .. } => ErrorCode::Recording,
+            Error::Config { .. } => ErrorCode::Config,
+            Error::BoardNotAttached(..) => ErrorCode::BoardNotAttached,
+            Error::BadBoardName(..) => ErrorCode::BadBoardName,
+            Error::NameTaken { .. } => ErrorCode::NameTaken,
+            Error::PolicyDenied { .. } => ErrorCode::PolicyDenied,
             Error::Interrupted => ErrorCode::Interrupted,
             Error::Io(..) => ErrorCode::Io,
         }

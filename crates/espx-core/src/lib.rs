@@ -1,7 +1,9 @@
+pub mod audit;
 pub mod backtrace;
 pub mod boards;
 pub mod cargo;
 pub mod chips;
+pub mod config;
 pub mod decode;
 pub mod defmt;
 pub mod deps;

@@ -54,6 +54,12 @@ pub fn document() -> Value {
     generator.subschema_for::<RunParams>();
     generator.subschema_for::<MonitorParams>();
     generator.subschema_for::<ReplayParams>();
+    generator.subschema_for::<crate::config::ProjectConfig>();
+    generator.subschema_for::<crate::config::BoardTarget>();
+    generator.subschema_for::<crate::config::Named>();
+    generator.subschema_for::<crate::config::AgentPolicy>();
+    generator.subschema_for::<crate::config::Action>();
+    generator.subschema_for::<crate::audit::Entry>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "espx",
@@ -96,6 +102,12 @@ mod tests {
     fn every_wire_type_is_defined() {
         let defs = document()["$defs"].as_object().unwrap().clone();
         for name in [
+            "AgentAction",
+            "AgentPolicy",
+            "AuditEntry",
+            "BoardTarget",
+            "ProjectConfig",
+            "Selection",
             "Arch",
             "Artifact",
             "BoardInfo",
@@ -133,6 +145,7 @@ mod tests {
         assert!(codes.iter().any(|code| code == "tool_missing"));
         assert!(codes.iter().any(|code| code == "interrupted"));
         assert!(codes.iter().any(|code| code == "port_leased"));
+        assert!(codes.iter().any(|code| code == "policy_denied"));
         let methods = defs["Method"]["enum"].as_array().unwrap();
         assert!(methods.iter().any(|method| method == "port.lease"));
         assert!(methods.iter().any(|method| method == "replay"));
