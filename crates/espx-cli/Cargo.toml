@@ -1,16 +1,20 @@
 [package]
-name = "espx"
+name = "espx-cli"
 description = "Rust on ESP32 with zero setup: install the tools, scaffold, build, flash and monitor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "espx"
+path = "src/main.rs"
+
 [dependencies]
-clap = { version = "4", features = ["derive"] }
-colored = "2"
-espx-core = { path = "../espx-core" }
-regex-lite = { workspace = true }
+clap = { workspace = true }
+colored = { workspace = true }
+espx-core = { workspace = true }
+espx-daemon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

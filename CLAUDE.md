@@ -28,19 +28,19 @@ generation stay upstream.
 ## Commands
 
 ```sh
-cargo build
-cargo test                                  # unit tests, all hardware-free
-cargo clippy --all-targets -- -D warnings   # keep this clean
-cargo fmt
-cargo run -- <args>                         # e.g. cargo run -- devices
+cargo build --workspace
+cargo test --workspace                                  # every crate, all hardware-free
+cargo clippy --workspace --all-targets -- -D warnings   # keep this clean
+cargo fmt --all
+cargo run -- <args>                                     # the CLI, e.g. cargo run -- devices
 
 # with a board attached (see tests/e2e.rs):
 ESPX_E2E_PORT=/dev/cu.usbmodem101 ESPX_E2E_CHIP=esp32c6 \
   cargo test --test e2e -- --ignored --nocapture
 ```
 
-`cargo install --path crates/espx` builds the binary from source; the root
-is a virtual workspace and `--path .` does not work.
+`cargo install --path crates/espx-cli` builds the `espx` binary from source;
+the root is a virtual workspace and `--path .` does not work.
 
 `cargo test` must stay runnable without a board attached. Everything
 hardware-facing is unit-tested through its parser against a fixture in
@@ -50,14 +50,25 @@ tests behind the `BOARD` mutex, they share one serial port.
 
 ## Layout
 
-A cargo workspace of two crates. `espx-core` is the library: it returns
-data, never prints, never reads stdin. `espx` is the binary: clap, the
-ops, and every line of output.
+A Rust monorepo: one cargo workspace, every crate under `crates/`, every
+dependency version in the root `[workspace.dependencies]`. The core holds
+all behavior; each interface is a thin crate on top of it.
 
 ```
-Cargo.toml             workspace: members, [workspace.package] version, lints
+crates/espx-core      library: every behavior, as data; never prints, never reads stdin
+crates/espx-daemon    library: the JSON-RPC server (`espx serve`), an interface over the core
+crates/espx-cli       binary `espx`: clap, terminal prompts, every line of output
+```
+
+A future UI (also Rust) is another interface crate beside `espx-cli`,
+depending on `espx-core` (and on `espx-daemon` only if it wants the wire).
+It must never need code from `espx-cli`: if the UI would have to copy
+something from `crates/espx-cli`, that thing belongs in the core.
+
+```
+Cargo.toml             workspace: members = crates/*, default-members = espx-cli,
+                       [workspace.package] version, [workspace.dependencies], lints
 crates/espx-core/
-  Cargo.toml
   src/
     lib.rs         pub mod for each module below, pub use error::Error
     error.rs       the one Error enum (thiserror), ErrorCode, ErrorReport
@@ -65,7 +76,10 @@ crates/espx-core/
     doctor.rs      Check and Status, plus checks() that fills them in
     schema.rs      document(): every wire type as one JSON Schema
     chips.rs       Chip table and lookups (id, name, arch, rust_target, stable)
-    paths.rs       ESPX_HOME, bin dir, export file, update cache, socket
+    boards.rs      board table, pin facts, USB identification
+    deps.rs        Cargo.lock reader for the esp-hal crate family
+    examples.rs    version-matched esp-hal examples from the release tag
+    paths.rs       ESPX_HOME, bin dir, export file, update cache, socket, resolve_dir
     rpc.rs         JSON-RPC envelope, Method, the *Params structs, Session
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
@@ -78,66 +92,78 @@ crates/espx-core/
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
     monitor.rs     the owned monitor: open (serialport), reset, reader thread, Session, Recorder, replay
+    watch.rs       Watch (until, timeout, cancel), open_board, observe: the --until/--timeout loop
     decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, symbolization)
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
     backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker
-crates/espx/
-  Cargo.toml
+    scaffold.rs    resolve (chip/board/toolchain checks) and create: the `new` flow
+    setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork
+    uninstall.rs   Item, Inventory, remove with typed Progress
+    shell.rs       the `eval "$(espx env)"` rc line: find, add, remove
+crates/espx-daemon/
+  src/
+    lib.rs         run(): stdio and socket transports, one thread per connection
+    methods.rs     the JSON-RPC methods, one function each, and the Held lease guard
+crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
     cli.rs         clap derive (Cli, Command); the only /// in the workspace
     output.rs      all printing (emit() stamps an Event with ts)
     ops/
-      mod.rs       resolve_dir
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
-      devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs
-    serve/
-      mod.rs       espx serve: stdio and socket transports, one thread per connection
-      methods.rs   the JSON-RPC methods, one function each, and the Held lease guard
+      devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
   tests/
     common/mod.rs  the Rpc test client and Daemon spawner shared by rpc.rs and e2e.rs
     rpc.rs         conformance suite: espx serve against shell-script tools
     e2e.rs         ignored-by-default hardware suite
 tests/
-  fixtures/        captured tool output, shared by both crates' unit tests;
+  fixtures/        captured tool output, shared by every crate's tests;
                    recording-c6-*.jsonl are `monitor --record` files from the C6,
                    frames-c6.elf is the binary recording-c6-panic.jsonl was made with
 schema/
-  espx.json      generated from the core types by cargo test; never edited
-
+  espx.json        generated from the core types by cargo test; never edited
 ```
 
-Both crates take `version` from `[workspace.package]`, so a release bumps one
-line in the root `Cargo.toml`; `update::current_version` reads
+Every crate takes `version` from `[workspace.package]`, so a release bumps
+one line in the root `Cargo.toml`; `update::current_version` reads
 `CARGO_PKG_VERSION` from the core crate and matches the binary for that
-reason. Core unit tests reach fixtures with
-`include_str!("../../../tests/fixtures/…")`; the binary's monitor tests build
-the path from `CARGO_MANIFEST_DIR`. `cargo run`, `cargo test` and
-`cargo test --test e2e` all work from the root because only one crate has a
-binary or an `e2e` target.
+reason. Add a dependency to `[workspace.dependencies]` first, then
+`{ workspace = true }` in the crate. Core unit tests reach fixtures with
+`include_str!("../../../tests/fixtures/…")` or a path built from
+`CARGO_MANIFEST_DIR`. The CLI package is `espx-cli`; its binary is `espx`
+(`[[bin]]`), which is what `CARGO_BIN_EXE_espx` in the tests names.
+`default-members` makes `cargo run` and `cargo build` at the root mean the
+CLI; `cargo test --workspace` and `cargo clippy --workspace` cover every
+crate.
 
 ### Layering
 
 One direction only:
 
 ```
-espx:      main → ops → output
-               ↓      ↑
-             serve ───┘ (ops::monitor::observe, ops::new::finish only)
-                     ↓
-espx-core: (tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
-                              ↓                                              ↓
-                       error, paths, manifest                    decode → (defmt, backtrace)
+espx-cli:     main → ops → output              (and → espx-daemon for `espx serve`)
+                      ↓
+espx-daemon:  methods ─┐
+                       ↓
+espx-core:    (scaffold, setup, uninstall, watch) → (tools, cargo, espflash, rustup, update, chips, lease, rpc, monitor) → (env, fetch, exec)
+                                                          ↓                                                   ↓
+                                                 error, paths, manifest, shell                   decode → (defmt, backtrace)
 ```
 
-The binary depends on the core; the core knows nothing about the binary.
+Interfaces depend on the core; the core knows nothing about any interface,
+and interfaces never depend on each other except the CLI starting the daemon.
 
-- `ops/*` orchestrate: resolve args, call a domain module, print. They hold
-  the user-facing flow and nothing else. Ops never spell a tool flag.
-- `serve/*` is a second front end beside `ops`: it calls the same core
-  functions with a `Sink` that turns output into notifications, and borrows
-  two non-printing helpers from ops (`monitor::observe`, `new::finish`). It
-  never calls `output.rs`; its stdout is the wire.
+- `ops/*` translate flags into core calls and core results into terminal
+  output. They hold TTY checks, `-i` prompts and wording, nothing else. Ops
+  never spell a tool flag and never hold a flow another interface would need.
+- Flows with several steps (`setup`, `uninstall`, `new`, watching a monitor)
+  live in the core and report through a typed callback (`setup::Progress`,
+  `uninstall::Progress`, `Event`) instead of printing. The CLI turns each
+  value into a line; a UI renders the same values its own way.
+- `espx-daemon` is an interface beside `espx-cli`: it calls the same core
+  functions with a `Sink` that turns output into notifications. Its stdout
+  is the wire; the one human message ("listening on") goes through the
+  `on_listening` callback the CLI passes in.
 - Domain modules return data and never print.
 - `output.rs` is the only module that writes to stdout/stderr, apart from
   `main.rs`'s final `error:` line and the daemon's transport. If you need new
@@ -236,15 +262,15 @@ TTY detection only for terminal features.
 **Watching the monitor.** `--until <regex>`, `--timeout <duration>`, `--json`
 and `--record <path>` on `monitor` (and the first three on `run`, `--json` on
 `flash --monitor`) switch from `espflash monitor` to the owned monitor:
-`ops::monitor::observe_board` picks the port, opens `core::monitor::Session`
-and hands it to `ops::monitor::observe`, which receives `Event`s, prints or
-emits each, tests the regex against `Line.text`, and stops the session on a
+`ops::monitor::observe_board` picks the port, opens a session with
+`watch::open_board` and hands it to `watch::observe`, which passes each
+`Event` to the caller's sink (the CLI prints or emits it), tests the regex against `Line.text`, and stops the session on a
 match, at the deadline, or when `Watch.cancel` is set (the daemon sets it to
 the client's `closed` flag so a disconnect stops a quiet monitor). `run` and
 `flash --monitor` become two steps, `cargo espflash flash` then the owned
 monitor, so the timeout clock starts at boot. Exit codes: match `0`,
 `Error::Timeout` `124`, killed by a signal `130`, the stream ending before a
-match `MonitorClosed` (`1`). `Watch` lives in `ops/monitor.rs`; its unit
+match `MonitorClosed` (`1`). `Watch` lives in `core::watch`; its unit
 tests replay `tests/fixtures/recording-c6-hello.jsonl`, so they need no
 board. The interactive path (a terminal, none of those flags) still runs
 `espflash monitor` because it has key handling (`Ctrl+R`, `Ctrl+C`) that the
@@ -320,7 +346,7 @@ bad envelope (`rpc::parse_request`, `rpc::params`). Streaming methods send
 ..Event}`) through `Client::notify` before the response; the `Event`
 variants are shared with `--json`. `Client::send` fails with
 `Error::Interrupted` once the peer is gone (reader saw EOF, or the writer's
-receiver was dropped after a write error), and `ops::monitor::observe` kills
+receiver was dropped after a write error), and `watch::observe` kills
 espflash when its sink fails, so a disconnect stops a running monitor.
 `main.rs` skips the update announce for `Command::Serve`.
 
@@ -467,9 +493,13 @@ three targets the mirror ships (no Intel mac).
 
 ## Adding things
 
-**A new command:** add the variant to `cli.rs`, a `run()` in `src/ops/`,
-wire it in `main.rs`'s `match`, and add printing to `output.rs` if it reports
-anything structured. Follow `ops/flash.rs` for the project shape and
+**A new command:** put the behavior in `espx-core` first (a function that
+returns data, or takes a typed progress callback if it has steps). Then add
+the variant to `cli.rs`, a `run()` in `crates/espx-cli/src/ops/` that calls
+it, wire it in `main.rs`'s `match`, and add printing to `output.rs` if it
+reports anything structured. If the daemon should offer it, add a `Method`
+and a function in `crates/espx-daemon/src/methods.rs` calling the same core
+function. Follow `ops/flash.rs` for the project shape and
 `ops/info.rs` for the "ensure tool, call, print" shape.
 
 **A new chip:** the table in `chips.rs`. Mark preview silicon `stable: false`,
@@ -497,8 +527,9 @@ to re-decode the bytes, copy the exact ELF that was on the board next to it.
 The root the paths were relative to is baked into the recording, so the
 fixture test passes it as `Options.root`.
 
-**Something `setup` installs:** teach `ops/uninstall.rs` to remove it too, as
-an `Item` with a flag, an inventory check and a prompt line.
+**Something `setup` installs:** teach `core::uninstall` to remove it too, as
+an `Item` with an inventory check and a `Progress` variant, then give it a
+flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 
 ## Gotchas
 

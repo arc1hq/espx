@@ -1,21 +1,22 @@
 [package]
 name = "espx-core"
-description = "The library under espx: chips, tools, cargo, espflash and rustup as data, never printing"
+description = "The library under espx: chips, tools, cargo, espflash, rustup and the monitor as data, never printing"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-addr2line = "0.27.1"
-defmt-decoder = "1.1.0"
-dirs = "6"
-schemars = "1"
+addr2line = { workspace = true }
+defmt-decoder = { workspace = true }
+dirs = { workspace = true }
+regex-lite = { workspace = true }
+schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serialport = { version = "4.10.1", default-features = false }
-sha2 = "0.11"
-thiserror = "2"
+serialport = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

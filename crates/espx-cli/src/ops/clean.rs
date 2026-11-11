@@ -1,8 +1,8 @@
-use super::resolve_dir;
 use crate::output::{ok, step};
 use espx_core::cargo::{self, Project};
 use espx_core::error::Error;
 use espx_core::exec::Sink;
+use espx_core::paths::resolve_dir;
 
 pub fn run(dir: &str) -> Result<(), Error> {
     let project = Project::open(&resolve_dir(dir))?;

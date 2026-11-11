@@ -1,8 +1,6 @@
 use super::Client;
-use crate::ops::monitor::{self, Watch};
-use crate::ops::{new, resolve_dir};
 use espx_core::cargo::{self, Project};
-use espx_core::chips::{self, Arch};
+use espx_core::chips;
 use espx_core::doctor;
 use espx_core::env;
 use espx_core::error::Error;
@@ -10,15 +8,17 @@ use espx_core::espflash::{self, Device};
 use espx_core::event::Event;
 use espx_core::exec::Sink;
 use espx_core::lease::Lease;
-use espx_core::monitor::{self as owned, Options};
+use espx_core::monitor as owned;
+use espx_core::paths::resolve_dir;
 use espx_core::rpc::{
     self, BuildParams, DevicesParams, DirParams, FlashParams, HelloParams, Method, MonitorParams,
     NewParams, PortParams, ReplayParams, Request, Response, RunParams, Session, METHOD_NOT_FOUND,
 };
 use espx_core::rpc::{BoardParams, ExamplesParams};
-use espx_core::rustup;
+use espx_core::scaffold::{self, NewProject};
 use espx_core::tools::{self, Tool};
 use espx_core::update;
+use espx_core::watch::{self, Watch};
 use espx_core::{boards, deps, examples};
 use serde::Serialize;
 use serde_json::Value;
@@ -84,7 +84,7 @@ impl Call<'_> {
     }
 
     fn watch(&self, until: Option<&str>, timeout: Option<&str>) -> Result<Watch, Error> {
-        let mut watch = Watch::new(until, timeout, true)?;
+        let mut watch = Watch::new(until, timeout)?;
         watch.cancel = Some(Arc::clone(&self.client.closed));
         Ok(watch)
     }
@@ -97,17 +97,8 @@ impl Call<'_> {
         watch: &Watch,
         record: Option<&Path>,
     ) -> Result<Event, Error> {
-        let elf = project.and_then(Project::release_binary);
-        let session = owned::open(&Options {
-            port,
-            baud,
-            elf: elf.as_deref(),
-            defmt: project.is_some_and(|project| project.defmt),
-            root: project.map(|project| project.dir.as_path()),
-            record,
-            reset: true,
-        })?;
-        monitor::observe(session, watch, &mut |event| {
+        let session = watch::open_board(project, port, baud, record)?;
+        watch::observe(session, watch, &mut |event| {
             self.client.notify(self.id, event)
         })
     }
@@ -185,27 +176,20 @@ fn info(call: &Call) -> Result<Value, Fail> {
 
 fn new_project(call: &Call) -> Result<Value, Fail> {
     let params: NewParams = call.params()?;
-    let chip = boards::select(params.chip.as_deref(), params.board.as_deref())?;
-    let board = params.board.as_deref().map(boards::find).transpose()?;
-    tools::ensure(&[Tool::EspGenerate])?;
-    if chip.arch == Arch::Xtensa && !rustup::has_toolchain(rustup::XTENSA_TOOLCHAIN) {
-        return Err(Error::XtensaToolchainMissing {
-            chip: chip.id.to_string(),
-        }
-        .into());
-    }
+    let target = scaffold::resolve(params.chip.as_deref(), params.board.as_deref())?;
     let directory = resolve_dir(&params.dir);
     let mut on_line = call.lines();
-    tools::generate_project(
-        chip.id,
-        &params.name,
-        &directory,
-        &params.options,
-        false,
+    let project = scaffold::create(
+        target,
+        &NewProject {
+            name: &params.name,
+            dir: &directory,
+            port: params.port.as_deref(),
+            options: &params.options,
+            interactive: false,
+        },
         Sink::Lines(&mut on_line),
     )?;
-    let project = directory.join(&params.name);
-    new::finish(&project, &params.name, chip, params.port.as_deref(), board)?;
     json(&Project::open(&project)?)
 }
 
@@ -286,7 +270,7 @@ fn replay(call: &Call) -> Result<Value, Fail> {
     let params: ReplayParams = call.params()?;
     let watch = call.watch(params.until.as_deref(), params.timeout.as_deref())?;
     let session = owned::replay(Path::new(&params.path), params.fast)?;
-    json(&monitor::observe(session, &watch, &mut |event| {
+    json(&watch::observe(session, &watch, &mut |event| {
         call.client.notify(call.id, event)
     })?)
 }

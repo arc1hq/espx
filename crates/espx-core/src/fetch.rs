@@ -7,11 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// espx's own releases: `/v1/latest` and `install.sh`.
 pub const DEFAULT_BASE_URL: &str = "https://espx.dev";
-/// The pinned tool mirror (`/v1/tools`). esparc's mirror serves the same
-/// espflash, cargo-espflash, esp-generate and espup builds until espx.dev
-/// takes over.
 pub const DEFAULT_TOOLS_URL: &str = "https://esparc.arc1.io";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -27,8 +23,6 @@ pub fn base_url() -> String {
     env_url("ESPX_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
 }
 
-/// `ESPX_TOOLS_URL`, else `ESPX_BASE_URL` (one local server can stand in for
-/// both), else the mirror.
 pub fn tools_url() -> String {
     env_url("ESPX_TOOLS_URL")
         .or_else(|| env_url("ESPX_BASE_URL"))

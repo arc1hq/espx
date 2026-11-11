@@ -1,10 +1,11 @@
 use super::build::sink;
-use super::monitor::{self, Watch};
-use super::resolve_dir;
+use super::monitor;
 use crate::output::{emit, ok, step};
 use espx_core::cargo::{self, Project};
 use espx_core::error::Error;
 use espx_core::event::Event;
+use espx_core::paths::resolve_dir;
+use espx_core::watch::Watch;
 use std::io::IsTerminal;
 
 pub fn run(
@@ -31,15 +32,14 @@ pub fn run(
     }
     cargo::flash(&project, port, baud, false, interactive, extra, sink(json))?;
     if monitor {
-        let watch = Watch::new(None, None, json)?;
         monitor::observe_board(
             Some(&project),
             &project.dir,
             port,
             None,
-            &watch,
+            &Watch::default(),
             None,
-            &mut monitor::print(json),
+            json,
         )?;
         return Ok(());
     }

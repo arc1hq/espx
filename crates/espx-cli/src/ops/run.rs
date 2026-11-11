@@ -1,15 +1,22 @@
 use super::build::sink;
-use super::monitor::{self, Watch};
-use super::resolve_dir;
+use super::monitor;
 use crate::output::step;
 use espx_core::cargo::{self, Project};
 use espx_core::error::Error;
+use espx_core::paths::resolve_dir;
+use espx_core::watch::Watch;
 use std::io::IsTerminal;
 
-pub fn run(dir: &str, port: Option<&str>, watch: &Watch, extra: &[String]) -> Result<(), Error> {
+pub fn run(
+    dir: &str,
+    port: Option<&str>,
+    watch: &Watch,
+    json: bool,
+    extra: &[String],
+) -> Result<(), Error> {
     let project = Project::open(&resolve_dir(dir))?;
     let interactive = std::io::stdin().is_terminal();
-    if !watch.active() {
+    if !json && !watch.active() {
         step(&format!(
             "building, flashing and monitoring {} (Ctrl+R resets, Ctrl+C exits)",
             project.describe()
@@ -20,23 +27,7 @@ pub fn run(dir: &str, port: Option<&str>, watch: &Watch, extra: &[String]) -> Re
         "building and flashing {} (cargo espflash flash --release)",
         project.describe()
     ));
-    cargo::flash(
-        &project,
-        port,
-        None,
-        false,
-        interactive,
-        extra,
-        sink(watch.json),
-    )?;
-    monitor::observe_board(
-        Some(&project),
-        &project.dir,
-        port,
-        None,
-        watch,
-        None,
-        &mut monitor::print(watch.json),
-    )?;
+    cargo::flash(&project, port, None, false, interactive, extra, sink(json))?;
+    monitor::observe_board(Some(&project), &project.dir, port, None, watch, None, json)?;
     Ok(())
 }

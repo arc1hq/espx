@@ -1,5 +1,5 @@
-use super::resolve_dir;
 use crate::output;
+use espx_core::paths::resolve_dir;
 use espx_core::{boards, cargo::Project, deps, examples, Error};
 
 pub fn boards(json: bool) {

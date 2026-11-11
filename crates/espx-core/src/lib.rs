@@ -19,8 +19,13 @@ pub mod monitor;
 pub mod paths;
 pub mod rpc;
 pub mod rustup;
+pub mod scaffold;
 pub mod schema;
+pub mod setup;
+pub mod shell;
 pub mod tools;
+pub mod uninstall;
 pub mod update;
+pub mod watch;
 
 pub use error::Error;

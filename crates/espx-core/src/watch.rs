@@ -1,28 +1,25 @@
-use super::resolve_dir;
-use crate::output::{emit, print_event, step};
-use espx_core::cargo::Project;
-use espx_core::error::Error;
-use espx_core::espflash;
-use espx_core::event::Event;
-use espx_core::monitor::{self, Options, Session};
-use espx_core::tools::{self, Tool};
+use crate::cargo::Project;
+use crate::error::Error;
+use crate::event::Event;
+use crate::monitor::{self, Options, Session};
 use regex_lite::Regex;
-use std::io::IsTerminal;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub type EventSink<'a> = &'a mut dyn FnMut(&Event) -> Result<(), Error>;
+
+#[derive(Debug, Default)]
 pub struct Watch {
     pub until: Option<Regex>,
     pub timeout: Option<Duration>,
-    pub json: bool,
     pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Watch {
-    pub fn new(until: Option<&str>, timeout: Option<&str>, json: bool) -> Result<Watch, Error> {
+    pub fn new(until: Option<&str>, timeout: Option<&str>) -> Result<Watch, Error> {
         let until = until
             .map(|pattern| {
                 Regex::new(pattern).map_err(|e| Error::BadPattern {
@@ -37,13 +34,12 @@ impl Watch {
         Ok(Watch {
             until,
             timeout,
-            json,
             cancel: None,
         })
     }
 
     pub fn active(&self) -> bool {
-        self.json || self.until.is_some() || self.timeout.is_some()
+        self.until.is_some() || self.timeout.is_some()
     }
 
     pub fn cancelled(&self) -> bool {
@@ -80,7 +76,7 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
     Some(Duration::from_secs(seconds))
 }
 
-fn describe_duration(duration: Duration) -> String {
+pub fn describe_duration(duration: Duration) -> String {
     let secs = duration.as_secs();
     if secs.is_multiple_of(3600) {
         format!("{}h", secs / 3600)
@@ -91,105 +87,25 @@ fn describe_duration(duration: Duration) -> String {
     }
 }
 
-pub fn run(
-    dir: &str,
-    port: Option<&str>,
-    baud: Option<u32>,
-    watch: &Watch,
-    record: Option<&str>,
-    extra: &[String],
-) -> Result<(), Error> {
-    let dir = resolve_dir(dir);
-    let project = Project::open(&dir).ok();
-    if watch.active() || record.is_some() {
-        if !extra.is_empty() {
-            return Err(Error::MonitorExtraArgs);
-        }
-        observe_board(
-            project.as_ref(),
-            &dir,
-            port,
-            baud,
-            watch,
-            record.map(Path::new),
-            &mut print(watch.json),
-        )?;
-        return Ok(());
-    }
-    tools::ensure(&[Tool::Espflash])?;
-    let elf = project.as_ref().and_then(Project::release_binary);
-    let defmt = project.as_ref().is_some_and(|project| project.defmt);
-    let interactive = std::io::stdin().is_terminal();
-    let hint = if interactive {
-        " (Ctrl+R resets, Ctrl+C exits)"
-    } else {
-        ""
-    };
-    step(&format!("monitoring{}{hint}", where_at(port, baud)));
-    espflash::monitor(port, baud, elf.as_deref(), defmt, interactive, extra)
-}
-
-pub type Sink<'a> = &'a mut dyn FnMut(&Event) -> Result<(), Error>;
-
-pub fn print(json: bool) -> impl FnMut(&Event) -> Result<(), Error> {
-    move |event| {
-        if json {
-            emit(event);
-        } else {
-            print_event(event);
-        }
-        Ok(())
-    }
-}
-
-pub fn observe_board(
+pub fn open_board(
     project: Option<&Project>,
-    dir: &Path,
-    port: Option<&str>,
+    port: &str,
     baud: Option<u32>,
-    watch: &Watch,
     record: Option<&Path>,
-    sink: Sink,
-) -> Result<Event, Error> {
-    let port = if let Some(port) = port {
-        port.to_string()
-    } else {
-        tools::ensure(&[Tool::Espflash])?;
-        espflash::pick_port(Some(dir))?
-    };
+) -> Result<Session, Error> {
     let elf = project.and_then(Project::release_binary);
-    let defmt = project.is_some_and(|project| project.defmt);
-    let baud = monitor::baud_or_default(baud);
-    step(
-        format!(
-            "monitoring{} {}",
-            where_at(Some(&port), Some(baud)),
-            watch.describe()
-        )
-        .trim_end(),
-    );
-    if let Some(record) = record {
-        step(&format!("recording to {}", record.display()));
-    }
-    let session = monitor::open(&Options {
-        port: &port,
-        baud: Some(baud),
+    monitor::open(&Options {
+        port,
+        baud,
         elf: elf.as_deref(),
-        defmt,
+        defmt: project.is_some_and(|project| project.defmt),
         root: project.map(|project| project.dir.as_path()),
         record,
         reset: true,
-    })?;
-    observe(session, watch, sink)
+    })
 }
 
-fn where_at(port: Option<&str>, baud: Option<u32>) -> String {
-    let port = port.map_or_else(String::new, |p| format!(" {p}"));
-    let baud = baud.map_or_else(String::new, |b| format!(" at {b} baud"));
-    format!("{port}{baud}")
-}
-
-pub fn observe(session: Session, watch: &Watch, sink: Sink) -> Result<Event, Error> {
+pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event, Error> {
     let started = Instant::now();
     let deadline = watch.timeout.map(|timeout| started + timeout);
     let tick = Duration::from_millis(200);
@@ -292,23 +208,23 @@ mod tests {
     #[test]
     fn a_bad_pattern_or_duration_names_the_flag() {
         assert!(matches!(
-            Watch::new(Some("("), None, false),
+            Watch::new(Some("("), None),
             Err(Error::BadPattern { .. })
         ));
         assert!(matches!(
-            Watch::new(None, Some("soon"), false),
+            Watch::new(None, Some("soon")),
             Err(Error::BadDuration(_))
         ));
-        let watch = Watch::new(Some("Hello"), Some("1m"), true).unwrap();
+        let watch = Watch::new(Some("Hello"), Some("1m")).unwrap();
         assert!(watch.active());
         assert!(!watch.cancelled());
         assert_eq!(watch.describe(), "until `Hello` for at most 1m");
-        assert!(!Watch::new(None, None, false).unwrap().active());
+        assert!(!Watch::new(None, None).unwrap().active());
     }
 
     #[test]
     fn a_matching_line_stops_the_monitor() {
-        let watch = Watch::new(Some(r"Hello world!"), Some("10s"), false).unwrap();
+        let watch = Watch::new(Some(r"Hello world!"), Some("10s")).unwrap();
         let mut seen = Vec::new();
         let ended = observe(replay(), &watch, &mut |event| {
             seen.push(event.clone());
@@ -325,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_failing_sink_stops_the_monitor() {
-        let watch = Watch::new(None, Some("10s"), true).unwrap();
+        let watch = Watch::new(None, Some("10s")).unwrap();
         let mut count = 0;
         let started = Instant::now();
         let result = observe(replay(), &watch, &mut |_| {
@@ -343,14 +259,14 @@ mod tests {
 
     #[test]
     fn end_of_output_without_a_match_is_an_error() {
-        let watch = Watch::new(Some("never printed"), None, true).unwrap();
+        let watch = Watch::new(Some("never printed"), None).unwrap();
         assert!(matches!(
-            observe(replay(), &watch, &mut print(true)),
+            observe(replay(), &watch, &mut |_| Ok(())),
             Err(Error::MonitorClosed(pattern)) if pattern == "never printed"
         ));
-        let plain = Watch::new(None, None, true).unwrap();
+        let plain = Watch::new(None, None).unwrap();
         assert_eq!(
-            observe(replay(), &plain, &mut print(true)).unwrap(),
+            observe(replay(), &plain, &mut |_| Ok(())).unwrap(),
             Event::Done
         );
     }
@@ -360,13 +276,12 @@ mod tests {
         let watch = Watch {
             until: Some(Regex::new("x").unwrap()),
             timeout: Some(Duration::from_millis(300)),
-            json: false,
             cancel: None,
         };
         let (dir, session) = slow("deadline", 30_000);
         let started = Instant::now();
         assert!(matches!(
-            observe(session, &watch, &mut print(false)),
+            observe(session, &watch, &mut |_| Ok(())),
             Err(Error::Timeout { pattern: Some(p), .. }) if p == "x"
         ));
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -377,10 +292,8 @@ mod tests {
     fn a_cancelled_watch_stops_a_quiet_session() {
         let cancel = Arc::new(AtomicBool::new(false));
         let watch = Watch {
-            until: None,
-            timeout: None,
-            json: false,
             cancel: Some(Arc::clone(&cancel)),
+            ..Watch::default()
         };
         let (dir, session) = slow("cancel", 30_000);
         let flag = Arc::clone(&cancel);
@@ -390,7 +303,7 @@ mod tests {
         });
         let started = Instant::now();
         assert!(matches!(
-            observe(session, &watch, &mut print(false)),
+            observe(session, &watch, &mut |_| Ok(())),
             Err(Error::Interrupted)
         ));
         assert!(started.elapsed() < Duration::from_secs(5));

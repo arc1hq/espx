@@ -1,27 +1,27 @@
-use super::resolve_dir;
-use crate::output::{ok, step};
-use espx_core::boards::{self, Board};
-use espx_core::chips::{Arch, Chip};
-use espx_core::error::Error;
-use espx_core::exec::Sink;
-use espx_core::rustup;
-use espx_core::tools::{self, Tool};
+use crate::boards::{self, Board};
+use crate::chips::{Arch, Chip};
+use crate::error::Error;
+use crate::exec::Sink;
+use crate::rustup;
+use crate::tools::{self, Tool};
 use std::fmt::Write as _;
-use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub fn run(
-    name: &str,
-    chip: Option<&str>,
-    board: Option<&str>,
-    dir: &str,
-    port: Option<&str>,
-    options: &[String],
-    interactive: bool,
-) -> Result<(), Error> {
-    if interactive && !std::io::stdin().is_terminal() {
-        return Err(Error::NotATty("espx new -i"));
-    }
+#[derive(Debug, Clone, Copy)]
+pub struct Target {
+    pub chip: &'static Chip,
+    pub board: Option<&'static Board>,
+}
+
+pub struct NewProject<'a> {
+    pub name: &'a str,
+    pub dir: &'a Path,
+    pub port: Option<&'a str>,
+    pub options: &'a [String],
+    pub interactive: bool,
+}
+
+pub fn resolve(chip: Option<&str>, board: Option<&str>) -> Result<Target, Error> {
     let chip = boards::select(chip, board)?;
     let board = board.map(boards::find).transpose()?;
     tools::ensure(&[Tool::EspGenerate])?;
@@ -30,41 +30,29 @@ pub fn run(
             chip: chip.id.to_string(),
         });
     }
-
-    let directory = resolve_dir(dir);
-    step(&format!(
-        "creating {name} for the {} with esp-generate",
-        chip.name
-    ));
-    tools::generate_project(
-        chip.id,
-        name,
-        &directory,
-        options,
-        interactive,
-        Sink::Inherit,
-    )?;
-
-    let project = directory.join(name);
-    finish(&project, name, chip, port, board)?;
-
-    ok(&format!("created {}", project.display()));
-    ok(&format!("next: cd {name} && espx run"));
-    Ok(())
+    Ok(Target { chip, board })
 }
 
-pub fn finish(
-    project: &Path,
-    name: &str,
-    chip: &Chip,
-    port: Option<&str>,
-    board: Option<&Board>,
-) -> Result<(), Error> {
+pub fn create(target: Target, new: &NewProject, sink: Sink) -> Result<PathBuf, Error> {
+    tools::generate_project(
+        target.chip.id,
+        new.name,
+        new.dir,
+        new.options,
+        new.interactive,
+        sink,
+    )?;
+    let project = new.dir.join(new.name);
+    finish(&project, new.name, target, new.port)?;
+    Ok(project)
+}
+
+fn finish(project: &Path, name: &str, target: Target, port: Option<&str>) -> Result<(), Error> {
     if let Some(port) = port {
         write(&project.join("espflash_ports.toml"), &ports_file(port))?;
     }
-    let mut text = readme(name, chip.name);
-    if let Some(board) = board {
+    let mut text = readme(name, target.chip.name);
+    if let Some(board) = target.board {
         let _ = write!(
             text,
             "\nBoard: `{}` — [{}]({}). Run `espx board {}` for pin facts.\n",

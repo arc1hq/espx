@@ -1,0 +1,164 @@
+use crate::chips;
+use crate::error::Error;
+use crate::paths;
+use crate::rustup;
+use crate::shell;
+use crate::tools::{self, Tool};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    Xtensa,
+    Targets,
+    Shell,
+    Home,
+    Binary,
+}
+
+impl Item {
+    pub const ALL: [Item; 5] = [
+        Item::Xtensa,
+        Item::Targets,
+        Item::Shell,
+        Item::Home,
+        Item::Binary,
+    ];
+}
+
+pub fn select(all: bool, flags: [bool; 5]) -> Vec<Item> {
+    if all {
+        return Item::ALL.to_vec();
+    }
+    Item::ALL
+        .into_iter()
+        .zip(flags)
+        .filter_map(|(item, on)| on.then_some(item))
+        .collect()
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Inventory {
+    pub home: Option<PathBuf>,
+    pub xtensa: bool,
+    pub targets: Vec<String>,
+    pub shell: Option<PathBuf>,
+    pub binary: Option<PathBuf>,
+}
+
+pub fn inventory(binary: Option<PathBuf>) -> Inventory {
+    let home = paths::home();
+    let installed = rustup::installed_targets().unwrap_or_default();
+    let riscv = chips::riscv_targets(chips::riscv());
+    Inventory {
+        home: home.is_dir().then_some(home),
+        xtensa: rustup::has_toolchain(rustup::XTENSA_TOOLCHAIN) || paths::espup_home().is_dir(),
+        targets: installed
+            .into_iter()
+            .filter(|target| riscv.contains(&target.as_str()))
+            .collect(),
+        shell: shell::rc_file().ok().filter(|rc| shell::has_line(rc)),
+        binary,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    XtensaRemoving,
+    XtensaRemoved,
+    XtensaAbsent,
+    TargetsRemoving(Vec<String>),
+    TargetsRemoved(Vec<String>),
+    TargetsAbsent,
+    ShellLineRemoved { rc: PathBuf },
+    ShellLineAbsent,
+    HomeRemoved { path: PathBuf },
+    HomeAbsent { path: PathBuf },
+    BinaryRemoved { path: PathBuf },
+}
+
+pub type ProgressSink<'a> = &'a mut dyn FnMut(Progress);
+
+pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Result<(), Error> {
+    if chosen.contains(&Item::Xtensa) {
+        if found.xtensa {
+            progress(Progress::XtensaRemoving);
+            remove_xtensa()?;
+            progress(Progress::XtensaRemoved);
+        } else {
+            progress(Progress::XtensaAbsent);
+        }
+    }
+    if chosen.contains(&Item::Targets) {
+        if found.targets.is_empty() {
+            progress(Progress::TargetsAbsent);
+        } else {
+            let targets: Vec<&str> = found.targets.iter().map(String::as_str).collect();
+            progress(Progress::TargetsRemoving(found.targets.clone()));
+            rustup::remove_targets(&targets)?;
+            progress(Progress::TargetsRemoved(found.targets.clone()));
+        }
+    }
+    if chosen.contains(&Item::Shell) {
+        match &found.shell {
+            Some(rc) => {
+                shell::remove_line(rc)?;
+                progress(Progress::ShellLineRemoved { rc: rc.clone() });
+            }
+            None => progress(Progress::ShellLineAbsent),
+        }
+    }
+    if chosen.contains(&Item::Home) {
+        match &found.home {
+            Some(home) => {
+                std::fs::remove_dir_all(home)?;
+                progress(Progress::HomeRemoved { path: home.clone() });
+            }
+            None => progress(Progress::HomeAbsent {
+                path: paths::home(),
+            }),
+        }
+    }
+    if chosen.contains(&Item::Binary) {
+        let exe = found.binary.clone().ok_or_else(|| {
+            Error::CommandFailed("could not locate the espx binary; remove it yourself".to_string())
+        })?;
+        std::fs::remove_file(&exe).map_err(|source| Error::InstallFailed {
+            path: exe.display().to_string(),
+            source,
+        })?;
+        progress(Progress::BinaryRemoved { path: exe });
+    }
+    Ok(())
+}
+
+fn remove_xtensa() -> Result<(), Error> {
+    if Tool::Espup.is_installed() {
+        tools::espup_uninstall()?;
+    } else if rustup::has_toolchain(rustup::XTENSA_TOOLCHAIN) {
+        rustup::uninstall_toolchain(rustup::XTENSA_TOOLCHAIN)?;
+    }
+    let espup_home = paths::espup_home();
+    if espup_home.is_dir() {
+        std::fs::remove_dir_all(&espup_home)?;
+    }
+    let export = paths::export_file();
+    if export.is_file() {
+        std::fs::remove_file(&export)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_select_items_in_a_fixed_order() {
+        assert_eq!(select(true, [false; 5]), Item::ALL.to_vec());
+        assert_eq!(
+            select(false, [false, true, false, true, false]),
+            vec![Item::Targets, Item::Home]
+        );
+        assert!(select(false, [false; 5]).is_empty());
+    }
+}

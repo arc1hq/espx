@@ -20,7 +20,7 @@ the flags filled in.
 espx has no published release yet. Install from source:
 
 ```sh
-cargo install --path crates/espx
+cargo install --path crates/espx-cli
 ```
 
 Apple silicon macOS, and Linux on arm64 or x86_64. You need
@@ -310,13 +310,15 @@ that says what to do next.
 
 ```sh
 cargo build
-cargo test          # unit tests, no hardware needed
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace     # unit tests, no hardware needed
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt
 ```
 
-The repository is a workspace of two crates: `crates/espx-core`, the
-library that returns data and never prints, and `crates/espx`, the binary.
+The repository is a cargo workspace. `crates/espx-core` holds every
+behavior and never prints; the interfaces sit on top of it:
+`crates/espx-daemon` (the JSON-RPC server) and `crates/espx-cli` (the `espx`
+binary). The desktop UI will be another crate on the same core.
 The unit tests run every parser against output captured from the real tools
 under `tests/fixtures/`, so the suite works without a board attached.
 
@@ -325,12 +327,12 @@ every `--json` document the CLI prints. It is generated from the Rust types:
 a unit test rewrites it when the types change and fails until the new file is
 committed, so never edit it by hand.
 
-`crates/espx/tests/rpc.rs` drives `espx serve` over stdio and over a
+`crates/espx-cli/tests/rpc.rs` drives `espx serve` over stdio and over a
 socket with every tool replaced by a shell script that prints a fixture, so
 the JSON-RPC surface, the streamed events and the lease rules are tested on
 every `cargo test` without hardware.
 
-`crates/espx/tests/e2e.rs` needs a board and is `#[ignore]`d. It runs `espx setup` twice
+`crates/espx-cli/tests/e2e.rs` needs a board and is `#[ignore]`d. It runs `espx setup` twice
 and checks the second run installs nothing, then scaffolds a project and
 builds, flashes, monitors `--until 'Hello world!'` as text and as `--json`,
 checks a `--timeout` exits 124, erases, re-flashes, runs `espx run --until`

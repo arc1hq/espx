@@ -14,10 +14,3 @@ pub mod run;
 pub mod setup;
 pub mod uninstall;
 pub mod update;
-
-use std::path::{Path, PathBuf};
-
-pub fn resolve_dir(dir: &str) -> PathBuf {
-    let path = Path::new(dir);
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}

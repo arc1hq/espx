@@ -1,11 +1,12 @@
 mod cli;
 mod ops;
 mod output;
-mod serve;
 
 use clap::Parser;
 use cli::{Cli, Command};
 use colored::Colorize;
+use espx_core::uninstall;
+use espx_core::watch::Watch;
 use espx_core::Error;
 use std::process::ExitCode;
 
@@ -81,8 +82,8 @@ fn run(command: Command) -> Result<(), Error> {
             json,
             extra,
         } => {
-            let watch = ops::monitor::Watch::new(until.as_deref(), timeout.as_deref(), json)?;
-            ops::run::run(&dir, port.as_deref(), &watch, &extra)
+            let watch = Watch::new(until.as_deref(), timeout.as_deref())?;
+            ops::run::run(&dir, port.as_deref(), &watch, json, &extra)
         }
         Command::Monitor {
             dir,
@@ -94,12 +95,13 @@ fn run(command: Command) -> Result<(), Error> {
             record,
             extra,
         } => {
-            let watch = ops::monitor::Watch::new(until.as_deref(), timeout.as_deref(), json)?;
+            let watch = Watch::new(until.as_deref(), timeout.as_deref())?;
             ops::monitor::run(
                 &dir,
                 port.as_deref(),
                 baud,
                 &watch,
+                json,
                 record.as_deref(),
                 &extra,
             )
@@ -111,8 +113,8 @@ fn run(command: Command) -> Result<(), Error> {
             timeout,
             json,
         } => {
-            let watch = ops::monitor::Watch::new(until.as_deref(), timeout.as_deref(), json)?;
-            ops::replay::run(&path, fast, &watch)
+            let watch = Watch::new(until.as_deref(), timeout.as_deref())?;
+            ops::replay::run(&path, fast, &watch, json)
         }
         Command::Erase { port } => ops::erase::run(port.as_deref()),
         Command::Clean { dir } => ops::clean::run(&dir),
@@ -158,11 +160,13 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             all,
             interactive,
         } => {
-            let selected = ops::uninstall::select(all, [xtensa, targets, shell, home, binary]);
+            let selected = uninstall::select(all, [xtensa, targets, shell, home, binary]);
             ops::uninstall::run(&selected, interactive)
         }
         Command::Env => ops::env::run(),
-        Command::Serve { socket } => serve::run(socket.as_deref()),
+        Command::Serve { socket } => espx_daemon::run(socket.as_deref(), |path| {
+            output::step(&format!("listening on {}", path.display()));
+        }),
         Command::New { .. }
         | Command::Build { .. }
         | Command::Flash { .. }

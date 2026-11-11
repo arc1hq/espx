@@ -459,13 +459,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "espx"
+name = "espx-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "colored",
  "espx-core",
- "regex-lite",
+ "espx-daemon",
  "serde",
  "serde_json",
 ]
@@ -477,12 +477,22 @@ dependencies = [
  "addr2line",
  "defmt-decoder",
  "dirs",
+ "regex-lite",
  "schemars",
  "serde",
  "serde_json",
  "serialport",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "espx-daemon"
+version = "0.1.0"
+dependencies = [
+ "espx-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("ESPX_HOME").filter(|dir| !dir.is_empty()) {
@@ -33,6 +33,11 @@ pub fn update_cache() -> PathBuf {
 
 pub fn socket() -> PathBuf {
     home().join("espx.sock")
+}
+
+pub fn resolve_dir(dir: &str) -> PathBuf {
+    let path = Path::new(dir);
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 mod methods;
 
-use crate::output::step;
 use espx_core::error::Error;
 use espx_core::event::Event;
 use espx_core::lease::Leases;
@@ -56,7 +55,7 @@ impl Client {
     }
 }
 
-pub fn run(socket: Option<&str>) -> Result<(), Error> {
+pub fn run(socket: Option<&str>, on_listening: impl FnOnce(&Path)) -> Result<(), Error> {
     let state = Arc::new(State::default());
     match socket {
         None => {
@@ -69,12 +68,12 @@ pub fn run(socket: Option<&str>) -> Result<(), Error> {
             } else {
                 PathBuf::from(path)
             };
-            listen(&state, &path)
+            listen(&state, &path, on_listening)
         }
     }
 }
 
-fn listen(state: &Arc<State>, path: &Path) -> Result<(), Error> {
+fn listen(state: &Arc<State>, path: &Path, on_listening: impl FnOnce(&Path)) -> Result<(), Error> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -85,7 +84,7 @@ fn listen(state: &Arc<State>, path: &Path) -> Result<(), Error> {
         std::fs::remove_file(path)?;
     }
     let listener = UnixListener::bind(path)?;
-    step(&format!("listening on {}", path.display()));
+    on_listening(path);
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let Ok(reader) = stream.try_clone() else {
