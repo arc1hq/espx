@@ -140,7 +140,11 @@ impl Link for Replay {
             let due = self.started + *at;
             let now = Instant::now();
             if now < due {
-                return Replay::idle(due - now);
+                let wait = due - now;
+                if wait >= IDLE {
+                    return Replay::idle(IDLE);
+                }
+                thread::sleep(wait);
             }
             self.pending.clone_from(bytes);
             self.next += 1;
@@ -208,5 +212,42 @@ mod tests {
         assert!(recordings
             .add(Path::new("/no/such/recording.jsonl"))
             .is_err());
+    }
+
+    #[test]
+    fn only_a_gap_as_long_as_the_read_timeout_reads_as_idle() {
+        let mut link = Replay {
+            chunks: vec![
+                (Duration::ZERO, b"====".to_vec()),
+                (Duration::from_millis(30), b" PANIC ".to_vec()),
+                (Duration::from_millis(60), b"====\n".to_vec()),
+                (Duration::from_millis(300), b"later\n".to_vec()),
+            ],
+            next: 0,
+            started: Instant::now(),
+            pending: Vec::new(),
+        };
+        let mut buf = [0u8; 64];
+        let mut reads = Vec::new();
+        while reads.len() < 6 {
+            reads.push(match link.read(&mut buf) {
+                Ok(n) => String::from_utf8_lossy(&buf[..n]).into_owned(),
+                Err(e) => {
+                    assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+                    "idle".to_string()
+                }
+            });
+            if reads.last().is_some_and(|read| read == "later\n") {
+                break;
+            }
+        }
+        let first_idle = reads.iter().position(|read| read == "idle");
+        assert_eq!(&reads[..3], ["====", " PANIC ", "====\n"], "{reads:?}");
+        assert_eq!(first_idle, Some(3), "{reads:?}");
+        assert_eq!(
+            reads.last().map(String::as_str),
+            Some("later\n"),
+            "{reads:?}"
+        );
     }
 }
