@@ -319,6 +319,15 @@ fn layout() -> Vec<SettingItem> {
                 |settings, on| settings.layout.get_started = on,
             ),
         ),
+        item(
+            Category::Layout,
+            "Reopen projects at launch",
+            "Open the projects that were open when espx last quit. Closing a project takes it off the list.",
+            switch(
+                |settings| settings.layout.reopen_projects,
+                |settings, on| settings.layout.reopen_projects = on,
+            ),
+        ),
     ]
 }
 

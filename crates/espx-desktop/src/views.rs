@@ -3,6 +3,7 @@ mod board;
 mod command_palette;
 mod gallery;
 mod home;
+mod new_project;
 mod output;
 mod popovers;
 mod project;
@@ -22,6 +23,7 @@ use gpui::{
     actions, Action, DismissEvent, Entity, FocusHandle, Focusable, MouseButton, Subscription, Task,
     WindowControlArea,
 };
+use new_project::NewProjectDialog;
 use std::collections::HashMap;
 
 actions!(
@@ -33,6 +35,7 @@ actions!(
         ToggleCommandPalette,
         OpenSettings,
         OpenFolder,
+        NewProject,
         CheckToolchain,
         InstallToolchain,
         ShowGallery,
@@ -93,6 +96,8 @@ pub struct ResetBoard {
     pub board: String,
 }
 
+pub use new_project::bind_keys as bind_new_project_keys;
+
 pub fn navigate(page: Page) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     dispatch(Navigate { page })
 }
@@ -120,6 +125,11 @@ struct PaletteLayer {
     _dismissed: Subscription,
 }
 
+struct NewProjectLayer {
+    dialog: Entity<NewProjectDialog>,
+    _dismissed: Subscription,
+}
+
 struct ToastItem {
     id: u64,
     message: SharedString,
@@ -134,6 +144,7 @@ pub struct Workspace {
     popover: Option<PopoverKind>,
     dialog: Option<Dialog>,
     command_palette: Option<PaletteLayer>,
+    new_project: Option<NewProjectLayer>,
     toasts: Vec<ToastItem>,
     next_toast: u64,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
@@ -164,6 +175,7 @@ impl Workspace {
             popover: None,
             dialog: None,
             command_palette: None,
+            new_project: None,
             toasts: Vec::new(),
             next_toast: 0,
             projects: HashMap::new(),
@@ -210,6 +222,38 @@ impl Workspace {
 
     fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
         if self.command_palette.take().is_some() {
+            self.focus.focus(window);
+            cx.notify();
+        }
+    }
+
+    fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
+        if let Some(layer) = &self.new_project {
+            layer.dialog.focus_handle(cx).focus(window);
+            return;
+        }
+        self.close_command_palette(window, cx);
+        let store = self.store.clone();
+        let dialog = cx.new(|cx| NewProjectDialog::new(store, cx));
+        let dismissed = cx.subscribe_in(
+            &dialog,
+            window,
+            |workspace, _, _: &DismissEvent, window, cx| {
+                workspace.close_new_project(window, cx);
+            },
+        );
+        dialog.focus_handle(cx).focus(window);
+        self.popover = None;
+        self.dialog = None;
+        self.new_project = Some(NewProjectLayer {
+            dialog,
+            _dismissed: dismissed,
+        });
+        cx.notify();
+    }
+
+    fn close_new_project(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
+        if self.new_project.take().is_some() {
             self.focus.focus(window);
             cx.notify();
         }
@@ -559,6 +603,7 @@ impl Workspace {
             workspace.popover = None;
             workspace.dialog = None;
             workspace.close_command_palette(window, cx);
+            workspace.close_new_project(window, cx);
             cx.notify();
         }))
         .on_action(
@@ -577,6 +622,9 @@ impl Workspace {
         .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
         .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
             workspace.store.update(cx, Store::open_folder);
+        }))
+        .on_action(cx.listener(|workspace, _: &NewProject, window, cx| {
+            workspace.open_new_project(window, cx);
         }))
         .on_action(cx.listener(|workspace, _: &CheckToolchain, _, cx| {
             workspace.store.update(cx, Store::check_toolchain);
@@ -670,6 +718,7 @@ impl Render for Workspace {
             })
             .children(popover)
             .children(dialog)
+            .children(self.new_project.as_ref().map(|layer| layer.dialog.clone()))
             .children(palette)
             .children(self.toast_layer())
     }
@@ -693,6 +742,7 @@ pub fn shortcut_rows() -> Vec<(&'static str, &'static str)> {
         ("Settings", "⌘,"),
         ("Build, flash and watch", "⌘R"),
         ("Stop watching", "⌘."),
+        ("Create a new project", "⌘N"),
         ("Open a project folder", "⌘O"),
         ("Hide or show the sidebar", "⌘B"),
         ("Light or dark mode", "⇧⌘D"),

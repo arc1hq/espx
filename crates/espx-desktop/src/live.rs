@@ -16,21 +16,27 @@ pub struct Board {
     pub model: Option<&'static str>,
 }
 
+fn catalog(port: &Port) -> Option<&'static boards::Board> {
+    port.board_id
+        .as_deref()
+        .and_then(|known| boards::find(known).ok())
+        .or_else(|| port.usb.as_ref().and_then(boards::identify))
+}
+
 impl Board {
     fn of(port: Port, names: &Names) -> Board {
         let id = config::board_id(&port);
-        let model = port
-            .board_id
-            .as_deref()
-            .and_then(|known| boards::find(known).ok())
-            .or_else(|| port.usb.as_ref().and_then(boards::identify))
-            .map(|known| known.name);
+        let model = catalog(&port).map(|known| known.name);
         Board {
             name: names.name_of(&id).map(str::to_string),
             id,
             port,
             model,
         }
+    }
+
+    pub fn catalog(&self) -> Option<&'static boards::Board> {
+        catalog(&self.port)
     }
 
     pub fn label(&self) -> String {
@@ -119,6 +125,12 @@ impl Toolchain {
         self.missing().is_empty()
     }
 
+    pub fn has_xtensa(&self) -> bool {
+        self.checks
+            .iter()
+            .any(|check| check.name == "esp toolchain" && check.status != Status::Missing)
+    }
+
     pub fn has_rustup(&self) -> bool {
         self.checks
             .iter()
@@ -189,6 +201,11 @@ impl Opened {
             .chip
             .map_or_else(|| "unknown chip".to_string(), |chip| chip.id.to_string())
     }
+}
+
+pub fn uptime(ms: u64) -> String {
+    let seconds = ms / 1000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 pub fn ago(ts: u64, now: u64) -> String {

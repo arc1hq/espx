@@ -1,6 +1,6 @@
 use super::{
-    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, OpenFolder, OpenSettings, Page,
-    PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject, TogglePopover,
+    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, NewProject, OpenFolder, OpenSettings,
+    Page, PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject, TogglePopover,
     ToggleSidebar, ToggleTheme,
 };
 use crate::fuzzy;
@@ -55,6 +55,7 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
             StopProject,
         ));
     }
+    commands.push(Command::new("New project…", NewProject));
     commands.push(Command::new("Open folder…", OpenFolder));
     for (label, target) in [
         ("Go to Home", Page::Home),

@@ -1,8 +1,10 @@
+mod creation;
 mod fuzzy;
 mod live;
 mod session;
 mod settings;
 mod settings_ui;
+mod state;
 mod store;
 mod theme;
 mod ui;
@@ -14,8 +16,9 @@ use gpui::{
 };
 use std::io::Write;
 use views::{
-    CheckToolchain, Dismiss, InstallToolchain, OpenFolder, OpenSettings, Quit, RunProject,
-    ShowGallery, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
+    CheckToolchain, Dismiss, InstallToolchain, NewProject, OpenFolder, OpenSettings, Quit,
+    RunProject, ShowGallery, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme,
+    Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -44,8 +47,9 @@ fn main() {
             theme::init(cx.window_appearance(), cx);
             ui::bind_input_keys(cx);
             ui::bind_picker_keys(cx);
-            ui::bind_select_keys(cx);
+            ui::bind_menu_keys(cx);
             settings_ui::bind_keys(cx);
+            views::bind_new_project_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
             cx.on_action(|_: &OpenSettings, cx| {
@@ -61,6 +65,7 @@ fn main() {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-shift-d", ToggleTheme, None),
+                KeyBinding::new("cmd-n", NewProject, None),
                 KeyBinding::new("cmd-o", OpenFolder, None),
                 KeyBinding::new("cmd-r", RunProject, None),
                 KeyBinding::new("cmd-.", StopProject, None),
@@ -79,7 +84,10 @@ fn main() {
                 },
                 Menu {
                     name: "File".into(),
-                    items: vec![MenuItem::action("Open Folder…", OpenFolder)],
+                    items: vec![
+                        MenuItem::action("New Project…", NewProject),
+                        MenuItem::action("Open Folder…", OpenFolder),
+                    ],
                 },
                 Menu {
                     name: "View".into(),

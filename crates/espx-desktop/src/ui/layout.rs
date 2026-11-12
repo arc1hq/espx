@@ -199,6 +199,84 @@ impl RenderOnce for Banner {
 }
 
 #[derive(IntoElement)]
+pub struct Callout {
+    severity: Severity,
+    title: SharedString,
+    detail: Option<SharedString>,
+    leading: Option<AnyElement>,
+    end_slot: Option<AnyElement>,
+}
+
+impl Callout {
+    pub fn new(severity: Severity, title: impl Into<SharedString>) -> Callout {
+        Callout {
+            severity,
+            title: title.into(),
+            detail: None,
+            leading: None,
+            end_slot: None,
+        }
+    }
+
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Callout {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    #[must_use]
+    pub fn leading(mut self, leading: impl IntoElement) -> Callout {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn end_slot(mut self, end: impl IntoElement) -> Callout {
+        self.end_slot = Some(end.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for Callout {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tone = self.severity.color().color(cx);
+        let leading = self.leading.unwrap_or_else(|| {
+            Icon::new(self.severity.icon())
+                .size(IconSize::Small)
+                .color(self.severity.color())
+                .into_any_element()
+        });
+        h_flex()
+            .items_start()
+            .gap(Spacing::Medium.px())
+            .px(Spacing::Large.px())
+            .py(Spacing::Medium.px())
+            .rounded(px(6.))
+            .border_1()
+            .border_color(tone.opacity(0.25))
+            .bg(self.severity.background(cx))
+            .child(div().flex_none().pt(px(3.)).child(leading))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(Label::new(self.title).size(LabelSize::Small))
+                    .when_some(self.detail, |column, detail| {
+                        column.child(
+                            Label::new(detail)
+                                .mono()
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted)
+                                .truncate(),
+                        )
+                    }),
+            )
+            .children(self.end_slot.map(|end| div().flex_none().child(end)))
+    }
+}
+
+#[derive(IntoElement)]
 pub struct EmptyState {
     icon: IconName,
     title: SharedString,

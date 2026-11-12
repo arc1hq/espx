@@ -1,6 +1,6 @@
 use super::output::{self, LevelFilter};
 use super::{dispatch, navigate, on_store, Page, RunProject};
-use crate::live::{Opened, ProjectId};
+use crate::live::{uptime, Opened, ProjectId};
 use crate::session::{Phase, RunSession};
 use crate::store::Store;
 use crate::ui::prelude::*;
@@ -374,11 +374,6 @@ fn blank_output(cx: &App) -> AnyElement {
                 ),
         )
         .into_any_element()
-}
-
-fn uptime(ms: u64) -> String {
-    let seconds = ms / 1000;
-    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 fn board_line(opened: &Opened, store: &Store) -> String {

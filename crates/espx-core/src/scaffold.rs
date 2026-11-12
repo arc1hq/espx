@@ -36,16 +36,93 @@ pub fn resolve(chip: Option<&str>, board: Option<&str>) -> Result<Target, Error>
     Ok(Target { chip, board })
 }
 
+pub const NAME_LIMIT: usize = 64;
+
+const KEYWORDS: &[&str] = &[
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "self", "Self", "static", "struct", "super", "trait", "true", "try", "type",
+    "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
+
+const BUILT_IN: &[&str] = &["alloc", "core", "proc_macro", "proc-macro", "std", "test"];
+
+const CARGO_DIRS: &[&str] = &["build", "deps", "examples", "incremental"];
+
+const WINDOWS_DEVICES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+fn name_problem(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("it is empty")
+    } else if name.len() > NAME_LIMIT {
+        Some("keep it to 64 characters")
+    } else if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        Some("use only ASCII letters, digits, `-` and `_`")
+    } else if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        Some("start it with a letter")
+    } else if KEYWORDS.contains(&name) {
+        Some("it is a Rust keyword")
+    } else if BUILT_IN.contains(&name) {
+        Some("it is the name of a crate built into Rust")
+    } else if CARGO_DIRS.contains(&name) {
+        Some("cargo uses it for its own build folders")
+    } else if WINDOWS_DEVICES.contains(&name.to_ascii_lowercase().as_str()) {
+        Some("it is a reserved device name on Windows")
+    } else {
+        None
+    }
+}
+
+pub fn check_name(name: &str) -> Result<(), Error> {
+    match name_problem(name) {
+        Some(reason) => Err(Error::BadProjectName {
+            name: name.to_string(),
+            reason,
+        }),
+        None => Ok(()),
+    }
+}
+
+pub fn check_location(dir: &Path, name: &str) -> Result<(), Error> {
+    if dir.exists() && !dir.is_dir() {
+        return Err(Error::NotADirectory(dir.display().to_string()));
+    }
+    let project = dir.join(name);
+    if project.exists() {
+        return Err(Error::ProjectExists(project.display().to_string()));
+    }
+    Ok(())
+}
+
 pub fn create(target: Target, new: &NewProject, sink: Sink) -> Result<PathBuf, Error> {
-    tools::generate_project(
+    check_name(new.name)?;
+    check_location(new.dir, new.name)?;
+    std::fs::create_dir_all(new.dir).map_err(|source| Error::WriteFailed {
+        path: new.dir.display().to_string(),
+        source,
+    })?;
+    let project = new.dir.join(new.name);
+    let generated = tools::generate_project(
         target.chip.id,
         new.name,
         new.dir,
         new.options,
         new.interactive,
         sink,
-    )?;
-    let project = new.dir.join(new.name);
+    );
+    if let Err(error) = generated {
+        if project.exists() {
+            std::fs::remove_dir_all(&project).ok();
+        }
+        return Err(error);
+    }
     if let Some(id) = new.board_id {
         write(
             &ProjectConfig::path(&project),
@@ -122,6 +199,86 @@ fn readme(name: &str, chip: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_what_cargo_and_esp_generate_accept() {
+        for good in ["blinky", "My-App", "ok_name", "c6", "a"] {
+            assert_eq!(name_problem(good), None, "{good}");
+        }
+        assert_eq!(name_problem(""), Some("it is empty"));
+        assert_eq!(name_problem(&"a".repeat(NAME_LIMIT)), None);
+        assert_eq!(
+            name_problem(&"a".repeat(NAME_LIMIT + 1)),
+            Some("keep it to 64 characters")
+        );
+        for bad in ["a b", "héllo", "dots.in.name", "slash/name"] {
+            assert_eq!(
+                name_problem(bad),
+                Some("use only ASCII letters, digits, `-` and `_`"),
+                "{bad}"
+            );
+        }
+        assert_eq!(name_problem("1abc"), Some("start it with a letter"));
+        assert_eq!(name_problem("_hidden"), Some("start it with a letter"));
+        assert_eq!(name_problem("fn"), Some("it is a Rust keyword"));
+        assert_eq!(name_problem("Self"), Some("it is a Rust keyword"));
+        assert_eq!(
+            name_problem("test"),
+            Some("it is the name of a crate built into Rust")
+        );
+        assert_eq!(
+            name_problem("deps"),
+            Some("cargo uses it for its own build folders")
+        );
+        assert_eq!(
+            name_problem("CON"),
+            Some("it is a reserved device name on Windows")
+        );
+        let message = check_name("fn").unwrap_err().to_string();
+        assert!(message.starts_with("`fn` cannot be a project name"));
+        assert!(message.ends_with("Pick another name."));
+    }
+
+    #[test]
+    fn a_location_is_a_folder_that_does_not_hold_the_project_yet() {
+        let root = std::env::temp_dir().join(format!("espx-scaffold-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        assert!(check_location(&root.join("not-yet"), "blinky").is_ok());
+        std::fs::create_dir_all(root.join("taken")).unwrap();
+        assert!(check_location(&root, "blinky").is_ok());
+        assert!(matches!(
+            check_location(&root, "taken"),
+            Err(Error::ProjectExists(path)) if path.ends_with("taken")
+        ));
+        std::fs::write(root.join("file"), "").unwrap();
+        assert!(matches!(
+            check_location(&root.join("file"), "blinky"),
+            Err(Error::NotADirectory(_))
+        ));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn create_refuses_a_bad_name_before_running_anything() {
+        let root = std::env::temp_dir().join(format!("espx-scaffold-bad-{}", std::process::id()));
+        let target = Target {
+            chip: crate::chips::find("esp32c6").unwrap(),
+            board: None,
+        };
+        let new = NewProject {
+            name: "1abc",
+            dir: &root,
+            port: None,
+            board_id: None,
+            options: &[],
+            interactive: false,
+        };
+        assert!(matches!(
+            create(target, &new, Sink::Lines(&mut |_| {})),
+            Err(Error::BadProjectName { .. })
+        ));
+        assert!(!root.exists());
+    }
 
     #[test]
     fn ports_file_is_what_espflash_reads() {
