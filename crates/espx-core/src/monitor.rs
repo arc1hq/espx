@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods)]
+
 use crate::error::Error;
 use crate::event::{Event, Stamped};
 use serialport::SerialPort;

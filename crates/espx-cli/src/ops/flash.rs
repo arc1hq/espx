@@ -1,6 +1,6 @@
 use super::build::sink;
 use super::monitor;
-use crate::output::{emit, ok, step, tool_line};
+use crate::output::{self, emit, ok, step, tool_line};
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Project};
 use espx_core::config::ProjectConfig;
@@ -9,7 +9,6 @@ use espx_core::event::Event;
 use espx_core::hub::{FlashOptions, Hub};
 use espx_core::paths::resolve_dir;
 use espx_core::watch::{self, Watch};
-use std::io::IsTerminal;
 use std::sync::Arc;
 
 pub fn run(
@@ -21,7 +20,7 @@ pub fn run(
     json: bool,
     extra: &[String],
 ) -> Result<(), Error> {
-    let terminal = std::io::stdin().is_terminal();
+    let terminal = output::stdin_is_terminal();
     if interactive && !terminal {
         return Err(Error::NotATty("espx flash -i"));
     }

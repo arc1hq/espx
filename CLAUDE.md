@@ -2,6 +2,8 @@
 
 Guidance for working in this repository.
 
+@AGENTS.md
+
 ## What this is
 
 `espx` is a toolkit for bare-metal Rust (esp-hal) on ESP32 chips. It is
@@ -29,6 +31,9 @@ Current work is planned in `ROADMAP.md`: the decisions, the four
 workstreams and the files each owns. Anything that touches the attached board
 runs under `scripts/with-board`, which serializes access across worktrees.
 
+The rules below that a machine can check are checked; see "Enforcement" under
+Conventions. `scripts/check` must pass before you hand work back.
+
 ## Commands
 
 ```sh
@@ -37,6 +42,7 @@ cargo test --workspace                                  # every crate, all hardw
 cargo clippy --workspace --all-targets -- -D warnings   # keep this clean
 cargo fmt --all
 cargo run -- <args>                                     # the CLI, e.g. cargo run -- devices
+scripts/check                                           # fmt --check, clippy -D warnings, test: the gate
 
 # with a board attached (see tests/e2e.rs):
 ESPX_E2E_PORT=/dev/cu.usbmodem101 ESPX_E2E_CHIP=esp32c6 \
@@ -72,6 +78,12 @@ something from `crates/espx-cli`, that thing belongs in the core.
 ```
 Cargo.toml             workspace: members = crates/*, default-members = espx-cli,
                        [workspace.package] version, [workspace.dependencies], lints
+rust-toolchain.toml    the pinned Rust (and so clippy) every agent builds with
+clippy.toml            disallowed-methods: which module may spawn, open ports, read stdin
+scripts/check          the gate: fmt, clippy, tests; run by the hooks below
+.githooks/pre-push     runs scripts/check (core.hooksPath, set by the SessionStart hook)
+.claude/settings.json  agent hooks: format.sh, guard.sh, stop.sh in .claude/hooks/
+AGENTS.md              the rules no linter can check, for every coding agent
 crates/espx-core/
   src/
     lib.rs         pub mod for each module below, pub use error::Error
@@ -113,6 +125,10 @@ crates/espx-core/
     setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork
     uninstall.rs   Item, Inventory, remove with typed Progress
     shell.rs       the `eval "$(espx env)"` rc line: find, add, remove
+  tests/
+    tidy.rs        the repository's rules as tests: no comments, tool flags in their
+                   modules, workspace inheritance, the dependency list, tokio only in
+                   espx-mcp, every file in this layout, every command in the README
 crates/espx-mcp/
   src/
     lib.rs         run(): a tokio runtime serving Espx over stdio
@@ -188,9 +204,10 @@ server.
   `uninstall::Progress`, `Event`) instead of printing. The CLI turns each
   value into a line; a UI renders the same values its own way.
 - Domain modules return data and never print.
-- `output.rs` is the only module that writes to stdout/stderr, apart from
-  `main.rs`'s final `error:` line. If you need new
-  output, add a function there.
+- `output.rs` is the only module that writes to stdout/stderr or touches
+  stdin, including `main`'s final `error:` line (`output::error`) and the
+  terminal checks (`output::stdin_is_terminal`). If you need new output, add
+  a function there.
 - `exec.rs` is the only module that spawns processes, `monitor.rs` the only
   one that opens a serial port and `board.rs` the only one that enumerates
   them (decision 2 in ROADMAP: a Windows port stays inside these and `hub/`).
@@ -200,7 +217,8 @@ server.
   line by line through one channel and calls back on the caller's thread.
 - Every external tool has exactly one module that knows its flags: `cargo.rs`
   for cargo and `cargo espflash`, `espflash.rs` for espflash, `rustup.rs` for
-  rustup, `tools.rs` for esp-generate and espup.
+  rustup, `tools.rs` for esp-generate and espup, `fetch.rs` for curl and tar,
+  `update.rs` for espx's own update child (`FLAG_OWNERS` in `tests/tidy.rs`).
 - Types live next to the module that owns them. `Chip` in `chips.rs`,
   `Project` in `cargo.rs`, `BoardInfo` and `Port` in `espflash.rs`, `Tool` in
   `tools.rs`, `Artifact` in `fetch.rs`, `Check` and `Status` in `doctor.rs`,
@@ -238,14 +256,60 @@ file, under Conventions or Gotchas, not next to the code. If a line is unclear
 without a comment, rename or restructure it instead.
 
 **Lints.** `[workspace.lints.clippy]` in the root `Cargo.toml` denies `all`
-and warns on `pedantic`; both crates inherit it and the check runs with
+and warns on `pedantic`; every crate inherits it and the check runs with
 `-D warnings`, so pedantic findings fail it. The allow list is
 `cast_precision_loss` (the human-readable size formatter), `doc_markdown` (it
 would put backticks in `--help` text), and `missing_errors_doc`,
 `missing_panics_doc` and `must_use_candidate`, which fire on every public
 function of a library crate and would demand the doc comments this codebase
 does not write. Add to the list only when a lint is noise across the
-codebase, not to silence one site.
+codebase, not to silence one site. On top of that, these restriction lints
+are denied: `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`,
+`dbg_macro`, `exit`, `print_stdout`, `print_stderr` and `allow_attributes`,
+plus `unsafe_code = "forbid"`. `clippy.toml` lets tests unwrap, expect, panic
+and print (`allow-*-in-tests`), which covers `#[cfg(test)]` modules; the
+integration test files under `tests/` carry a crate-level `#![expect(..)]`
+instead. Production code returns an `Error`. An exception is
+`#[expect(lint)]`, never `#[allow]`: an expectation that stops firing is
+itself a warning, so stale exceptions cannot pile up. The deliberate ones are
+module-level: `#![expect(clippy::disallowed_methods)]` in `exec.rs`,
+`monitor.rs` and `board.rs`, and the print lints plus stdin in `output.rs`.
+
+**Enforcement.** Rules in this file are requests; the ones a machine can
+check are checked, in three places that agree:
+
+- `clippy.toml` `disallowed-methods` turns the layering into errors:
+  `std::process::Command::new` outside `exec.rs`, `serialport::new` outside
+  `monitor.rs`, `serialport::available_ports` outside `board.rs`,
+  `std::io::stdin` outside `output.rs`, and `std::process::exit` anywhere.
+  Each entry's `reason` says where the call belongs, so the error message is
+  the fix.
+- `crates/espx-core/tests/tidy.rs` runs with `cargo test` and checks what no
+  linter knows: no comments (a small lexer, so `"//"` in a string is fine),
+  `--flag` literals only in the modules in `FLAG_OWNERS`, every crate taking
+  `version`, `edition`, `license`, `lints` and each dependency from the
+  workspace, `[workspace.dependencies]` equal to `DEPENDENCIES` (a new crate
+  is a decision: change that list and the dependency list in Gotchas in the
+  same commit), `tokio` and `rmcp` only in `espx-mcp`, every `.rs` file named
+  in the Layout above, and every `Command` variant with a row in the
+  README's command table.
+- Hooks run the gate so nobody has to remember it. `.claude/settings.json`
+  formats each `.rs` file after an agent edits it (`format.sh`); refuses
+  edits to `schema/espx.json` and `Cargo.lock`, git commands that skip the
+  hooks, and a lockfile-wide `cargo update` (`guard.sh`); and on Stop runs
+  `scripts/check` when Rust, manifests or these docs changed since `main`,
+  sending the agent back with the output when it fails (`stop.sh`; a passing
+  state is remembered in `.git/espx-check-passed`, and a second Stop in a
+  row is let through so it cannot loop). The SessionStart hook sets
+  `core.hooksPath` to `.githooks`, whose `pre-push` runs `scripts/check` for
+  every agent and every human; there is no CI, by decision, so this is the
+  last gate. `rust-toolchain.toml` pins the toolchain so every machine runs
+  the same lints.
+
+When a check fails, fix the code, not the check. `main` is always clean, so
+a failure is never pre-existing. Loosening a rule (a new `FLAG_OWNERS`
+entry, a new dependency, a new `#[expect]`) is a change to discuss with the
+maintainer, not a way to get green.
 
 **Errors.** One `Error` enum in `error.rs`, all variants carrying a message
 that tells the user what to do next (`"Run \`espx setup\`"`). Add a variant
@@ -607,7 +671,10 @@ server's lifetime, built with `Hub::with_backend(replay::Recordings)`, a
 `Backend` that is `hub::System` plus recordings: `monitor_start {replay}`
 registers a `monitor --record` file as the port `replay:<path>`, whose
 `Link` plays the file's `bytes` with their gaps (capped at 1 s), restarts on
-`reset` and swallows writes. The hub re-decodes those bytes like a live
+`reset` and swallows writes. Like a real port with the reader's 100 ms
+timeout, it waits out a gap shorter than that and reports `TimedOut` only for
+a longer one: a spurious idle tick flushes a partial line and resets
+`backtrace::Tracker` mid-block, which once made the panic replay test flaky. The hub re-decodes those bytes like a live
 port, which is how the tests drive monitor, write and reset without a
 board; a replay port is never policy-checked and cannot be flashed. Boards
 are `BoardId`s from `config::resolve_board` (`tools::key`), so a project's

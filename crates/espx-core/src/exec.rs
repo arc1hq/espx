@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods)]
+
 use crate::error::Error;
 use std::collections::HashMap;
 use std::ffi::OsStr;

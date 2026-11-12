@@ -10,7 +10,6 @@ use espx_core::monitor;
 use espx_core::paths::resolve_dir;
 use espx_core::tools::{self, Tool};
 use espx_core::watch::{self, Watch};
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,7 +29,7 @@ pub fn run(args: &Args) -> Result<(), Error> {
     let project = Project::open(&dir).ok();
     let target = config::resolve_board(Some(&dir), args.port)?;
     let flagged = args.json || args.watch.active() || args.record.is_some() || args.input;
-    let terminal = std::io::stdin().is_terminal();
+    let terminal = output::stdin_is_terminal();
     if flagged || (!terminal && args.extra.is_empty()) {
         if !args.extra.is_empty() {
             return Err(Error::MonitorExtraArgs);

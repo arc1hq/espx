@@ -4,7 +4,6 @@ mod output;
 
 use clap::Parser;
 use cli::{BoardsAction, Cli, Command};
-use colored::Colorize;
 use espx_core::uninstall;
 use espx_core::watch::Watch;
 use espx_core::Error;
@@ -27,11 +26,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(Error::Interrupted) => ExitCode::from(130),
         Err(e @ Error::Timeout { .. }) => {
-            eprintln!("{} {e}", "error:".red().bold());
+            output::error(&e);
             ExitCode::from(124)
         }
         Err(e) => {
-            eprintln!("{} {e}", "error:".red().bold());
+            output::error(&e);
             ExitCode::FAILURE
         }
     }

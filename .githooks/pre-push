@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+root=$(git rev-parse --show-toplevel)
+if ! "$root/scripts/check"; then
+  echo "pre-push: scripts/check failed; fix it before pushing" >&2
+  exit 1
+fi

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods)]
+
 use crate::error::Error;
 use crate::espflash::{self, Port, Usb};
 use crate::event::Event;

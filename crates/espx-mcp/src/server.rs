@@ -106,7 +106,6 @@ impl Espx {
             let peer = context.peer.clone();
             tokio::spawn(async move {
                 while let Some(progress) = rx.recv().await {
-                    #[allow(clippy::cast_precision_loss)]
                     let mut param =
                         ProgressNotificationParam::new(token.clone(), progress.step as f64)
                             .with_message(progress.message);

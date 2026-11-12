@@ -1,6 +1,6 @@
 use super::build::sink;
 use super::monitor;
-use crate::output::{step, tool_line};
+use crate::output::{self, step, tool_line};
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Project};
 use espx_core::config::ProjectConfig;
@@ -8,7 +8,6 @@ use espx_core::error::Error;
 use espx_core::hub::{FlashOptions, Hub};
 use espx_core::paths::resolve_dir;
 use espx_core::watch::{self, Watch};
-use std::io::IsTerminal;
 use std::sync::Arc;
 
 pub fn run(
@@ -24,7 +23,7 @@ pub fn run(
     if extra.is_empty() {
         super::build::checked(&project, json, extra)?;
     }
-    if !json && !watch.active() && std::io::stdin().is_terminal() {
+    if !json && !watch.active() && output::stdin_is_terminal() {
         step(&format!(
             "building, flashing and monitoring {} on {} (Ctrl+R resets, Ctrl+C exits)",
             project.describe(),

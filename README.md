@@ -75,7 +75,11 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx erase [--port P]` | `espflash erase-flash` |
 | `espx clean [--dir .]` | `cargo clean` |
 | `espx devices [--all] [--probe] [--watch] [--json]` | the serial ports with a dev board on them, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge), the USB serial number and any name from `espx boards name`; `--probe` adds `espflash board-info` per port, which resets each board; `--watch` keeps running and prints `attached`/`detached` as boards come and go |
+| `espx boards [--json]` | the board catalog: id, chip and name of each supported dev board |
 | `espx boards name <id-or-port> <name>` | name a physical board in `~/.espx/boards.toml` |
+| `espx board <id> [--json]` | one catalog board: its LED, BOOT button and UART pins, USB ids and documentation link |
+| `espx deps [--dir .] [--json]` | the esp-hal crate family versions resolved in the project's `Cargo.lock` |
+| `espx examples [<name>] [--dir .]` | the esp-hal examples for the project's chip from its exact esp-hal release (fetched once, then cached): the list, or one example's source |
 | `espx context [--dir .] [--board B] [--json]` | what an agent needs to write firmware here: chip, board pins, bound board, esp-hal version and features, matching examples, attached boards. The same text `espx new` writes to `AGENTS.md` |
 | `espx mcp` | the Model Context Protocol server for AI agents, on stdio (see [AI agents over MCP](#ai-agents-over-mcp)) |
 | `espx mcp install --client claude-code\|claude-desktop\|cursor\|codex\|vscode [--print]` | add espx to an MCP client: prints the `claude mcp add` / `codex mcp add` command, or writes the client's config file |

@@ -281,6 +281,13 @@ mod tests {
         dir
     }
 
+    fn tar(archive: &Path, dir: &Path, name: &str) {
+        let archive = archive.to_str().unwrap();
+        let dir = dir.to_str().unwrap();
+        let output = exec::capture("tar", &["-czf", archive, "-C", dir, name], None, None).unwrap();
+        assert!(output.status.success());
+    }
+
     #[test]
     fn source_cache_is_published_after_extraction_and_reused_offline() {
         let root = scratch("source-cache");
@@ -288,15 +295,7 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("hello.rs"), "fn main() {}\n").unwrap();
         let archive = root.join("source.tar.gz");
-        assert!(std::process::Command::new("tar")
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&root)
-            .arg("tag")
-            .status()
-            .unwrap()
-            .success());
+        tar(&archive, &root, "tag");
         let url = format!("file://{}", archive.display());
         let dest = root.join("cache/esp-hal-v1.1.0");
         assert_eq!(source_archive(&url, &dest).unwrap(), dest);
@@ -329,15 +328,7 @@ mod tests {
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("espflash"), b"#!/bin/sh\n").unwrap();
         let archive = dir.join("espflash.tar.gz");
-        let status = std::process::Command::new("tar")
-            .args(["-czf"])
-            .arg(&archive)
-            .arg("-C")
-            .arg(&src)
-            .arg("espflash")
-            .status()
-            .unwrap();
-        assert!(status.success());
+        tar(&archive, &src, "espflash");
 
         let out = dir.join("out");
         fs::create_dir_all(&out).unwrap();

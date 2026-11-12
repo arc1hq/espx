@@ -1,0 +1,12 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "exec.rs is the only module that spawns processes; call exec::capture, exec::run or exec::spawn_detached" },
+  { path = "serialport::new", reason = "monitor.rs is the only module that opens a serial port; use monitor::Link or the hub" },
+  { path = "serialport::available_ports", reason = "board.rs is the only module that enumerates ports; use board::ports" },
+  { path = "std::io::stdin", reason = "output.rs is the only module that reads stdin or checks it for a terminal; use output::confirm, output::forward_stdin or output::stdin_is_terminal" },
+  { path = "std::process::exit", reason = "return an Error; main maps it to the exit code" },
+]

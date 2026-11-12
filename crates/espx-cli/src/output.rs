@@ -1,9 +1,12 @@
+#![expect(clippy::print_stdout, clippy::print_stderr, clippy::disallowed_methods)]
+
 use colored::Colorize;
 use espx_core::audit::{self, Outcome};
 use espx_core::boot::BootReason;
 use espx_core::chips::Chip;
 use espx_core::config::{self, Named, Names};
 use espx_core::doctor::{Check, Status};
+use espx_core::error::Error;
 use espx_core::espflash::{BoardInfo, Device, Port, Usb};
 use espx_core::event::{Event, Frame, Level};
 use espx_core::size::Size;
@@ -161,6 +164,15 @@ fn print_frames(frames: &[Frame]) {
         );
         println!("      at {}", at.dimmed());
     }
+}
+
+pub fn error(error: &Error) {
+    eprintln!("{} {error}", "error:".red().bold());
+}
+
+pub fn stdin_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
 }
 
 pub fn tool_line(text: &str) {

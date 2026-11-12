@@ -1,9 +1,8 @@
-use crate::output::{ok, step};
+use crate::output::{self, ok, step};
 use espx_core::error::Error;
 use espx_core::exec::Sink;
 use espx_core::paths::resolve_dir;
 use espx_core::scaffold::{self, NewProject};
-use std::io::IsTerminal;
 
 #[derive(Clone, Copy)]
 pub struct Args<'a> {
@@ -28,7 +27,7 @@ pub fn run(args: &Args) -> Result<(), Error> {
         options,
         interactive,
     } = *args;
-    if interactive && !std::io::stdin().is_terminal() {
+    if interactive && !output::stdin_is_terminal() {
         return Err(Error::NotATty("espx new -i"));
     }
     let target = scaffold::resolve(chip, board)?;

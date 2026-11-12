@@ -1,11 +1,10 @@
-use crate::output::{confirm, ok, step, warn};
+use crate::output::{self, confirm, ok, step, warn};
 use espx_core::error::Error;
 use espx_core::shell::SHELL_LINE;
 use espx_core::uninstall::{self, Inventory, Item, Progress};
-use std::io::IsTerminal;
 
 pub fn run(selected: &[Item], interactive: bool) -> Result<(), Error> {
-    if interactive && !std::io::stdin().is_terminal() {
+    if interactive && !output::stdin_is_terminal() {
         return Err(Error::NotATty("espx uninstall -i"));
     }
     if !interactive && selected.is_empty() {
