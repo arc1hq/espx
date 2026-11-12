@@ -1,20 +1,21 @@
 use super::{dispatch, navigate, OpenFolder, Page};
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, Indicator, Label, LabelSize,
 };
-use gpui::{Entity, WindowControlArea};
+use gpui::{Entity, Pixels, WindowControlArea};
 
 #[derive(IntoElement)]
 pub struct Sidebar {
     store: Entity<Store>,
     page: Page,
+    width: Pixels,
 }
 
 impl Sidebar {
-    pub fn new(store: Entity<Store>, page: Page) -> Sidebar {
-        Sidebar { store, page }
+    pub fn new(store: Entity<Store>, page: Page, width: Pixels) -> Sidebar {
+        Sidebar { store, page, width }
     }
 }
 
@@ -95,7 +96,7 @@ fn board_items(store: &Store, page: &Page) -> Vec<AnyElement> {
     let shown = match page {
         Page::Board(Some(id)) => store.live.board(id).map(|board| board.id.clone()),
         Page::Board(None) => store.live.boards.first().map(|board| board.id.clone()),
-        Page::Home | Page::Toolchain | Page::Agents | Page::Project(_) | Page::Gallery => None,
+        Page::Home | Page::Toolchain | Page::Agents | Page::Project(_) => None,
     };
     if store.live.boards.is_empty() {
         vec![item(
@@ -137,7 +138,7 @@ impl RenderOnce for Sidebar {
         let boards = board_items(store, page);
         let agent = store.live.activity.last().map(|entry| entry.client.clone());
         v_flex()
-            .w(cx.settings().layout.sidebar_width.width())
+            .w(self.width)
             .flex_none()
             .pt(px(42.))
             .pb(Spacing::Medium.px())

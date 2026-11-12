@@ -2,14 +2,14 @@ use super::{dispatch, ConnectClient, DisconnectClient};
 use crate::connections::{Applied, Connection, Connections, Work};
 use crate::live::{self, Opened};
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{
-    Banner, Button, ButtonSize, ButtonStyle, CopyField, Headline, Label, LabelSize, List, ListItem,
-    Page, Section, Tag,
-};
 use espx_core::audit::{Entry, Outcome};
 use espx_core::clients::{Change, Server};
 use espx_core::config::AgentPolicy;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
+    Banner, Button, ButtonSize, ButtonStyle, CopyField, Headline, Label, LabelSize, List, ListItem,
+    Page, Section, Tag,
+};
 use gpui::Entity;
 use std::path::Path;
 

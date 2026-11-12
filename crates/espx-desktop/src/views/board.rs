@@ -3,13 +3,13 @@ use super::{dispatch, navigate, ConfirmErase, Page, ResetBoard};
 use crate::live::{ago, uptime, Board, Opened};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::store::{BoardTask, Store};
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_core::config::Action;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Button, ButtonSize, ButtonStyle, Details, EmptyState, Headline, Icon, IconName, IconSize,
     Indicator, InputEvent, InputField, KeyHint, Label, LabelSize, List, ListItem,
     Page as PageLayout, Section, StatusStrip, Tab, TabBar, Tag, TextInput,
 };
-use espx_core::config::Action;
 use gpui::{actions, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Task};
 
 actions!(board, [CancelRename]);

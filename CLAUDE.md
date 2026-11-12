@@ -71,7 +71,8 @@ all behavior; each interface is a thin crate on top of it.
 crates/espx-core      library: every behavior, as data; never prints, never reads stdin
 crates/espx-mcp       library: the MCP server (`espx mcp`) for AI agents, an interface over the core
 crates/espx-cli       binary `espx`: clap, terminal prompts, every line of output
-crates/espx-desktop   binary `espx-desktop`: the gpui desktop app, an interface over the core
+crates/espx-desktop   binary `espx-desktop`: the gpui desktop app, an interface over the core;
+                      its library is the design system, its `gallery` example shows it
 ```
 
 The desktop app is an interface crate beside `espx-cli`, depending on
@@ -154,6 +155,8 @@ crates/espx-mcp/
     resources.rs   espx:// resources and the three prompts
 crates/espx-desktop/
   src/
+    lib.rs         the design system as the package's library: fuzzy, settings, theme, ui;
+                   the app binary and the gallery example use it as `espx_desktop`
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
                    ToggleTheme, OpenSettings), key bindings (Cmd-Q, Cmd-N, Cmd-O, Cmd-B,
                    Cmd-Shift-D, Cmd-,, Cmd-K and Cmd-Shift-P, Escape in the `Workspace` context),
@@ -282,8 +285,10 @@ crates/espx-desktop/
                    the agent.log activity; connection_tag and connection_action
       project.rs   ProjectView (an entity: tab, its OutputView): the status strip and the
                    Output, Problems and Details tabs
-      gallery.rs   GalleryView: every ui component and theme colour, with a live TextInput
-                   and a live chip Picker (View > Component Gallery)
+  examples/
+    gallery.rs     the component gallery, Zed's storybook: GalleryView (every ui component
+                   and theme colour, a live TextInput and chip Picker) in its own window;
+                   `cargo run -p espx-desktop --example gallery`, never part of the app
 crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -326,7 +331,7 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → settings_ui → views → (store, creation, ui, fuzzy) → (session, monitor, live, state, connections, theme) → (console, stream) → settings   (gpui; over the core like the CLI)
+espx-desktop: main → settings_ui → views → (store, creation) → (session, monitor, live, state, connections) → (console, stream) → lib: ui → (fuzzy, theme) → settings   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
@@ -1211,7 +1216,7 @@ hundred bytes and two writes in flight would race on the staging file.
 Parsing never fails the app: the file is read as a `toml::Table`, every key
 is checked against the serialized defaults, an unknown key is
 `Problem::UnknownKey` and an invalid value (wrong type, `output.max_lines`
-outside 100..=20000, a zero baud) is `Problem::InvalidValue` that keeps the
+outside 100..=20000, `layout.sidebar_width` outside 160..=400, a zero baud) is `Problem::InvalidValue` that keeps the
 default for that key only; the settings window shows each as a banner.
 Saving overlays the known values onto the table that was read, so keys a
 later version wrote survive. A file that is not TOML at all
@@ -1224,7 +1229,7 @@ toggle stay in step); `Workspace` and `SettingsWindow` call
 rems scales; `Icon` stops spinning under `reduce_motion`; the workspace
 reads `layout` for the sidebar side (the crumb bar keeps its 80 px
 traffic-light padding whenever the sidebar is not on the left), its width
-and the status bar; the get-started guide's Hide writes
+(`layout.sidebar_width`, see Resizing the sidebar) and the status bar; the get-started guide's Hide writes
 `layout.get_started`; `RunSession` reads `output.max_lines` when it applies
 updates and takes `RunOptions` (`clear_on_run`, `boards.monitor_baud` for
 `hub.share`) from the store, and so does `BoardMonitor`; `OutputView` follows
@@ -1277,8 +1282,13 @@ booleans become an enum (`ButtonWidth`, `LabelFont`). Text and icon colours
 are a semantic `ui::Color` (`Muted`, `Placeholder`, `Error`, `Chrome`, ..),
 resolved against the active theme when the component renders; layout code
 that needs a raw token reads `cx.theme().colors()` or `.status()`. A new
-component goes in the `ui/` file of its kind and onto the gallery page, so
-both themes can be checked in one place. A closure that must outlive the
+component goes in the `ui/` file of its kind and onto the gallery
+(`examples/gallery.rs`), so both themes can be checked in one place. The
+design system is the package's library rather than modules of the binary
+for the same reason Zed keeps `ui` in its own crate and the storybook in
+another: a component's builder methods are its API, and some are used only
+by the gallery, so as private modules of the app they would be dead code
+once the gallery left the binary. A closure that must outlive the
 render (a click handler built in a helper) captures a `WeakEntity`, not the
 `Context`: `cx.listener` called inside a helper ties the handler to the
 context's lifetime and does not compile. `h_flex()`/`v_flex()` replace
@@ -1288,7 +1298,9 @@ context's lifetime and does not compile. `h_flex()`/`v_flex()` replace
 32 px), not literals, so the app's density is tuned in one place; the
 balance is Zed's, not the full-screen mock's: 40 px crumb bar, 28 px status
 bar, 208 px sidebar, 28/26/22 px buttons, 42 px list rows, 24 px page
-padding and 18 px page titles at the default 1000×680 window. The status
+padding and 18 px page titles at the default 1000×680 window. The window
+cannot be made smaller than 720×480 (the settings window 620×400): below that
+the project page has no room for output. The status
 bar has its own `status_bar_background` and a `border_chrome` top border so
 it does not merge with the sidebar. Below 900 px of window width the status bar
 drops its faint detail text (`Parts::detail`), and its leading and trailing
@@ -1305,6 +1317,19 @@ measured before the row is laid out, and its lines run under the control.
 The Home guide keeps its descriptions short for the same reason
 (`Toolchain::missing_summary`: "Missing 2 RISC-V targets"); the full list
 is on the Toolchain page.
+
+**Resizing the sidebar.** The workspace draws a 6 px handle over the
+sidebar's inner edge (deferred, so it sits above the content, and occluding
+what is under it), Zed's dock handle. Dragging it carries a `DraggedSidebar`;
+the root's `on_drag_move` turns the pointer into a width with
+`settings::sidebar_width_for` (the smallest whole width in
+`SIDEBAR_WIDTHS`, 160 to 400 px, that reaches the pointer, never leaving the
+content less than 400 px), held in `Workspace.sidebar_resize` while the drag
+lasts, and the drop (on the handle or anywhere in the window) writes it to
+`layout.sidebar_width`, so the file is written once per drag, not per mouse
+move. A double click on the handle, or Reset in Settings > Layout, goes back
+to 208 px. The same clamp applies at render, so a sidebar never squeezes the
+content of a window made narrower after the resize.
 
 **Text input.** `ui::TextInput` is the one text field. It implements
 `EntityInputHandler` and paints its line through `TextLine`, so IME

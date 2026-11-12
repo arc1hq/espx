@@ -1,19 +1,16 @@
 mod connections;
 mod console;
 mod creation;
-mod fuzzy;
 mod live;
 mod monitor;
 mod session;
-mod settings;
 mod settings_ui;
 mod state;
 mod store;
 mod stream;
-mod theme;
-mod ui;
 mod views;
 
+use espx_desktop::{settings, theme, ui};
 use gpui::{
     point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
     TitlebarOptions, WindowBounds, WindowOptions,
@@ -21,8 +18,7 @@ use gpui::{
 use std::io::Write;
 use views::{
     CheckToolchain, Dismiss, InstallToolchain, NewProject, OpenFolder, OpenSettings, Quit,
-    RunProject, ShowGallery, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme,
-    Workspace,
+    RunProject, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -34,13 +30,29 @@ fn open(cx: &mut App) -> gpui::Result<()> {
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(14.))),
         }),
-        window_min_size: Some(size(px(640.), px(420.))),
+        window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
     };
     cx.open_window(options, |window, cx| {
         cx.new(|cx| Workspace::new(window, cx))
     })?;
     Ok(())
+}
+
+fn view_menu() -> Menu {
+    let items = vec![
+        MenuItem::action("Command Palette", ToggleCommandPalette),
+        MenuItem::separator(),
+        MenuItem::action("Toggle Sidebar", ToggleSidebar),
+        MenuItem::action("Toggle Dark Mode", ToggleTheme),
+        MenuItem::separator(),
+        MenuItem::action("Check Toolchain Again", CheckToolchain),
+        MenuItem::action("Install Toolchain", InstallToolchain),
+    ];
+    Menu {
+        name: "View".into(),
+        items,
+    }
 }
 
 fn main() {
@@ -94,19 +106,7 @@ fn main() {
                         MenuItem::action("Open Folder…", OpenFolder),
                     ],
                 },
-                Menu {
-                    name: "View".into(),
-                    items: vec![
-                        MenuItem::action("Command Palette", ToggleCommandPalette),
-                        MenuItem::separator(),
-                        MenuItem::action("Toggle Sidebar", ToggleSidebar),
-                        MenuItem::action("Toggle Dark Mode", ToggleTheme),
-                        MenuItem::separator(),
-                        MenuItem::action("Check Toolchain Again", CheckToolchain),
-                        MenuItem::action("Install Toolchain", InstallToolchain),
-                        MenuItem::action("Component Gallery", ShowGallery),
-                    ],
-                },
+                view_menu(),
             ]);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {

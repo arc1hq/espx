@@ -1,10 +1,10 @@
 use super::{dispatch, navigate, on_store, NewProject, OpenFolder, Page};
 use crate::live::{self, Opened, Setup, Toolchain};
 use crate::session::{Phase, RunSession};
-use crate::settings;
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_desktop::settings;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Card, Checklist, ChecklistItem, DropdownMenu,
     Headline, Icon, IconName, IconSize, Indicator, Label, LabelSize, MenuEntry, Page as PageLayout,
     Section, StepState,

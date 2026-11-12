@@ -1,13 +1,13 @@
 mod page_data;
 
-use crate::settings::{self, Settings, SettingsStore};
-use crate::theme::{self, UI_FONT};
-use crate::ui::prelude::*;
-use crate::ui::{
+use crate::views::{OpenSettings, Workspace};
+use espx_desktop::settings::{self, Settings, SettingsStore};
+use espx_desktop::theme::{self, UI_FONT};
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, EmptyState, Headline, IconName,
     InputEvent, InputField, Label, LabelSize, Select, SettingGroup, SettingRow, Switch, TextInput,
 };
-use crate::views::{OpenSettings, Workspace};
 use gpui::{
     actions, point, size, Action, Bounds, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
     Pixels, ScrollHandle, Subscription, TitlebarOptions, WindowBounds, WindowControlArea,

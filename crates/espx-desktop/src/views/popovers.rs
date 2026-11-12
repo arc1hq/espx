@@ -4,13 +4,13 @@ use super::{
 };
 use crate::live::{self, Setup};
 use crate::store::{BoardTask, Store};
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_core::audit::Outcome;
+use espx_core::doctor::Status;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Button, ButtonSize, ButtonStyle, Icon, IconName, IconSize, Indicator, KeyHint, Label,
     LabelSize, Popover, Tag,
 };
-use espx_core::audit::Outcome;
-use espx_core::doctor::Status;
 use gpui::Entity;
 
 fn value(text: impl Into<SharedString>) -> Label {

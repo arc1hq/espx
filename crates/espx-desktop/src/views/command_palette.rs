@@ -1,14 +1,14 @@
 use super::{
     CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate, NewProject,
     OpenFolder, OpenMonitor, OpenSettings, Page, PopoverKind, Quit, ResetBoard, RunProject,
-    ShowGallery, StopProject, TogglePopover, ToggleSidebar, ToggleTheme,
+    StopProject, TogglePopover, ToggleSidebar, ToggleTheme,
 };
-use crate::fuzzy;
 use crate::live::Setup;
 use crate::session::Phase;
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{HighlightedLabel, KeyHint, Picker, PickerDelegate};
+use espx_desktop::fuzzy;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{HighlightedLabel, KeyHint, Picker, PickerDelegate};
 use gpui::{
     Action, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, Subscription,
 };
@@ -65,9 +65,6 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
         if *page != target {
             commands.push(Command::new(label, Navigate { page: target }));
         }
-    }
-    if *page != Page::Gallery {
-        commands.push(Command::new("Go to component gallery", ShowGallery));
     }
     for opened in &store.projects {
         if current != Some(opened.id) {

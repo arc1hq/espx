@@ -1,9 +1,10 @@
-use crate::settings::{
-    Settings, SettingsStore, SidebarPosition, SidebarWidth, ThemeMode, ToastDuration, UiFontSize,
-};
 use crate::views::{CheckToolchain, Navigate, Page};
 use espx_core::paths;
 use espx_core::update;
+use espx_desktop::settings::{
+    self, Settings, SettingsStore, SidebarPosition, ThemeMode, ToastDuration, UiFontSize,
+    DEFAULT_SIDEBAR_WIDTH,
+};
 use gpui::{App, SharedString, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -188,13 +189,10 @@ fn sidebar_label(position: SidebarPosition) -> String {
     .to_string()
 }
 
-fn width_label(width: SidebarWidth) -> String {
-    match width {
-        SidebarWidth::Narrow => "Narrow",
-        SidebarWidth::Default => "Default",
-        SidebarWidth::Wide => "Wide",
-    }
-    .to_string()
+fn reset_sidebar_width(_: &mut Window, cx: &mut App) {
+    settings::update(cx, |settings| {
+        settings.layout.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+    });
 }
 
 fn duration_label(duration: ToastDuration) -> String {
@@ -289,17 +287,11 @@ fn layout() -> Vec<SettingItem> {
         item(
             Category::Layout,
             "Sidebar width",
-            "How much room the sidebar takes. ⌘B hides it.",
-            presets(
-                |settings| settings.layout.sidebar_width,
-                |settings, width| settings.layout.sidebar_width = width,
-                &[
-                    SidebarWidth::Narrow,
-                    SidebarWidth::Default,
-                    SidebarWidth::Wide,
-                ],
-                width_label,
-            ),
+            "Drag the sidebar's edge to resize it, or double-click the edge to reset it. ⌘B hides it.",
+            Control::Button {
+                label: "Reset",
+                run: reset_sidebar_width,
+            },
         ),
         item(
             Category::Layout,

@@ -2,9 +2,9 @@ use super::{dispatch, navigate, Page, PopoverKind, TogglePopover, ToggleSidebar,
 use crate::live::{self, Setup};
 use crate::session::Phase;
 use crate::store::Store;
-use crate::theme::Appearance;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_desktop::theme::Appearance;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize, Indicator, Label,
     LabelSize,
 };

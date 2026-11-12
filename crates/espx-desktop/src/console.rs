@@ -1,7 +1,7 @@
-use crate::settings::ActiveSettings;
 use espx_core::backtrace::without_ansi;
 use espx_core::event::{now_ms, Event};
 use espx_core::hub::Sequenced;
+use espx_desktop::settings::ActiveSettings;
 use gpui::Context;
 use std::collections::VecDeque;
 

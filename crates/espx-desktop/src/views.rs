@@ -1,7 +1,6 @@
 mod agents;
 mod board;
 mod command_palette;
-mod gallery;
 mod home;
 mod new_project;
 mod output;
@@ -14,21 +13,37 @@ mod toolchain;
 use crate::connections::ConnectionsEvent;
 use crate::live::ProjectId;
 use crate::session::RunSession;
-use crate::settings::{SettingsStore, SidebarPosition};
 use crate::store::{Store, StoreEvent};
-use crate::theme::{self, UI_FONT};
-use crate::ui::prelude::*;
-use crate::ui::{Button, ButtonStyle, IconName, Label, LabelSize, Modal, Toast};
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
+use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEBAR_WIDTH};
+use espx_desktop::theme::{self, UI_FONT};
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{Button, ButtonStyle, IconName, Label, LabelSize, Modal, Toast};
 use gpui::{
-    actions, Action, DismissEvent, Entity, FocusHandle, Focusable, MouseButton, Subscription, Task,
-    WindowControlArea,
+    actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
+    MouseButton, MouseUpEvent, Pixels, Subscription, Task, WindowControlArea,
 };
 use new_project::NewProjectDialog;
 use std::collections::HashMap;
 
 pub use board::bind_keys as bind_board_keys;
+
+const RESIZE_HANDLE: Pixels = px(6.);
+const CONTENT_MIN_WIDTH: Pixels = px(400.);
+
+#[derive(Clone)]
+struct DraggedSidebar;
+
+impl Render for DraggedSidebar {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<DraggedSidebar>,
+    ) -> impl IntoElement {
+        gpui::Empty
+    }
+}
 
 actions!(
     espx,
@@ -42,7 +57,6 @@ actions!(
         NewProject,
         CheckToolchain,
         InstallToolchain,
-        ShowGallery,
         RunProject,
         StopProject,
         Dismiss
@@ -56,14 +70,13 @@ pub enum Page {
     Board(Option<String>),
     Agents,
     Project(ProjectId),
-    Gallery,
 }
 
 impl Page {
     pub fn project(&self) -> Option<ProjectId> {
         match self {
             Page::Project(id) => Some(*id),
-            Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents | Page::Gallery => None,
+            Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents => None,
         }
     }
 }
@@ -163,6 +176,7 @@ pub struct Workspace {
     store: Entity<Store>,
     page: Page,
     sidebar_open: bool,
+    sidebar_resize: Option<u16>,
     popover: Option<PopoverKind>,
     dialog: Option<Dialog>,
     command_palette: Option<PaletteLayer>,
@@ -171,7 +185,6 @@ pub struct Workspace {
     next_toast: u64,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
     boards: HashMap<String, Entity<board::BoardView>>,
-    gallery: Option<Entity<gallery::GalleryView>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -199,6 +212,7 @@ impl Workspace {
             store,
             page: Page::Home,
             sidebar_open: true,
+            sidebar_resize: None,
             popover: None,
             dialog: None,
             command_palette: None,
@@ -207,7 +221,6 @@ impl Workspace {
             next_toast: 0,
             projects: HashMap::new(),
             boards: HashMap::new(),
-            gallery: None,
             _subscriptions: subscriptions,
         }
     }
@@ -351,16 +364,6 @@ impl Workspace {
             .clone()
     }
 
-    fn gallery(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Workspace>,
-    ) -> Entity<gallery::GalleryView> {
-        self.gallery
-            .get_or_insert_with(|| cx.new(|cx| gallery::GalleryView::new(window, cx)))
-            .clone()
-    }
-
     fn run_current(&mut self, cx: &mut Context<Workspace>) {
         if let Some(id) = self.current_project() {
             self.store.update(cx, |store, cx| store.run(id, cx));
@@ -393,7 +396,6 @@ impl Workspace {
             Page::Home => vec![current("Home".into())],
             Page::Toolchain => vec![current("Toolchain".into())],
             Page::Agents => vec![current("AI agents".into())],
-            Page::Gallery => vec![current("Component gallery".into())],
             Page::Board(id) => {
                 let label = id
                     .as_deref()
@@ -462,7 +464,7 @@ impl Workspace {
         )
     }
 
-    fn page(&mut self, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+    fn page(&mut self, cx: &mut Context<Workspace>) -> AnyElement {
         let store = self.store.clone();
         match self.page.clone() {
             Page::Home => home::HomePage::new(store).into_any_element(),
@@ -482,7 +484,6 @@ impl Workspace {
             }
             Page::Agents => agents::AgentsPage::new(store).into_any_element(),
             Page::Project(id) => self.project_view(id, cx).into_any_element(),
-            Page::Gallery => self.gallery(window, cx).into_any_element(),
         }
     }
 
@@ -604,6 +605,94 @@ impl Workspace {
         )
     }
 
+    fn sidebar(
+        &self,
+        position: SidebarPosition,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> Div {
+        let wanted = self
+            .sidebar_resize
+            .unwrap_or(cx.settings().layout.sidebar_width);
+        let width = settings::sidebar_width_for(
+            settings::sidebar_pixels(wanted),
+            Workspace::sidebar_room(window),
+        );
+        let handle = div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(RESIZE_HANDLE)
+            .cursor_col_resize()
+            .on_drag(DraggedSidebar, |dragged, _, _, cx| {
+                cx.stop_propagation();
+                cx.new(|_| dragged.clone())
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|workspace, event: &MouseUpEvent, _, cx| {
+                    if event.click_count == 2 {
+                        workspace.sidebar_resize = None;
+                        settings::update(cx, |settings| {
+                            settings.layout.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                        });
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(Workspace::finish_sidebar_resize))
+            .occlude();
+        let handle = match position {
+            SidebarPosition::Left => handle.right(-RESIZE_HANDLE / 2.),
+            SidebarPosition::Right => handle.left(-RESIZE_HANDLE / 2.),
+        };
+        div()
+            .flex()
+            .flex_none()
+            .relative()
+            .child(sidebar::Sidebar::new(
+                self.store.clone(),
+                self.page.clone(),
+                settings::sidebar_pixels(width),
+            ))
+            .child(deferred(handle))
+    }
+
+    fn sidebar_room(window: &Window) -> Pixels {
+        window.viewport_size().width - CONTENT_MIN_WIDTH
+    }
+
+    fn resize_sidebar(
+        &mut self,
+        event: &DragMoveEvent<DraggedSidebar>,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let pointer = event.event.position.x;
+        let reach = match cx.settings().layout.sidebar {
+            SidebarPosition::Left => pointer,
+            SidebarPosition::Right => window.viewport_size().width - pointer,
+        };
+        let width = settings::sidebar_width_for(reach, Workspace::sidebar_room(window));
+        if self.sidebar_resize != Some(width) {
+            self.sidebar_resize = Some(width);
+            cx.notify();
+        }
+    }
+
+    fn finish_sidebar_resize(
+        &mut self,
+        _: &DraggedSidebar,
+        _: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        if let Some(width) = self.sidebar_resize.take() {
+            settings::update(cx, |settings| settings.layout.sidebar_width = width);
+        }
+    }
+
     fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
         div.on_action(cx.listener(|workspace, action: &Navigate, _, cx| {
             workspace.navigate(action.page.clone(), cx);
@@ -679,9 +768,6 @@ impl Workspace {
             workspace.sidebar_open = !workspace.sidebar_open;
             cx.notify();
         }))
-        .on_action(cx.listener(|workspace, _: &ShowGallery, _, cx| {
-            workspace.navigate(Page::Gallery, cx);
-        }))
         .on_action(cx.listener(|workspace, _: &RunProject, _, cx| workspace.run_current(cx)))
         .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
         .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
@@ -707,13 +793,15 @@ impl Render for Workspace {
         let sidebar_right = self.sidebar_open && layout.sidebar == SidebarPosition::Right;
         let theme = cx.theme().clone();
         let colors = theme.colors();
-        let page = self.page(window, cx);
+        let page = self.page(cx);
         let scrolls = self.scrolls();
         let popover = self.popover.map(|kind| self.popover_layer(kind, cx));
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
         let root = div().track_focus(&self.focus).key_context("Workspace");
         Workspace::register_actions(root, cx)
+            .on_drag_move(cx.listener(Workspace::resize_sidebar))
+            .on_drop(cx.listener(Workspace::finish_sidebar_resize))
             .relative()
             .size_full()
             .v_flex()
@@ -726,7 +814,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .when(sidebar_left, |row| {
-                        row.child(sidebar::Sidebar::new(self.store.clone(), self.page.clone()))
+                        row.child(self.sidebar(SidebarPosition::Left, window, cx))
                     })
                     .child(
                         v_flex()
@@ -774,7 +862,7 @@ impl Render for Workspace {
                             }),
                     )
                     .when(sidebar_right, |row| {
-                        row.child(sidebar::Sidebar::new(self.store.clone(), self.page.clone()))
+                        row.child(self.sidebar(SidebarPosition::Right, window, cx))
                     }),
             )
             .when(layout.status_bar, |workspace| {
@@ -797,7 +885,7 @@ pub fn session_glyph(session: Option<&Entity<RunSession>>, cx: &App) -> Option<A
         Phase::Failed { .. } => Color::Error,
         Phase::Idle | Phase::Stopped => return None,
     };
-    Some(crate::ui::Indicator::dot(color).into_any_element())
+    Some(espx_desktop::ui::Indicator::dot(color).into_any_element())
 }
 
 pub fn shortcut_rows() -> Vec<(&'static str, &'static str)> {

@@ -1,12 +1,12 @@
 use crate::console::{Console, Entry, Note};
 use crate::session::Problem;
-use crate::theme::MONO_FONT;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_core::event::{Event, Frame, Level};
+use espx_desktop::theme::MONO_FONT;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, SegmentedControl,
     Tag,
 };
-use espx_core::event::{Event, Frame, Level};
 use gpui::{Entity, ScrollHandle, Subscription};
 
 const STICK: f32 = 48.;

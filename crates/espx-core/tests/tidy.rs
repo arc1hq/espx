@@ -91,6 +91,7 @@ fn workspace_sources() -> Vec<PathBuf> {
     for dir in crates() {
         rust_files(&dir.join("src"), &mut files);
         rust_files(&dir.join("tests"), &mut files);
+        rust_files(&dir.join("examples"), &mut files);
     }
     files
 }

@@ -1,19 +1,25 @@
-use crate::fuzzy;
-use crate::theme::ThemeColors;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_core::chips::{Chip, CHIPS};
+use espx_desktop::fuzzy;
+use espx_desktop::settings::SettingsStore;
+use espx_desktop::theme::{ThemeColors, UI_FONT};
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, EmptyState,
     Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize, Indicator,
     KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover, ProgressBar,
     Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch, Tab, TabBar,
     Tag, Toast,
 };
-use crate::ui::{
+use espx_desktop::ui::{
     Callout, Checklist, ChecklistItem, DropdownMenu, FormField, InputEvent, InputField, MenuEntry,
     Modal, ModalSize, StepState, SwitchField, TextInput,
 };
-use espx_core::chips::{Chip, CHIPS};
-use gpui::{Entity, Hsla, Subscription};
+use espx_desktop::{settings, theme, ui};
+use gpui::{
+    actions, point, size, Application, Bounds, Entity, Hsla, KeyBinding, Menu, MenuItem,
+    Subscription, TitlebarOptions, WindowBounds, WindowControlArea, WindowOptions,
+};
+use std::io::Write;
 
 pub struct ChipPickerDelegate {
     matches: Vec<fuzzy::Match>,
@@ -101,8 +107,7 @@ pub struct GalleryView {
     flavor: usize,
     form_name: Entity<TextInput>,
     form_switched: bool,
-    _input_events: Subscription,
-    _form_events: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl GalleryView {
@@ -131,8 +136,14 @@ impl GalleryView {
             flavor: 0,
             form_name,
             form_switched: true,
-            _input_events: events,
-            _form_events: form_events,
+            _subscriptions: vec![
+                events,
+                form_events,
+                cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+                cx.observe_window_appearance(window, |_, window, cx| {
+                    theme::system_changed(window.appearance(), cx);
+                }),
+            ],
         }
     }
 
@@ -729,8 +740,56 @@ fn typography() -> Div {
         )
 }
 
+actions!(gallery, [Quit, ToggleTheme]);
+
+fn open(cx: &mut App) -> gpui::Result<()> {
+    let bounds = Bounds::centered(None, size(px(860.), px(720.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("espx component gallery".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(14.))),
+        }),
+        window_min_size: Some(size(px(480.), px(400.))),
+        ..Default::default()
+    };
+    cx.open_window(options, |window, cx| {
+        cx.new(|cx| GalleryView::new(window, cx))
+    })?;
+    Ok(())
+}
+
 impl Render for GalleryView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<GalleryView>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<GalleryView>) -> impl IntoElement {
+        window.set_rem_size(cx.settings().appearance.ui_font_size.rem_size());
+        let colors = cx.theme().colors();
+        v_flex()
+            .size_full()
+            .bg(colors.surface)
+            .font_family(UI_FONT)
+            .text_color(colors.text)
+            .child(
+                div()
+                    .h(px(40.))
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(
+                div()
+                    .id("gallery")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.content(cx)),
+            )
+    }
+}
+
+impl GalleryView {
+    fn content(&self, cx: &Context<GalleryView>) -> Page {
         Page::new()
             .child(Headline::new("Component gallery"))
             .child(div().mt(px(4.)).child(
@@ -815,4 +874,47 @@ impl Render for GalleryView {
                 "Connect an ESP32 dev board with a USB cable.",
             ))
     }
+}
+
+fn main() {
+    Application::new()
+        .with_assets(ui::Assets)
+        .run(|cx: &mut App| {
+            settings::init(cx);
+            theme::init(cx.window_appearance(), cx);
+            ui::bind_input_keys(cx);
+            ui::bind_picker_keys(cx);
+            ui::bind_menu_keys(cx);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-shift-d", ToggleTheme, None),
+            ]);
+            cx.set_menus(vec![
+                Menu {
+                    name: "espx gallery".into(),
+                    items: vec![MenuItem::action("Quit", Quit)],
+                },
+                Menu {
+                    name: "View".into(),
+                    items: vec![MenuItem::action("Toggle Dark Mode", ToggleTheme)],
+                },
+            ]);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            if let Err(error) = open(cx) {
+                writeln!(
+                    std::io::stderr(),
+                    "error: could not open the gallery window: {error}"
+                )
+                .ok();
+                cx.quit();
+            }
+            cx.activate(true);
+        });
 }

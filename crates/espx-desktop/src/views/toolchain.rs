@@ -1,12 +1,12 @@
 use super::on_store;
 use crate::live::Setup;
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_core::doctor::{Check, Status};
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Headline, Icon, IconName, IconSize, Label, LabelSize,
     List, ListItem, Page, Section,
 };
-use espx_core::doctor::{Check, Status};
 use gpui::Entity;
 
 type Indexed<'a> = Vec<(usize, &'a Check)>;

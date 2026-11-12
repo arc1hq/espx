@@ -3,8 +3,8 @@ use super::{dispatch, navigate, on_store, Page, RunProject};
 use crate::live::{uptime, Opened, ProjectId};
 use crate::session::{Phase, RunSession};
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Details, EmptyState, Icon, IconName, IconSize,
     Indicator, Label, LabelSize, Page as PageLayout, Section, StatusStrip, Tab, TabBar,
 };

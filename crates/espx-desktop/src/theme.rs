@@ -19,6 +19,7 @@ impl Appearance {
         }
     }
 
+    #[must_use]
     pub fn opposite(self) -> Appearance {
         match self {
             Appearance::Light => Appearance::Dark,

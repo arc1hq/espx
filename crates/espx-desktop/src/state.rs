@@ -1,5 +1,5 @@
-use crate::settings;
 use espx_core::paths;
+use espx_desktop::settings;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;

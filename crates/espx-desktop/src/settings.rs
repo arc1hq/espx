@@ -11,6 +11,8 @@ use toml::{Table, Value};
 
 pub const FILE: &str = "desktop.toml";
 pub const OUTPUT_LINES: std::ops::RangeInclusive<usize> = 100..=20_000;
+pub const SIDEBAR_WIDTHS: std::ops::RangeInclusive<u16> = 160..=400;
+pub const DEFAULT_SIDEBAR_WIDTH: u16 = 208;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,7 +38,7 @@ pub struct AppearanceSettings {
 #[serde(default)]
 pub struct LayoutSettings {
     pub sidebar: SidebarPosition,
-    pub sidebar_width: SidebarWidth,
+    pub sidebar_width: u16,
     pub status_bar: bool,
     pub get_started: bool,
     pub reopen_projects: bool,
@@ -46,7 +48,7 @@ impl Default for LayoutSettings {
     fn default() -> LayoutSettings {
         LayoutSettings {
             sidebar: SidebarPosition::Left,
-            sidebar_width: SidebarWidth::Default,
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             status_bar: true,
             get_started: true,
             reopen_projects: true,
@@ -178,23 +180,23 @@ pub enum SidebarPosition {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SidebarWidth {
-    Narrow,
-    #[default]
-    Default,
-    Wide,
+pub fn sidebar_pixels(width: u16) -> Pixels {
+    px(f32::from(width))
 }
 
-impl SidebarWidth {
-    pub fn width(self) -> Pixels {
-        px(match self {
-            SidebarWidth::Narrow => 176.,
-            SidebarWidth::Default => 208.,
-            SidebarWidth::Wide => 248.,
-        })
+pub fn sidebar_width_for(pointer: Pixels, room: Pixels) -> u16 {
+    let mut chosen = *SIDEBAR_WIDTHS.start();
+    for width in SIDEBAR_WIDTHS {
+        let size = sidebar_pixels(width);
+        if size > room {
+            break;
+        }
+        chosen = width;
+        if size >= pointer {
+            break;
+        }
     }
+    chosen
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,6 +225,13 @@ impl Settings {
                 "must be between {} and {}",
                 OUTPUT_LINES.start(),
                 OUTPUT_LINES.end()
+            ));
+        }
+        if !SIDEBAR_WIDTHS.contains(&self.layout.sidebar_width) {
+            return Some(format!(
+                "must be between {} and {} pixels",
+                SIDEBAR_WIDTHS.start(),
+                SIDEBAR_WIDTHS.end()
             ));
         }
         if self.boards.monitor_baud == 0 {
@@ -501,7 +510,7 @@ mod tests {
         assert_eq!(settings.appearance.ui_font_size.rem_size(), px(16.));
         assert!(!settings.appearance.reduce_motion);
         assert_eq!(settings.layout.sidebar, SidebarPosition::Left);
-        assert_eq!(settings.layout.sidebar_width.width(), px(208.));
+        assert_eq!(sidebar_pixels(settings.layout.sidebar_width), px(208.));
         assert!(settings.layout.status_bar && settings.layout.get_started);
         assert!(settings.layout.reopen_projects);
         assert_eq!(settings.output.max_lines, 4000);
@@ -526,7 +535,7 @@ reduce_motion = true
 
 [layout]
 sidebar = "right"
-sidebar_width = "wide"
+sidebar_width = 260
 status_bar = false
 get_started = false
 reopen_projects = false
@@ -560,7 +569,7 @@ status_bar = false
         assert_eq!(settings.appearance.ui_font_size, UiFontSize::ExtraLarge);
         assert!(settings.appearance.reduce_motion);
         assert_eq!(settings.layout.sidebar, SidebarPosition::Right);
-        assert_eq!(settings.layout.sidebar_width, SidebarWidth::Wide);
+        assert_eq!(settings.layout.sidebar_width, 260);
         assert!(!settings.layout.status_bar && !settings.layout.get_started);
         assert!(!settings.layout.reopen_projects);
         assert!(!settings.output.follow && !settings.output.clear_on_run);
@@ -576,12 +585,40 @@ status_bar = false
     }
 
     #[test]
+    fn a_sidebar_width_outside_the_range_keeps_the_default() {
+        let loaded = parse("[layout]\nsidebar_width = 40\n");
+        assert_eq!(loaded.settings.layout.sidebar_width, DEFAULT_SIDEBAR_WIDTH);
+        assert!(matches!(
+            loaded.problems.as_slice(),
+            [Problem::InvalidValue { key, .. }] if key == "layout.sidebar_width"
+        ));
+    }
+
+    #[test]
+    fn the_sidebar_follows_the_pointer_within_its_limits() {
+        assert_eq!(sidebar_width_for(px(251.5), px(600.)), 252);
+        assert_eq!(
+            sidebar_width_for(px(20.), px(600.)),
+            *SIDEBAR_WIDTHS.start()
+        );
+        assert_eq!(
+            sidebar_width_for(px(900.), px(2000.)),
+            *SIDEBAR_WIDTHS.end()
+        );
+        assert_eq!(sidebar_width_for(px(900.), px(300.)), 300);
+        assert_eq!(
+            sidebar_width_for(px(250.), px(100.)),
+            *SIDEBAR_WIDTHS.start()
+        );
+    }
+
+    #[test]
     fn unknown_keys_are_reported_and_the_rest_still_applies() {
         let loaded = parse(
             "[layout]\nsidebar = \"right\"\nsidbar_width = \"wide\"\n\n[editor]\ntab_size = 4\n",
         );
         assert_eq!(loaded.settings.layout.sidebar, SidebarPosition::Right);
-        assert_eq!(loaded.settings.layout.sidebar_width, SidebarWidth::Default);
+        assert_eq!(loaded.settings.layout.sidebar_width, DEFAULT_SIDEBAR_WIDTH);
         assert_eq!(
             loaded.problems,
             vec![
@@ -668,7 +705,7 @@ status_bar = false
         assert_eq!(*store.settings(), Settings::default());
         assert!(!path.exists());
         let mut settings = store.settings().clone();
-        settings.layout.sidebar_width = SidebarWidth::Narrow;
+        settings.layout.sidebar_width = 180;
         settings.boards.all_ports = true;
         store.set(settings.clone());
         assert!(store.problems().is_empty(), "{:?}", store.problems());

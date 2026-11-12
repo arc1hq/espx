@@ -1,15 +1,15 @@
 use crate::creation::{self, Creation, CreationEvent, Phase, ProjectRequest, Step, TEMPLATE};
 use crate::store::Store;
-use crate::ui::prelude::*;
-use crate::ui::{
-    Button, ButtonStyle, Callout, FormField, Icon, IconName, IconSize, InputEvent, InputField,
-    Label, LabelSize, Modal, ModalSize, Select, SwitchField, TextInput,
-};
 use espx_core::boards::{Board, BOARDS};
 use espx_core::chips::{self, Arch, Chip, CHIPS};
 use espx_core::paths;
 use espx_core::scaffold;
 use espx_core::Error;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{
+    Button, ButtonStyle, Callout, FormField, Icon, IconName, IconSize, InputEvent, InputField,
+    Label, LabelSize, Modal, ModalSize, Select, SwitchField, TextInput,
+};
 use gpui::{
     actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     PathPromptOptions, Subscription, Task, WeakEntity,
