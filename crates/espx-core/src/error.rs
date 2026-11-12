@@ -24,6 +24,15 @@ pub enum Error {
     #[error("board '{board}' does not use chip '{chip}'; omit --chip or choose the board's chip")]
     BoardChipMismatch { board: String, chip: String },
 
+    #[error("`{name}` cannot be a project name: {reason}. Pick another name.")]
+    BadProjectName { name: String, reason: &'static str },
+
+    #[error("{0} already exists. Pick another name or location, or move that folder away first.")]
+    ProjectExists(String),
+
+    #[error("{0} is not a folder. Pick a folder to create the project in.")]
+    NotADirectory(String),
+
     #[error("cannot resolve dependencies: {0}")]
     Dependencies(String),
 
@@ -180,6 +189,9 @@ pub enum ErrorCode {
     UnknownChip,
     UnknownBoard,
     BoardChipMismatch,
+    BadProjectName,
+    ProjectExists,
+    NotADirectory,
     Dependencies,
     Examples,
     EnvCapture,
@@ -241,6 +253,9 @@ impl Error {
             Error::UnknownChip(..) => ErrorCode::UnknownChip,
             Error::UnknownBoard(..) => ErrorCode::UnknownBoard,
             Error::BoardChipMismatch { .. } => ErrorCode::BoardChipMismatch,
+            Error::BadProjectName { .. } => ErrorCode::BadProjectName,
+            Error::ProjectExists(..) => ErrorCode::ProjectExists,
+            Error::NotADirectory(..) => ErrorCode::NotADirectory,
             Error::Dependencies(..) => ErrorCode::Dependencies,
             Error::Examples(..) => ErrorCode::Examples,
             Error::EnvCapture { .. } => ErrorCode::EnvCapture,

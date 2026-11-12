@@ -118,7 +118,7 @@ impl BoardView {
             .unwrap_or_default();
         let input = cx.new(|cx| {
             let mut input = TextInput::new("kitchen-c6", cx);
-            input.set_text(current, cx);
+            input.set_text_selected(current, cx);
             input
         });
         let submitted = cx.subscribe_in(

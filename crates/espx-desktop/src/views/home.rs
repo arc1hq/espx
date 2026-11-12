@@ -1,11 +1,12 @@
-use super::{dispatch, navigate, on_store, OpenFolder, Page};
-use crate::live::{self, Setup, Toolchain};
+use super::{dispatch, navigate, on_store, NewProject, OpenFolder, Page};
+use crate::live::{self, Opened, Setup, Toolchain};
+use crate::session::{Phase, RunSession};
 use crate::settings;
 use crate::store::Store;
 use crate::ui::prelude::*;
 use crate::ui::{
-    Banner, Button, ButtonSize, ButtonStyle, Card, Headline, HeadlineSize, Icon, IconName,
-    IconSize, Label, LabelSize, Page as PageLayout, Section,
+    Banner, Button, ButtonSize, ButtonStyle, Card, DropdownMenu, Headline, HeadlineSize, Icon,
+    IconName, IconSize, Indicator, Label, LabelSize, MenuEntry, Page as PageLayout, Section,
 };
 use gpui::Entity;
 
@@ -197,14 +198,19 @@ fn guide_rows(store: &Store, handle: &Entity<Store>) -> Vec<GuideRow> {
         ),
         None => GuideRow::new(
             Step::Todo,
-            "Open a project",
-            "Open a folder that has a Cargo.toml. `espx new` creates one.",
+            "Create or open a project",
+            "Start one from esp-generate's template, or open a folder that has a Cargo.toml.",
         )
         .action(
             Button::new("guide-open", "Open folder")
-                .style(ButtonStyle::Filled)
                 .icon(IconName::Folder)
                 .on_click(dispatch(OpenFolder)),
+        )
+        .action(
+            Button::new("guide-new", "New project")
+                .style(ButtonStyle::Filled)
+                .icon(IconName::Plus)
+                .on_click(dispatch(NewProject)),
         ),
     };
     let agent = match store.live.activity.last() {
@@ -271,40 +277,128 @@ fn guide_header(
         )
 }
 
-fn project_cards(store: &Store) -> Vec<AnyElement> {
+fn run_state(session: &RunSession, now: u64) -> (AnyElement, String) {
+    let spinner = || {
+        Icon::new(IconName::Loader)
+            .spinning()
+            .size(IconSize::XSmall)
+            .color(Color::Muted)
+            .into_any_element()
+    };
+    match &session.phase {
+        Phase::Idle => (
+            Indicator::idle().into_any_element(),
+            "Not run yet".to_string(),
+        ),
+        Phase::Building { crates, .. } => (spinner(), format!("Building · {crates} crates")),
+        Phase::Flashing { board } => (spinner(), format!("Flashing {board}")),
+        Phase::Running { board, since } => (
+            Indicator::dot(Color::Success).into_any_element(),
+            format!(
+                "Running on {board} · up {}",
+                live::uptime(now.saturating_sub(*since))
+            ),
+        ),
+        Phase::Stopped => (Indicator::idle().into_any_element(), "Stopped".to_string()),
+        Phase::Failed { message, .. } => (
+            Indicator::dot(Color::Error).into_any_element(),
+            message.clone(),
+        ),
+    }
+}
+
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else {
+    "Show in file manager"
+};
+
+fn project_menu(opened: &Opened, handle: &Entity<Store>) -> DropdownMenu {
+    let dir = opened.project.dir.clone();
+    let id = opened.id;
+    let store = handle.clone();
+    DropdownMenu::new(("project-menu", opened.id.0), IconName::Ellipsis)
+        .entry(MenuEntry::new(REVEAL, move |_, cx| cx.reveal_path(&dir)).icon(IconName::FolderOpen))
+        .entry(
+            MenuEntry::new("Close project", move |_, cx| {
+                store.update(cx, |store, cx| store.close_project(id, cx));
+            })
+            .icon(IconName::Close),
+        )
+}
+
+fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App) -> Card {
+    let bound = opened.bound().map_or_else(
+        || "No board bound".to_string(),
+        |id| {
+            store.live.board(id).map_or_else(
+                || format!("Bound to {id}"),
+                |board| format!("Bound to {}", board.label()),
+            )
+        },
+    );
+    let state = store
+        .session(opened.id)
+        .map(|session| run_state(session.read(cx), store.now));
+    Card::new(("project-card", opened.id.0))
+        .on_click(navigate(Page::Project(opened.id)))
+        .child(
+            h_flex()
+                .gap(Spacing::Small.px())
+                .child(
+                    Label::new(opened.project.name.clone())
+                        .weight(FontWeight::MEDIUM)
+                        .grow()
+                        .truncate(),
+                )
+                .child(project_menu(opened, handle)),
+        )
+        .child(
+            Label::new(opened.project.dir.display().to_string())
+                .mono()
+                .size(LabelSize::XSmall)
+                .color(Color::Placeholder)
+                .truncate(),
+        )
+        .child(
+            div().mt(Spacing::Small.px()).child(
+                Label::new(format!("{} · {bound}", opened.chip()))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
+            ),
+        )
+        .when_some(state, |card, (glyph, text)| {
+            card.child(
+                h_flex()
+                    .mt(Spacing::XSmall.px())
+                    .gap(Spacing::Small.px())
+                    .child(glyph)
+                    .child(
+                        Label::new(text)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted)
+                            .grow()
+                            .truncate(),
+                    ),
+            )
+        })
+}
+
+fn project_cards(store: &Store, handle: &Entity<Store>, cx: &App) -> Vec<AnyElement> {
     let mut cards: Vec<AnyElement> = store
         .projects
         .iter()
-        .map(|opened| {
-            let bound = opened.bound().map_or_else(
-                || "No board bound".to_string(),
-                |id| {
-                    store.live.board(id).map_or_else(
-                        || format!("Bound to {id}"),
-                        |board| format!("Bound to {}", board.label()),
-                    )
-                },
-            );
-            Card::new(("project-card", opened.id.0))
-                .on_click(navigate(Page::Project(opened.id)))
-                .child(Label::new(opened.project.name.clone()).weight(FontWeight::MEDIUM))
-                .child(
-                    Label::new(opened.project.dir.display().to_string())
-                        .mono()
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder)
-                        .truncate(),
-                )
-                .child(
-                    div().mt(Spacing::Small.px()).child(
-                        Label::new(format!("{} · {bound}", opened.chip()))
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-                )
-                .into_any_element()
-        })
+        .map(|opened| project_card(opened, store, handle, cx).into_any_element())
         .collect();
+    cards.push(
+        Card::new("new-card")
+            .dashed()
+            .on_click(dispatch(NewProject))
+            .child(Icon::new(IconName::Plus).color(Color::Placeholder))
+            .child(Label::new("New project").color(Color::Placeholder))
+            .into_any_element(),
+    );
     cards.push(
         Card::new("open-card")
             .dashed()
@@ -387,7 +481,7 @@ impl RenderOnce for HomePage {
                     .flex_wrap()
                     .items_start()
                     .gap(Spacing::Medium.px())
-                    .children(project_cards(store)),
+                    .children(project_cards(store, &handle, cx)),
             )
     }
 }

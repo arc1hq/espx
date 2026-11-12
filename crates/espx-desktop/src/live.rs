@@ -27,15 +27,17 @@ pub struct Board {
     pub boot: Option<Boot>,
 }
 
+fn catalog(port: &Port) -> Option<&'static boards::Board> {
+    port.board_id
+        .as_deref()
+        .and_then(|known| boards::find(known).ok())
+        .or_else(|| port.usb.as_ref().and_then(boards::identify))
+}
+
 impl Board {
     fn of(port: Port, names: &Names, hub: &Hub) -> Board {
         let id = config::board_id(&port);
-        let model = port
-            .board_id
-            .as_deref()
-            .and_then(|known| boards::find(known).ok())
-            .or_else(|| port.usb.as_ref().and_then(boards::identify))
-            .map(|known| known.name);
+        let model = catalog(&port).map(|known| known.name);
         let key = BoardId(id.clone());
         let boot = hub.last_boot(&key).and_then(|item| match item.event {
             Event::Boot { reason, .. } => Some(Boot {
@@ -52,6 +54,10 @@ impl Board {
             port,
             model,
         }
+    }
+
+    pub fn catalog(&self) -> Option<&'static boards::Board> {
+        catalog(&self.port)
     }
 
     pub fn label(&self) -> String {
@@ -138,6 +144,12 @@ impl Toolchain {
 
     pub fn ready(&self) -> bool {
         self.missing().is_empty()
+    }
+
+    pub fn has_xtensa(&self) -> bool {
+        self.checks
+            .iter()
+            .any(|check| check.name == "esp toolchain" && check.status != Status::Missing)
     }
 
     pub fn has_rustup(&self) -> bool {

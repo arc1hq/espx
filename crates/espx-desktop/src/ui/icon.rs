@@ -12,7 +12,10 @@ pub enum IconName {
     Chip,
     CircleCheck,
     CircleX,
+    Close,
+    Ellipsis,
     Folder,
+    FolderOpen,
     Home,
     Keyboard,
     LightBulb,
@@ -35,7 +38,7 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 27] = [
+    pub const ALL: [IconName; 30] = [
         IconName::ArrowDown,
         IconName::ArrowUpRight,
         IconName::Check,
@@ -43,7 +46,10 @@ impl IconName {
         IconName::Chip,
         IconName::CircleCheck,
         IconName::CircleX,
+        IconName::Close,
+        IconName::Ellipsis,
         IconName::Folder,
+        IconName::FolderOpen,
         IconName::Home,
         IconName::Keyboard,
         IconName::LightBulb,
@@ -74,7 +80,10 @@ impl IconName {
             IconName::Chip => "icons/chip.svg",
             IconName::CircleCheck => "icons/circle_check.svg",
             IconName::CircleX => "icons/circle_x.svg",
+            IconName::Close => "icons/close.svg",
+            IconName::Ellipsis => "icons/ellipsis.svg",
             IconName::Folder => "icons/folder.svg",
+            IconName::FolderOpen => "icons/folder_open.svg",
             IconName::Home => "icons/home.svg",
             IconName::Keyboard => "icons/keyboard.svg",
             IconName::LightBulb => "icons/light_bulb.svg",
@@ -111,6 +120,13 @@ impl IconName {
             }
             IconName::CircleX => {
                 r#"<circle cx="8" cy="8" r="5.75"/><path d="M6 6l4 4M10 6l-4 4"/>"#
+            }
+            IconName::Close => r#"<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>"#,
+            IconName::Ellipsis => {
+                r#"<path d="M3.75 8h.01M8 8h.01M12.25 8h.01" stroke-width="2.2"/>"#
+            }
+            IconName::FolderOpen => {
+                r#"<path d="M1.75 12.25V4.25a1 1 0 0 1 1-1h3.5l1.5 1.5h4.5a1 1 0 0 1 1 1v1.5"/><path d="M1.75 12.25 3.6 7.6a1 1 0 0 1 .93-.6h9.22a.5.5 0 0 1 .47.68l-1.6 4.1a.75.75 0 0 1-.7.47z"/>"#
             }
             IconName::Folder => {
                 r#"<path d="M1.75 4.25a1 1 0 0 1 1-1h3.5l1.5 1.5h5.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-10.5a1 1 0 0 1-1-1z"/>"#

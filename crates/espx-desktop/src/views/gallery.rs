@@ -8,7 +8,10 @@ use crate::ui::{
     Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch, Tab, TabBar,
     Tag, Toast,
 };
-use crate::ui::{InputEvent, InputField, TextInput};
+use crate::ui::{
+    Callout, DropdownMenu, FormField, InputEvent, InputField, MenuEntry, Modal, ModalSize,
+    SwitchField, TextInput,
+};
 use espx_core::chips::{Chip, CHIPS};
 use gpui::{Entity, Hsla, Subscription};
 
@@ -96,7 +99,10 @@ pub struct GalleryView {
     picker: Entity<Picker<ChipPickerDelegate>>,
     switched: bool,
     flavor: usize,
+    form_name: Entity<TextInput>,
+    form_switched: bool,
     _input_events: Subscription,
+    _form_events: Subscription,
 }
 
 impl GalleryView {
@@ -111,13 +117,22 @@ impl GalleryView {
         });
         let picker =
             cx.new(|cx| Picker::new(ChipPickerDelegate::new(), window, cx).max_height(px(184.)));
+        let form_name = cx.new(|cx| {
+            let mut input = TextInput::new("blinky", cx);
+            input.set_text("1blinky", cx);
+            input
+        });
+        let form_events = cx.subscribe(&form_name, |_, _, _: &InputEvent, cx| cx.notify());
         GalleryView {
             input,
             submitted: None,
             picker,
             switched: true,
             flavor: 0,
+            form_name,
+            form_switched: true,
             _input_events: events,
+            _form_events: form_events,
         }
     }
 
@@ -223,6 +238,120 @@ impl GalleryView {
                 .color(Color::Muted),
             )
     }
+}
+
+impl GalleryView {
+    fn form_sample(&self, cx: &Context<GalleryView>) -> Modal {
+        let view = cx.entity().downgrade();
+        let name = self.form_name.read(cx).text().to_string();
+        let error = espx_core::scaffold::check_name(&name)
+            .err()
+            .map(|error| error.to_string());
+        Modal::new("Modal in place")
+            .description("Modal with a body: FormField, InputField, SwitchField and a Callout.")
+            .size(ModalSize::Large)
+            .in_place()
+            .child(
+                FormField::new("Name")
+                    .description("Validated as you type.")
+                    .error(error.clone())
+                    .child(InputField::new(&self.form_name).invalid(error.is_some())),
+            )
+            .child(
+                FormField::new("Flavor").optional().child(
+                    Select::new("gallery-form-select", "Espresso")
+                        .full_width()
+                        .option("Espresso", true, |_, _| {}),
+                ),
+            )
+            .child(
+                SwitchField::new("gallery-switch-field", "Switch field", self.form_switched)
+                    .description("The label toggles it too.")
+                    .on_toggle(move |on, _, cx| {
+                        view.update(cx, |gallery, cx| {
+                            gallery.form_switched = on;
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+            )
+            .child(
+                SwitchField::new(
+                    "gallery-switch-field-disabled",
+                    "Disabled switch field",
+                    false,
+                )
+                .description("Neither the switch nor the label reacts.")
+                .disabled(true),
+            )
+            .child(
+                Callout::new(Severity::Info, "Creating blinky with esp-generate")
+                    .leading(
+                        Icon::new(IconName::Loader)
+                            .spinning()
+                            .size(IconSize::Small)
+                            .color(Color::Accent),
+                    )
+                    .detail("Checking installed versions"),
+            )
+            .footer_start(
+                Label::new("~/code/blinky")
+                    .mono()
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder),
+            )
+            .action(Button::new("gallery-modal-cancel", "Cancel").on_click(|_, _, _| {}))
+            .action(
+                Button::new("gallery-modal-confirm", "Create")
+                    .style(ButtonStyle::Filled)
+                    .on_click(|_, _, _| {}),
+            )
+    }
+}
+
+fn menu_samples() -> Div {
+    row()
+        .child(
+            DropdownMenu::new("gallery-menu", IconName::Ellipsis)
+                .entry(MenuEntry::new("Reveal in Finder", |_, _| {}).icon(IconName::FolderOpen))
+                .entry(MenuEntry::new("Close project", |_, _| {}).icon(IconName::Close))
+                .entry(
+                    MenuEntry::new("Erase flash…", |_, _| {})
+                        .icon(IconName::Trash)
+                        .color(Color::Error),
+                ),
+        )
+        .child(
+            Label::new(
+                "Click, or Tab to it and press Space; arrows, Enter and Escape in the menu.",
+            )
+            .size(LabelSize::Small)
+            .color(Color::Muted),
+        )
+}
+
+fn callouts() -> Div {
+    v_flex()
+        .gap(px(8.))
+        .child(Callout::new(
+            Severity::Info,
+            "The ESP32-S3 is an Xtensa chip. It builds with Espressif's Rust fork.",
+        ))
+        .child(
+            Callout::new(
+                Severity::Warning,
+                "The ESP32-S3 needs the `esp` toolchain. Install it with `espx setup --chip esp32s3`.",
+            )
+            .end_slot(
+                Button::new("callout-action", "Install")
+                    .size(ButtonSize::Compact)
+                    .on_click(|_, _, _| {}),
+            ),
+        )
+        .child(Callout::new(
+            Severity::Error,
+            "~/code/blinky already exists. Pick another name or location.",
+        ))
 }
 
 fn swatches(colors: &ThemeColors) -> Vec<(&'static str, Hsla)> {
@@ -611,6 +740,12 @@ impl Render for GalleryView {
             )
             .child(Section::new("Banners"))
             .child(banners())
+            .child(Section::new("Callouts").description("Callout: a bordered note without outer margins, for dialogs and panels."))
+            .child(callouts())
+            .child(Section::new("Forms and dialogs").description("Modal in place with a body of form fields; in the app it sits on a scrim."))
+            .child(self.form_sample(cx))
+            .child(Section::new("Menus").description("DropdownMenu: an IconButton that opens a menu of entries."))
+            .child(menu_samples())
             .child(Section::new("List").description("List, ListItem, slots and descriptions."))
             .child(list_sample())
             .child(Section::new("Details"))

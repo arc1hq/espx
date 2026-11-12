@@ -155,10 +155,15 @@ crates/espx-mcp/
 crates/espx-desktop/
   src/
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
-                   ToggleTheme, OpenSettings), key bindings (Cmd-Q, Cmd-O, Cmd-B, Cmd-Shift-D,
-                   Cmd-,, Cmd-K and Cmd-Shift-P, Escape in the `Workspace` context), menus (espx
-                   with Settings…, File, View), one window with a transparent titlebar holding
-                   the views::Workspace
+                   ToggleTheme, OpenSettings), key bindings (Cmd-Q, Cmd-N, Cmd-O, Cmd-B,
+                   Cmd-Shift-D, Cmd-,, Cmd-K and Cmd-Shift-P, Escape in the `Workspace` context),
+                   menus (espx with Settings…, File with New Project… and Open Folder…, View),
+                   one window with a transparent titlebar holding the views::Workspace
+    creation.rs    Creation: the new-project run (Phase, Step, CreationEvent::Created): the
+                   core's scaffold::resolve and create on the background executor with a
+                   cancel flag, esp-generate's lines drained into the entity; ProjectRequest,
+                   TEMPLATE (the dialog's template switches and the esp-generate options each
+                   one passes) and options
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
     settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
@@ -166,6 +171,9 @@ crates/espx-desktop/
                    invalid values become Problems, never errors), text (writes the file back,
                    keeping keys it does not know), the SettingsStore global, ActiveSettings
                    (`cx.settings()`), init and update; ~/.espx/desktop.toml
+    state.rs       DesktopState: what the app remembers between launches (the recent project
+                   folders, newest first, at most RECENT), load (a missing or broken file is
+                   empty), save (staged, then renamed); ~/.espx/desktop-state.toml
     settings_ui.rs SettingsWindow: the separate settings window (Cmd-,): search field and
                    category navigation on the left, the page or the search results on the right,
                    problems with desktop.toml as banners; its key bindings, open (for the
@@ -186,18 +194,31 @@ crates/espx-desktop/
       icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
                    spinning), IconSize, Indicator
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
-                   Button (icon, key hint), IconButton, CopyField, SegmentedControl
-      toggle.rs    Switch: an on/off toggle, a tab stop that Space or Enter flips
+                   Button (icon, key hint), IconButton (optionally focus-tracked), CopyField,
+                   SegmentedControl
+      toggle.rs    Switch: an on/off toggle, a tab stop that Space or Enter flips; SwitchField
+                   (a switch with a title and description that toggle it too)
+      menu.rs      the menu behind Select and DropdownMenu: MenuState (open, highlighted
+                   entry, the focus to give back), MenuEntry (label, icon or check, colour),
+                   the deferred backdrop and anchored surface, actions in the `MenuTrigger` and
+                   `Menu` key contexts, bind_keys; DropdownMenu (an IconButton that opens a
+                   menu of entries and keeps its clicks from reaching what it sits on)
       select.rs    Select: a button showing the current value that opens a menu of options
-                   (deferred, anchored under the trigger, arrow keys, Enter, Escape), bind_keys
+                   (anchored under the trigger, arrow keys, Enter, Escape), optionally full width
+      form.rs      FormField: a label (optionally marked Optional), the control, then an
+                   inline error or a muted description
       list.rs      List, ListItem (description, title suffix, end slot, content below), Details,
                    SettingGroup and SettingRow (title, muted description, control slot)
-      layout.rs    Page (the centred column), Section, Card, Banner, EmptyState, Tab and TabBar,
-                   ProgressBar, StatusStrip
-      overlay.rs   Modal (scrim, dismiss on outside click), Popover (title, rows, footer), Toast
+      layout.rs    Page (the centred column), Section, Card, Banner, Callout (a bordered note
+                   with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
+                   StatusStrip
+      overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
+                   actions; centred on a scrim that dismisses on outside click, or in place for the
+                   gallery), Popover (title, rows, footer), Toast
       input.rs     TextInput (an entity implementing EntityInputHandler: IME, selection, word
-                   movement, clipboard; actions in the `TextInput` key context, bind_keys),
-                   its TextLine element, InputField (border, icon, focus ring), InputEvent
+                   movement, clipboard, set_text, set_disabled; actions in the `TextInput` key
+                   context, bind_keys), its TextLine element, InputField (border, icon, focus
+                   ring, invalid), InputEvent
       picker.rs    Picker (an entity: query TextInput, scrolled match list, selection, actions
                    in the `Picker` key context, bind_keys, DismissEvent) over a PickerDelegate
     connections.rs Connections: the model entity for MCP clients: a 5 s scan of
@@ -220,16 +241,21 @@ crates/espx-desktop/
                    a worker thread holds a hub Attachment and follows it, resumes at its last
                    cursor on the same session, send writes a line plus \n through hub.write
     store.rs       Store: the model entity: the 1 s poll (board plug/unplug events), doctor
-                   checks, the setup run, the folder picker, opened projects and their
-                   RunSessions, the board monitors, the one shared Hub, board reset, erase and
-                   naming (config::name_board), the Connections entity; StoreEvent, BoardTask
+                   checks, the setup run, the folder picker and open_dir, opened projects and
+                   their RunSessions, the recent projects (DesktopState, restored at launch),
+                   the board monitors, the one shared Hub, board reset, erase and naming
+                   (config::name_board), the Connections entity; StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with Run/Stop), the overlay layers
                    (popover, erase dialog, toasts), one ProjectView per open project, Page and
                    PopoverKind, the actions, the navigate/dispatch/on_store handlers, the
-                   command palette layer
+                   command palette layer and the new project layer
     views/
       sidebar.rs   Sidebar: Home, projects, boards, agents
+      new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board and
+                   template choices, validation through scaffold::check_name and
+                   check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
+                   rendered as a ui::Modal
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
@@ -239,7 +265,8 @@ crates/espx-desktop/
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
                    scrolled stream; reuse keeps one per console), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
-      home.rs      HomePage: the get-started guide and the project cards
+      home.rs      HomePage: the get-started guide, the project cards (last run state, a menu
+                   to reveal or close the project) and the New project and Open folder cards
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
       board.rs     BoardView (an entity per board: Overview and Monitor tabs, the inline rename
                    in the `BoardRename` key context, the send-line TextInput), bind_keys,
@@ -294,7 +321,7 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → settings_ui → views → (store, ui, fuzzy) → (session, monitor, live, connections, theme) → (console, stream) → settings   (gpui; over the core like the CLI)
+espx-desktop: main → settings_ui → views → (store, creation, ui, fuzzy) → (session, monitor, live, state, connections, theme) → (console, stream) → settings   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
@@ -1022,7 +1049,8 @@ each step's wording over an `mpsc` channel that a foreground task drains;
 the channel disconnecting is what ends that task. Every spawned task returns
 `gpui::Result<()>` and uses `?` on `WeakEntity::update`, so a task stops
 when its entity is gone instead of discarding the error. Projects come from
-the native folder picker (`cargo::Project::open`) and live in memory only.
+the native folder picker (`cargo::Project::open`) or the new project dialog,
+and the open ones are remembered (see Recent projects).
 Agent clients live in their own entity, `connections::Connections`, which
 the store creates and observes (so a change re-renders the window) and the
 workspace subscribes to for `ConnectionsEvent::Finished`, a toast. It scans
@@ -1092,6 +1120,52 @@ then). Reset is the board's `ResetBoard`. The send line is a `TextInput`:
 Enter writes the line plus `\n` through `hub.write`, like `espx monitor
 --input`, and the console notes what was sent or why it was not.
 
+**New project.** Cmd-N, File > New Project…, the New project card on Home,
+the get-started guide and the palette dispatch `NewProject`; the workspace
+creates a `NewProjectDialog` entity and subscribes to its `DismissEvent`
+like the palette. The dialog is a `ui::Modal` whose body is `FormField`s:
+Name (focused; `scaffold::check_name` as you type, and
+`scaffold::check_location`'s `ProjectExists` under it), Location (a
+`TextInput` with `~` for the home folder, a full path required, Choose…
+opens the folder picker; it defaults to the parent of the newest recent
+project, else `~/code`), Chip (a `Select` over `chips::CHIPS`, preview
+silicon marked, defaulting to the chip of the first attached board the
+catalog identifies), Board (optional, `boards::BOARDS`; choosing one sets
+its chip, choosing another chip clears it), a Callout for Xtensa chips
+(warning unless doctor saw the `esp` toolchain), and the `TEMPLATE`
+switches (panic backtraces on by default, defmt, embassy with
+`unstable-hal`, heap allocation), which become esp-generate options.
+Create calls `Creation::start`, which runs the CLI's `espx new` flow
+headless: `scaffold::resolve(chip, board)` then `scaffold::create` with
+`interactive: false` and `Sink::Cancellable`, on the background executor.
+`scaffold::create` itself checks the name and location first, creates the
+location folder if it is missing, and removes the half-made project folder
+when esp-generate fails or is stopped, so the CLI gets the same checks.
+While it runs the fields are disabled (`TextInput::set_disabled`) and a
+Callout shows the step and esp-generate's last line; Stop sets the cancel
+flag (esp-generate's process group is killed), closing the dialog does the
+same (the `Creation` cancels on drop), and a failure is an error Callout
+with the core's message. On success the dialog calls `Store::open_dir` and
+dismisses itself, so the project joins the sidebar and its page opens.
+Tab and Shift-Tab move through the window's tab stops but are kept inside
+the dialog (`FocusHandle::contains_focused`), because gpui has no focus
+trap.
+
+**Recent projects.** The store keeps a `state::DesktopState` read from
+`~/.espx/desktop-state.toml` at start. Every opened project moves to the
+front of its `recent` list (at most `RECENT`) and closing a project takes
+it off; each change is saved synchronously, staged as
+`desktop-state.toml.new` and renamed (`settings::save`), like the
+settings. It is a separate file from `desktop.toml` because it is the
+app's memory, not something a person edits; a file that does not parse is
+treated as empty. With `layout.reopen_projects` on (the default, Settings >
+Layout > Reopen projects at launch) `Store::new` opens the list oldest
+first on the background executor, without moving the page, and drops
+folders that are gone or no longer hold a Cargo.toml. Home's project cards
+show the run session's last phase when the project has one, and an
+Ellipsis `DropdownMenu` with Reveal in Finder (`cx.reveal_path`) and Close
+project.
+
 **Overlays.** The workspace owns at most one popover (the status bar's
 toolchain, board, agents and shortcuts items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
@@ -1153,6 +1227,8 @@ output and shows timestamps per `output`; the store's poll lists ports with
 `board::ports(boards.all_ports)` and skips the plug/unplug diff on the poll
 where that flag changed; the toasts check `notifications`;
 `ConfirmErase` erases at once when `boards.confirm_erase` is off;
+`layout.reopen_projects` decides whether `Store::new` reopens the recent
+projects;
 `toolchain.check_at_launch` decides whether `Store::new` runs the doctor
 checks (`Store::checking_toolchain` tells "checking" from "not checked");
 the agent item in the status bar follows `agents.status_bar`.
@@ -1177,7 +1253,7 @@ action into its window (`dispatch_to_workspace`). `ui::Switch` and the
 the focus ring appears only for keyboard focus; a select's menu takes focus
 while it is open, behind a transparent backdrop that closes it on any
 click, and gives focus back to whatever had it. The trigger opens on a key
-binding (`SelectTrigger` context) and ignores gpui's keyboard clicks,
+binding (`MenuTrigger` context) and ignores gpui's keyboard clicks,
 because Enter in the menu is handled on key down and its key up would
 otherwise reopen the menu.
 
@@ -1186,8 +1262,10 @@ otherwise reopen the menu.
 through `rems_from_px`, so a later UI scale applies everywhere), `Icon` with
 an `IconName`, `Button`/`IconButton`/`ButtonLike` (`ButtonStyle` filled,
 outlined or subtle; `ButtonSize` large, default or compact), `List` and
-`ListItem`, `Details`, `Card`, `Banner` with a `Severity`, `EmptyState`,
-`CopyField`, `Indicator`. Components are builders: `new` takes what is
+`ListItem`, `Details`, `Card`, `Banner` with a `Severity` (pages) and
+`Callout` (dialogs, no outer margin), `EmptyState`, `CopyField`,
+`Indicator`, `FormField`, `SwitchField`, `Select` and `DropdownMenu` (one
+menu implementation in `ui/menu.rs`), `Modal`. Components are builders: `new` takes what is
 required, `#[must_use]` methods set the rest, shared behaviour comes from
 the `Clickable`, `Disableable` and `Toggleable` traits, and several
 booleans become an enum (`ButtonWidth`, `LabelFont`). Text and icon colours

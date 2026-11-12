@@ -1,0 +1,383 @@
+use super::{prelude::*, Icon, IconButton, IconName, IconSize, Label, LabelSize};
+use gpui::{
+    actions, anchored, deferred, point, relative, AnyElement, Corner, Entity, FocusHandle,
+    KeyBinding, MouseButton, WeakEntity,
+};
+use std::rc::Rc;
+
+actions!(menu, [Open, SelectNext, SelectPrevious, Confirm, Cancel]);
+
+pub(super) const TRIGGER: &str = "MenuTrigger";
+const MENU: &str = "Menu";
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", Open, Some(TRIGGER)),
+        KeyBinding::new("space", Open, Some(TRIGGER)),
+        KeyBinding::new("down", Open, Some(TRIGGER)),
+        KeyBinding::new("up", Open, Some(TRIGGER)),
+        KeyBinding::new("down", SelectNext, Some(MENU)),
+        KeyBinding::new("up", SelectPrevious, Some(MENU)),
+        KeyBinding::new("enter", Confirm, Some(MENU)),
+        KeyBinding::new("space", Confirm, Some(MENU)),
+        KeyBinding::new("escape", Cancel, Some(MENU)),
+    ]);
+}
+
+type EntryHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Leading {
+    Check(bool),
+    Icon(IconName),
+}
+
+pub struct MenuEntry {
+    label: SharedString,
+    leading: Option<Leading>,
+    color: Color,
+    on_select: EntryHandler,
+}
+
+impl MenuEntry {
+    pub fn new(
+        label: impl Into<SharedString>,
+        on_select: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> MenuEntry {
+        MenuEntry {
+            label: label.into(),
+            leading: None,
+            color: Color::Default,
+            on_select: Rc::new(on_select),
+        }
+    }
+
+    #[must_use]
+    pub fn icon(mut self, icon: IconName) -> MenuEntry {
+        self.leading = Some(Leading::Icon(icon));
+        self
+    }
+
+    #[must_use]
+    pub fn color(mut self, color: Color) -> MenuEntry {
+        self.color = color;
+        self
+    }
+
+    #[must_use]
+    pub(super) fn checked(mut self, checked: bool) -> MenuEntry {
+        self.leading = Some(Leading::Check(checked));
+        self
+    }
+
+    pub(super) fn is_checked(&self) -> bool {
+        self.leading == Some(Leading::Check(true))
+    }
+}
+
+pub(super) struct MenuState {
+    trigger: FocusHandle,
+    menu: FocusHandle,
+    open: bool,
+    highlighted: usize,
+    restore: Option<FocusHandle>,
+}
+
+impl MenuState {
+    pub(super) fn new(cx: &mut Context<MenuState>) -> MenuState {
+        MenuState {
+            trigger: cx.focus_handle().tab_stop(true),
+            menu: cx.focus_handle(),
+            open: false,
+            highlighted: 0,
+            restore: None,
+        }
+    }
+
+    pub(super) fn trigger(&self) -> &FocusHandle {
+        &self.trigger
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(super) fn show(
+        &mut self,
+        highlighted: usize,
+        window: &mut Window,
+        cx: &mut Context<MenuState>,
+    ) {
+        if self.open {
+            return;
+        }
+        self.restore = window.focused(cx);
+        self.open = true;
+        self.highlighted = highlighted;
+        self.menu.focus(window);
+        cx.notify();
+    }
+
+    pub(super) fn hide(&mut self, window: &mut Window, cx: &mut Context<MenuState>) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        match self.restore.take() {
+            Some(previous) => previous.focus(window),
+            None => window.blur(),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle(
+        &mut self,
+        highlighted: usize,
+        window: &mut Window,
+        cx: &mut Context<MenuState>,
+    ) {
+        if self.open {
+            self.hide(window, cx);
+        } else {
+            self.show(highlighted, window, cx);
+        }
+    }
+
+    fn step(&mut self, forward: bool, count: usize, cx: &mut Context<MenuState>) {
+        if count == 0 {
+            return;
+        }
+        self.highlighted = if forward {
+            (self.highlighted + 1) % count
+        } else {
+            (self.highlighted + count - 1) % count
+        };
+        cx.notify();
+    }
+
+    fn highlight(&mut self, index: usize, cx: &mut Context<MenuState>) {
+        if self.highlighted != index {
+            self.highlighted = index;
+            cx.notify();
+        }
+    }
+}
+
+fn choose(state: &WeakEntity<MenuState>, entries: &[MenuEntry], window: &mut Window, cx: &mut App) {
+    let Ok(Some(index)) = state.update(cx, |state, cx| {
+        let index = state.open.then_some(state.highlighted);
+        state.hide(window, cx);
+        index
+    }) else {
+        return;
+    };
+    if let Some(entry) = entries.get(index) {
+        (entry.on_select)(window, cx);
+    }
+}
+
+fn leading(leading: Option<Leading>) -> Option<AnyElement> {
+    let slot = div().size(IconSize::Small.rems()).flex_none();
+    match leading? {
+        Leading::Check(checked) => Some(
+            slot.when(checked, |slot| {
+                slot.child(
+                    Icon::new(IconName::Check)
+                        .size(IconSize::Small)
+                        .color(Color::Accent),
+                )
+            })
+            .into_any_element(),
+        ),
+        Leading::Icon(icon) => Some(
+            slot.child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                .into_any_element(),
+        ),
+    }
+}
+
+fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> impl IntoElement {
+    let theme = cx.theme().clone();
+    let colors = theme.colors();
+    let highlight = colors.ghost_element_hover;
+    let current = state.read(cx);
+    let highlighted = current.highlighted;
+    let focus = current.menu.clone();
+    let weak = state.downgrade();
+    let count = entries.len();
+    v_flex()
+        .id("menu")
+        .key_context(MENU)
+        .track_focus(&focus)
+        .min_w(px(168.))
+        .p(px(4.))
+        .bg(colors.surface)
+        .border_1()
+        .border_color(colors.border)
+        .rounded(px(8.))
+        .shadow(theme.elevated_shadow())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_action({
+            let weak = weak.clone();
+            move |_: &SelectNext, _, cx| {
+                weak.update(cx, |state, cx| state.step(true, count, cx))
+                    .ok();
+            }
+        })
+        .on_action({
+            let weak = weak.clone();
+            move |_: &SelectPrevious, _, cx| {
+                weak.update(cx, |state, cx| state.step(false, count, cx))
+                    .ok();
+            }
+        })
+        .on_action({
+            let weak = weak.clone();
+            let entries = Rc::clone(entries);
+            move |_: &Confirm, window, cx| choose(&weak, &entries, window, cx)
+        })
+        .on_action({
+            let weak = weak.clone();
+            move |_: &Cancel, window, cx| {
+                weak.update(cx, |state, cx| state.hide(window, cx)).ok();
+            }
+        })
+        .children(entries.iter().enumerate().map(|(index, entry)| {
+            let hover = weak.clone();
+            let click = weak.clone();
+            let entries = Rc::clone(entries);
+            h_flex()
+                .id(index)
+                .h(px(26.))
+                .pl(Spacing::Small.px())
+                .pr(Spacing::Large.px())
+                .gap(Spacing::Small.px())
+                .rounded(px(5.))
+                .cursor_pointer()
+                .when(index == highlighted, |row| row.bg(highlight))
+                .on_hover(move |hovered, _, cx| {
+                    if *hovered {
+                        hover
+                            .update(cx, |state, cx| state.highlight(index, cx))
+                            .ok();
+                    }
+                })
+                .on_click(move |_, window, cx| {
+                    click
+                        .update(cx, |state, cx| state.highlight(index, cx))
+                        .ok();
+                    choose(&click, &entries, window, cx);
+                })
+                .children(leading(entry.leading))
+                .child(
+                    Label::new(entry.label.clone())
+                        .size(LabelSize::Small)
+                        .color(entry.color),
+                )
+        }))
+}
+
+pub(super) fn overlay(
+    state: &Entity<MenuState>,
+    entries: &Rc<[MenuEntry]>,
+    window: &Window,
+    cx: &App,
+) -> [AnyElement; 2] {
+    let viewport = window.viewport_size();
+    let dismiss = state.downgrade();
+    let backdrop = deferred(
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .id("backdrop")
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    dismiss.update(cx, |state, cx| state.hide(window, cx)).ok();
+                }),
+        ),
+    )
+    .with_priority(1);
+    let menu = div().absolute().top(relative(1.)).right_0().child(
+        deferred(
+            anchored()
+                .anchor(Corner::TopRight)
+                .offset(point(px(0.), px(4.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(surface(state, entries, cx)),
+        )
+        .with_priority(2),
+    );
+    [backdrop.into_any_element(), menu.into_any_element()]
+}
+
+pub(super) fn on_open(
+    slot: Div,
+    state: &Entity<MenuState>,
+    highlighted: usize,
+    enabled: bool,
+) -> Div {
+    let weak = state.downgrade();
+    slot.key_context(TRIGGER).when(enabled, |slot| {
+        slot.on_action(move |_: &Open, window, cx| {
+            weak.update(cx, |state, cx| state.show(highlighted, window, cx))
+                .ok();
+        })
+    })
+}
+
+#[derive(IntoElement)]
+pub struct DropdownMenu {
+    id: ElementId,
+    icon: IconName,
+    entries: Vec<MenuEntry>,
+}
+
+impl DropdownMenu {
+    pub fn new(id: impl Into<ElementId>, icon: IconName) -> DropdownMenu {
+        DropdownMenu {
+            id: id.into(),
+            icon,
+            entries: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn entry(mut self, entry: MenuEntry) -> DropdownMenu {
+        self.entries.push(entry);
+        self
+    }
+}
+
+impl RenderOnce for DropdownMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| MenuState::new(cx));
+        let entries: Rc<[MenuEntry]> = self.entries.into();
+        let (open, trigger_focus) = {
+            let state = state.read(cx);
+            (state.is_open(), state.trigger().clone())
+        };
+        let weak = state.downgrade();
+        let trigger = IconButton::new("trigger", self.icon)
+            .track_focus(&trigger_focus)
+            .toggle_state(open)
+            .on_click(move |event, window, cx| {
+                if event.is_keyboard() {
+                    return;
+                }
+                weak.update(cx, |state, cx| state.toggle(0, window, cx))
+                    .ok();
+            });
+        div()
+            .id(self.id)
+            .relative()
+            .flex_none()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(on_open(div(), &state, 0, true).child(trigger))
+            .when(open, |dropdown| {
+                dropdown.children(overlay(&state, &entries, window, cx))
+            })
+    }
+}

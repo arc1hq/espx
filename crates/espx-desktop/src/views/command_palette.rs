@@ -1,7 +1,7 @@
 use super::{
-    CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate, OpenFolder,
-    OpenMonitor, OpenSettings, Page, PopoverKind, Quit, ResetBoard, RunProject, ShowGallery,
-    StopProject, TogglePopover, ToggleSidebar, ToggleTheme,
+    CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate, NewProject,
+    OpenFolder, OpenMonitor, OpenSettings, Page, PopoverKind, Quit, ResetBoard, RunProject,
+    ShowGallery, StopProject, TogglePopover, ToggleSidebar, ToggleTheme,
 };
 use crate::fuzzy;
 use crate::live::Setup;
@@ -55,6 +55,7 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
             StopProject,
         ));
     }
+    commands.push(Command::new("New project…", NewProject));
     commands.push(Command::new("Open folder…", OpenFolder));
     for (label, target) in [
         ("Go to Home", Page::Home),

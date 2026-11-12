@@ -1,9 +1,12 @@
-use super::prelude::*;
+use super::{prelude::*, Label, LabelSize};
 use gpui::MouseButton;
+use std::rc::Rc;
 
 const GROUP: &str = "switch";
 
 type ToggleHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
+
+type SharedToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct Switch {
@@ -78,6 +81,88 @@ impl RenderOnce for Switch {
                         track.group_hover(GROUP, move |style| style.bg(track_hover))
                     })
                     .child(div().size(px(12.)).rounded_full().bg(thumb)),
+            )
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SwitchField {
+    id: ElementId,
+    title: SharedString,
+    description: Option<SharedString>,
+    on: bool,
+    disabled: bool,
+    on_toggle: Option<SharedToggleHandler>,
+}
+
+impl SwitchField {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, on: bool) -> SwitchField {
+        SwitchField {
+            id: id.into(),
+            title: title.into(),
+            description: None,
+            on,
+            disabled: false,
+            on_toggle: None,
+        }
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<SharedString>) -> SwitchField {
+        self.description = Some(description.into());
+        self
+    }
+
+    #[must_use]
+    pub fn on_toggle(
+        mut self,
+        handler: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> SwitchField {
+        self.on_toggle = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl Disableable for SwitchField {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl RenderOnce for SwitchField {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let on = self.on;
+        let handler = self.on_toggle.filter(|_| !self.disabled);
+        let switch = Switch::new(self.id.clone(), on)
+            .disabled(self.disabled)
+            .when_some(handler.clone(), |switch, handler| {
+                switch.on_toggle(move |on, window, cx| handler(on, window, cx))
+            });
+        h_flex()
+            .id(self.id)
+            .items_start()
+            .gap(Spacing::Medium.px())
+            .child(switch)
+            .child(
+                v_flex()
+                    .id("label")
+                    .w_full()
+                    .min_w_0()
+                    .when(self.disabled, |label| label.opacity(0.45))
+                    .when_some(handler, |label, handler| {
+                        label
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| handler(!on, window, cx))
+                    })
+                    .child(Label::new(self.title).size(LabelSize::Small))
+                    .when_some(self.description, |label, description| {
+                        label.child(
+                            Label::new(description)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                    }),
             )
     }
 }

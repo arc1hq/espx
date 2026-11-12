@@ -3,6 +3,7 @@ use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
 use crate::monitor::BoardMonitor;
 use crate::session::{RunOptions, RunSession, HOLDER};
 use crate::settings::ActiveSettings;
+use crate::state::{self, DesktopState};
 use espx_core::board::BoardId;
 use espx_core::config::{self, Named};
 use espx_core::doctor;
@@ -10,12 +11,13 @@ use espx_core::espflash;
 use espx_core::event::now_ms;
 use espx_core::exec::Sink;
 use espx_core::hub::Hub;
+use espx_core::paths;
 use espx_core::setup;
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
 use gpui::{AppContext, Context, Entity, EventEmitter, PathPromptOptions, Subscription, Task};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,6 +70,9 @@ pub struct Store {
     opening: Option<Task<gpui::Result<()>>>,
     board_work: HashMap<String, Task<gpui::Result<()>>>,
     _connections: Subscription,
+    state: DesktopState,
+    picking: Option<Task<gpui::Result<()>>>,
+    restoring: Option<Task<gpui::Result<()>>>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -111,11 +116,89 @@ impl Store {
             opening: None,
             board_work: HashMap::new(),
             _connections: observed,
+            state: DesktopState::load(&state::file()),
+            picking: None,
+            restoring: None,
         };
         if cx.settings().toolchain.check_at_launch {
             store.check_toolchain(cx);
         }
+        if cx.settings().layout.reopen_projects {
+            store.restore(cx);
+        }
         store
+    }
+
+    pub fn default_location(&self) -> PathBuf {
+        self.state.last_location().map_or_else(
+            || {
+                paths::user_home()
+                    .unwrap_or_else(|| PathBuf::from("/"))
+                    .join("code")
+            },
+            Path::to_path_buf,
+        )
+    }
+
+    fn restore(&mut self, cx: &mut Context<Store>) {
+        let recent: Vec<PathBuf> = self.state.recent.iter().rev().cloned().collect();
+        let wanted: Vec<(ProjectId, PathBuf)> = recent
+            .into_iter()
+            .map(|dir| (self.allocate(), dir))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        self.restoring = Some(cx.spawn(async move |this, cx| {
+            let opened = cx
+                .background_executor()
+                .spawn(async move {
+                    wanted
+                        .into_iter()
+                        .map(|(id, dir)| {
+                            let opened = Opened::open(id, &dir);
+                            (dir, opened)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            this.update(cx, |store, cx| store.restored(opened, cx))
+        }));
+    }
+
+    fn restored(
+        &mut self,
+        opened: Vec<(PathBuf, Result<Opened, espx_core::Error>)>,
+        cx: &mut Context<Store>,
+    ) {
+        let before = self.state.clone();
+        for (dir, result) in opened {
+            match result {
+                Ok(opened) => {
+                    if !self
+                        .projects
+                        .iter()
+                        .any(|known| known.project.dir == opened.project.dir)
+                    {
+                        self.projects.push(opened);
+                    }
+                }
+                Err(_) => self.state.forget(&dir),
+            }
+        }
+        if self.state != before {
+            self.save_state();
+        }
+        cx.notify();
+    }
+
+    fn save_state(&mut self) {
+        if let Err(error) = self.state.save(&state::file()) {
+            self.notice = Some(format!(
+                "Could not save the open projects to {}: {error}",
+                state::file().display()
+            ));
+        }
     }
 
     pub fn project(&self, id: ProjectId) -> Option<&Opened> {
@@ -195,11 +278,17 @@ impl Store {
             multiple: false,
             prompt: Some("Open".into()),
         });
-        self.opening = Some(cx.spawn(async move |this, cx| {
+        self.picking = Some(cx.spawn(async move |this, cx| {
             let Some(dir) = picked.await??.and_then(|paths| paths.into_iter().next()) else {
                 return Ok(());
             };
-            let id = this.update(cx, |store, _| store.allocate())?;
+            this.update(cx, |store, cx| store.open_dir(dir, cx))
+        }));
+    }
+
+    pub fn open_dir(&mut self, dir: PathBuf, cx: &mut Context<Store>) {
+        let id = self.allocate();
+        self.opening = Some(cx.spawn(async move |this, cx| {
             let opened = cx
                 .background_executor()
                 .spawn({
@@ -410,6 +499,11 @@ impl Store {
     pub fn close_project(&mut self, id: ProjectId, cx: &mut Context<Store>) {
         self.stop(id, cx);
         self.sessions.remove(&id);
+        if let Some(opened) = self.project(id) {
+            let dir = opened.project.dir.clone();
+            self.state.forget(&dir);
+            self.save_state();
+        }
         self.projects.retain(|opened| opened.id != id);
         cx.emit(StoreEvent::ProjectClosed(id));
         cx.notify();
@@ -434,6 +528,8 @@ impl Store {
         match opened {
             Ok(opened) => {
                 self.notice = None;
+                self.state.opened(&opened.project.dir);
+                self.save_state();
                 let known = self
                     .projects
                     .iter()

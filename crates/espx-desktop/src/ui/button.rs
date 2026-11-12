@@ -350,6 +350,12 @@ impl IconButton {
         self.color = color;
         self
     }
+
+    #[must_use]
+    pub fn track_focus(mut self, focus: &FocusHandle) -> IconButton {
+        self.base = self.base.track_focus(focus);
+        self
+    }
 }
 
 impl Clickable for IconButton {

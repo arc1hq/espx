@@ -75,6 +75,7 @@ pub struct TextInput {
     layout: Option<ShapedLine>,
     bounds: Option<Bounds<Pixels>>,
     selecting: bool,
+    disabled: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -97,6 +98,7 @@ impl TextInput {
             layout: None,
             bounds: None,
             selecting: false,
+            disabled: false,
         }
     }
 
@@ -112,7 +114,29 @@ impl TextInput {
         self.set_content(SharedString::default(), 0..0, cx);
     }
 
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<TextInput>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            self.focus = self.focus.clone().tab_stop(!disabled);
+            cx.notify();
+        }
+    }
+
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<TextInput>) {
+        let text = text.into();
+        let end = text.len();
+        self.set_content(text, end..end, cx);
+    }
+
+    pub fn set_text_selected(
+        &mut self,
+        text: impl Into<SharedString>,
+        cx: &mut Context<TextInput>,
+    ) {
         let text = text.into();
         let all = 0..text.len();
         self.set_content(text, all, cx);
@@ -163,6 +187,9 @@ impl TextInput {
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<TextInput>) {
+        if self.disabled {
+            return;
+        }
         let content = format!(
             "{}{text}{}",
             &self.content[..range.start],
@@ -278,6 +305,9 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<TextInput>) {
+        if self.disabled {
+            return;
+        }
         cx.emit(InputEvent::Submitted(self.content.clone()));
     }
 
@@ -300,6 +330,9 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<TextInput>,
     ) {
+        if self.disabled {
+            return;
+        }
         self.focus.focus(window);
         self.selecting = true;
         let index = self.index_for_position(event.position);
@@ -392,6 +425,9 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         cx: &mut Context<TextInput>,
     ) {
+        if self.disabled {
+            return;
+        }
         let range = self.target_range(range_utf16.as_ref());
         let content = format!(
             "{}{text}{}",
@@ -446,9 +482,14 @@ impl Render for TextInput {
             .flex()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .cursor(CursorStyle::IBeam)
+            .cursor(if self.disabled {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::IBeam
+            })
             .on_action(cx.listener(TextInput::backspace))
             .on_action(cx.listener(TextInput::delete))
             .on_action(cx.listener(TextInput::delete_word_left))
@@ -654,6 +695,7 @@ pub struct InputField {
     input: Entity<TextInput>,
     icon: Option<IconName>,
     end_slot: Option<AnyElement>,
+    invalid: bool,
 }
 
 impl InputField {
@@ -662,7 +704,14 @@ impl InputField {
             input: input.clone(),
             icon: None,
             end_slot: None,
+            invalid: false,
         }
+    }
+
+    #[must_use]
+    pub fn invalid(mut self, invalid: bool) -> InputField {
+        self.invalid = invalid;
+        self
     }
 
     #[must_use]
@@ -681,19 +730,23 @@ impl InputField {
 impl RenderOnce for InputField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let focused = self.input.read(cx).is_focused(window);
+        let input = self.input.read(cx);
+        let focused = input.is_focused(window);
+        let disabled = input.is_disabled();
+        let border = match (self.invalid, focused) {
+            (true, _) => cx.theme().status().error,
+            (false, true) => colors.border_focused,
+            (false, false) => colors.border_strong,
+        };
         h_flex()
             .h(px(30.))
             .gap(Spacing::Medium.px())
             .px(Spacing::Medium.px())
             .rounded(px(6.))
             .border_1()
-            .border_color(if focused {
-                colors.border_focused
-            } else {
-                colors.border_strong
-            })
+            .border_color(border)
             .bg(colors.surface)
+            .when(disabled, |field| field.opacity(0.45))
             .when_some(self.icon, |field, icon| {
                 field.child(
                     Icon::new(icon)

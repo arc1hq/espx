@@ -39,6 +39,7 @@ pub struct LayoutSettings {
     pub sidebar_width: SidebarWidth,
     pub status_bar: bool,
     pub get_started: bool,
+    pub reopen_projects: bool,
 }
 
 impl Default for LayoutSettings {
@@ -48,6 +49,7 @@ impl Default for LayoutSettings {
             sidebar_width: SidebarWidth::Default,
             status_bar: true,
             get_started: true,
+            reopen_projects: true,
         }
     }
 }
@@ -365,7 +367,7 @@ pub fn load(path: &Path) -> Loaded {
     }
 }
 
-fn save(path: &Path, text: &str) -> io::Result<()> {
+pub fn save(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -501,6 +503,7 @@ mod tests {
         assert_eq!(settings.layout.sidebar, SidebarPosition::Left);
         assert_eq!(settings.layout.sidebar_width.width(), px(208.));
         assert!(settings.layout.status_bar && settings.layout.get_started);
+        assert!(settings.layout.reopen_projects);
         assert_eq!(settings.output.max_lines, 4000);
         assert_eq!(
             settings.notifications.duration.lifetime(),
@@ -526,6 +529,7 @@ sidebar = "right"
 sidebar_width = "wide"
 status_bar = false
 get_started = false
+reopen_projects = false
 
 [output]
 follow = false
@@ -558,6 +562,7 @@ status_bar = false
         assert_eq!(settings.layout.sidebar, SidebarPosition::Right);
         assert_eq!(settings.layout.sidebar_width, SidebarWidth::Wide);
         assert!(!settings.layout.status_bar && !settings.layout.get_started);
+        assert!(!settings.layout.reopen_projects);
         assert!(!settings.output.follow && !settings.output.clear_on_run);
         assert!(!settings.output.timestamps);
         assert_eq!(settings.output.max_lines, 1000);
