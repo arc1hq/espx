@@ -10,6 +10,7 @@ mod sidebar;
 mod status_bar;
 mod toolchain;
 
+use crate::connections::ConnectionsEvent;
 use crate::live::ProjectId;
 use crate::session::RunSession;
 use crate::settings::{SettingsStore, SidebarPosition};
@@ -18,6 +19,7 @@ use crate::theme::{self, UI_FONT};
 use crate::ui::prelude::*;
 use crate::ui::{Button, ButtonStyle, IconName, Label, LabelSize, Modal, Toast};
 use command_palette::CommandPalette;
+use espx_core::clients::Client;
 use gpui::{
     actions, Action, DismissEvent, Entity, FocusHandle, Focusable, MouseButton, Subscription, Task,
     WindowControlArea,
@@ -93,6 +95,18 @@ pub struct ResetBoard {
     pub board: String,
 }
 
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct ConnectClient {
+    pub client: Client,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct DisconnectClient {
+    pub client: Client,
+}
+
 pub fn navigate(page: Page) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     dispatch(Navigate { page })
 }
@@ -144,6 +158,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
         let store = cx.new(Store::new);
+        let connections = store.read(cx).connections.clone();
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe(&store, |workspace, _, event, cx| {
@@ -153,6 +168,9 @@ impl Workspace {
                 theme::system_changed(window.appearance(), cx);
             }),
             cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+            cx.subscribe(&connections, |workspace, _, event, cx| match event {
+                ConnectionsEvent::Finished(message) => workspace.toast(message.clone(), cx),
+            }),
         ];
         let focus = cx.focus_handle();
         focus.focus(window);
@@ -403,7 +421,7 @@ impl Workspace {
         let popover = match kind {
             PopoverKind::Toolchain => popovers::toolchain(store, &self.store).into_any_element(),
             PopoverKind::Board => popovers::board(store).into_any_element(),
-            PopoverKind::Agents => popovers::agents(store).into_any_element(),
+            PopoverKind::Agents => popovers::agents(store, cx).into_any_element(),
             PopoverKind::Shortcuts => popovers::shortcuts().into_any_element(),
         };
         let anchored_left = matches!(kind, PopoverKind::Toolchain);
@@ -554,6 +572,16 @@ impl Workspace {
                 .store
                 .update(cx, |store, cx| store.reset_board(board, cx));
             cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, action: &ConnectClient, _, cx| {
+            let client = action.client;
+            let connections = workspace.store.read(cx).connections.clone();
+            connections.update(cx, |connections, cx| connections.connect(client, cx));
+        }))
+        .on_action(cx.listener(|workspace, action: &DisconnectClient, _, cx| {
+            let client = action.client;
+            let connections = workspace.store.read(cx).connections.clone();
+            connections.update(cx, |connections, cx| connections.disconnect(client, cx));
         }))
         .on_action(cx.listener(|workspace, _: &Dismiss, window, cx| {
             workspace.popover = None;

@@ -1868,7 +1868,6 @@ dependencies = [
 name = "espx-mcp"
 version = "0.1.0"
 dependencies = [
- "dirs 6.0.0",
  "espx-core",
  "regex-lite",
  "rmcp",

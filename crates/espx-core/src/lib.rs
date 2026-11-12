@@ -5,6 +5,7 @@ pub mod boards;
 pub mod boot;
 pub mod cargo;
 pub mod chips;
+pub mod clients;
 pub mod config;
 pub mod context;
 pub mod decode;

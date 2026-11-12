@@ -1,5 +1,4 @@
 mod catalog;
-pub mod install;
 mod jobs;
 mod params;
 mod replay;

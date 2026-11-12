@@ -48,6 +48,9 @@ pub fn document() -> Value {
     generator.subschema_for::<crate::config::AgentPolicy>();
     generator.subschema_for::<crate::config::Action>();
     generator.subschema_for::<crate::audit::Entry>();
+    generator.subschema_for::<crate::clients::Client>();
+    generator.subschema_for::<crate::clients::State>();
+    generator.subschema_for::<crate::clients::Change>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "espx",

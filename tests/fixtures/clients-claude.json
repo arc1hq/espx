@@ -1,0 +1,40 @@
+{
+  "numStartups": 41,
+  "installMethod": "native",
+  "autoUpdates": false,
+  "theme": "dark",
+  "mcpServers": {
+    "espx": {
+      "type": "stdio",
+      "command": "/Users/me/.espx/bin/espx",
+      "args": [
+        "mcp"
+      ],
+      "env": {}
+    },
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/"
+    }
+  },
+  "projects": {
+    "/Users/me/code/blinky": {
+      "allowedTools": [],
+      "mcpServers": {
+        "espx": {
+          "type": "stdio",
+          "command": "/Users/me/code/espx/target/debug/espx",
+          "args": [
+            "mcp"
+          ],
+          "env": {}
+        }
+      },
+      "hasTrustDialogAccepted": true
+    },
+    "/Users/me/code/website": {
+      "allowedTools": [],
+      "mcpServers": {}
+    }
+  }
+}
