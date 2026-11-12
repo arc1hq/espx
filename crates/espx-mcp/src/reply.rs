@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reply {
     pub summary: String,
-    pub data: Map<String, Value>,
+    pub data: Box<Map<String, Value>>,
     pub body: Option<String>,
     pub error: bool,
 }
@@ -19,7 +19,7 @@ impl Reply {
     pub fn ok(summary: impl Into<String>, data: Value) -> Reply {
         Reply {
             summary: summary.into(),
-            data: match data {
+            data: Box::new(match data {
                 Value::Object(map) => map,
                 Value::Null => Map::new(),
                 other => {
@@ -27,7 +27,7 @@ impl Reply {
                     map.insert("data".to_string(), other);
                     map
                 }
-            },
+            }),
             body: None,
             error: false,
         }
@@ -64,7 +64,11 @@ impl Reply {
     pub fn structured(&self) -> Value {
         let mut map = Map::new();
         map.insert("summary".to_string(), Value::String(self.summary.clone()));
-        map.extend(self.data.clone());
+        map.extend(
+            self.data
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
         Value::Object(map)
     }
 
@@ -72,7 +76,7 @@ impl Reply {
         let body = match &self.body {
             Some(body) => body.clone(),
             None if self.data.is_empty() => String::new(),
-            None => Value::Object(self.data.clone()).to_string(),
+            None => Value::Object(self.data.as_ref().clone()).to_string(),
         };
         if body.is_empty() {
             self.summary.clone()

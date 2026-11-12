@@ -532,24 +532,10 @@ fn cargo_line(job: &Job, all: &mut Vec<String>, line: String) {
     all.push(line);
 }
 
-fn location(diagnostic: &Diagnostic) -> Option<String> {
-    let file = diagnostic.file.as_deref()?;
-    Some(match (diagnostic.line, diagnostic.column) {
-        (Some(line), Some(column)) => format!("{file}:{line}:{column}"),
-        (Some(line), None) => format!("{file}:{line}"),
-        _ => file.to_string(),
-    })
-}
-
-fn is_summary(diagnostic: &Diagnostic) -> bool {
-    diagnostic.file.is_none()
-        && (diagnostic.message.ends_with("emitted")
-            || diagnostic.message.starts_with("aborting due to"))
-}
-
 fn rendered(diagnostic: &Diagnostic) -> String {
     diagnostic.rendered.clone().unwrap_or_else(|| {
-        let place = location(diagnostic)
+        let place = diagnostic
+            .place()
             .map(|place| format!("\n  --> {place}"))
             .unwrap_or_default();
         format!("{}: {}{place}", diagnostic.level, diagnostic.message)
@@ -578,7 +564,8 @@ fn first(kind: &str, found: &[&Diagnostic]) -> String {
         .as_ref()
         .map(|code| format!("{code} "))
         .unwrap_or_default();
-    let place = location(diagnostic)
+    let place = diagnostic
+        .place()
         .map(|place| format!(" at {place}"))
         .unwrap_or_default();
     format!(
@@ -632,7 +619,7 @@ pub fn compile(project: &Project, extra: &[String], job: &Job) -> Result<Compile
         false,
         Sink::Cancellable(&mut |line| cargo_line(job, &mut lines, line), &job.cancel),
         &mut |event| match event {
-            Event::Diagnostic(diagnostic) if !is_summary(diagnostic) => {
+            Event::Diagnostic(diagnostic) if !diagnostic.is_summary() => {
                 found.push(diagnostic.clone());
             }
             Event::Size(measured) => size = Some(*measured),

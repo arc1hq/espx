@@ -1,484 +1,19 @@
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "espx",
+  "description": "Every type espx-core returns, as espx --json prints it and as the board hub hands it to its readers. Generated from the Rust types by cargo test; do not edit.",
   "$defs": {
-    "AgentAction": {
-      "enum": [
-        "flash",
-        "erase",
-        "reset"
-      ],
-      "type": "string"
-    },
-    "AgentConfig": {
-      "additionalProperties": false,
-      "properties": {
-        "boards": {
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "erase": {
-          "default": false,
-          "type": "boolean"
-        },
-        "flash": {
-          "default": true,
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "AgentPolicy": {
-      "properties": {
-        "boards": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "erase": {
-          "type": "boolean"
-        },
-        "flash": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "boards",
-        "flash",
-        "erase"
-      ],
-      "type": "object"
-    },
-    "Arch": {
-      "enum": [
-        "xtensa",
-        "riscv"
-      ],
-      "type": "string"
-    },
-    "Artifact": {
-      "properties": {
-        "file": {
-          "type": "string"
-        },
-        "sha256": {
-          "type": "string"
-        },
-        "size": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "file",
-        "url",
-        "sha256"
-      ],
-      "type": "object"
-    },
-    "AuditEntry": {
-      "oneOf": [
-        {
-          "properties": {
-            "outcome": {
-              "const": "ok",
-              "type": "string"
-            }
-          },
-          "required": [
-            "outcome"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "detail": {
-              "$ref": "#/$defs/ErrorReport"
-            },
-            "outcome": {
-              "const": "denied",
-              "type": "string"
-            }
-          },
-          "required": [
-            "outcome",
-            "detail"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "detail": {
-              "$ref": "#/$defs/ErrorReport"
-            },
-            "outcome": {
-              "const": "failed",
-              "type": "string"
-            }
-          },
-          "required": [
-            "outcome",
-            "detail"
-          ],
-          "type": "object"
-        }
-      ],
-      "properties": {
-        "args": {
-          "default": null
-        },
-        "board": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "client": {
-          "type": "string"
-        },
-        "ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "tool": {
-          "type": "string"
-        },
-        "ts": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "ts",
-        "client",
-        "tool",
-        "ms"
-      ],
-      "type": "object"
-    },
-    "Batch": {
-      "properties": {
-        "dropped": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "events": {
-          "items": {
-            "$ref": "#/$defs/Sequenced"
-          },
-          "type": "array"
-        },
-        "next": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "events",
-        "next",
-        "dropped"
-      ],
-      "type": "object"
-    },
-    "Board": {
-      "properties": {
-        "button": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "chip": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "led": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "led_kind": {
-          "type": "string"
-        },
-        "link": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "uart_rx": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "uart_tx": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "usb": {
-          "items": {
-            "$ref": "#/$defs/Usb"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "chip",
-        "usb",
-        "led_kind",
-        "button",
-        "uart_tx",
-        "uart_rx",
-        "link"
-      ],
-      "type": "object"
-    },
-    "BoardBinding": {
-      "additionalProperties": false,
-      "properties": {
-        "baud": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "BoardInfo": {
-      "properties": {
-        "chip": {
-          "type": "string"
-        },
-        "crystal": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "features": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "flash_size": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mac": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "revision": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "chip"
-      ],
-      "type": "object"
-    },
-    "BoardState": {
-      "properties": {
-        "connected": {
-          "type": "boolean"
-        },
-        "id": {
-          "type": "string"
-        },
-        "lease": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "port": {
-          "$ref": "#/$defs/Port"
-        },
-        "session": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "port",
-        "connected"
-      ],
-      "type": "object"
-    },
-    "BoardTarget": {
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "port": {
-          "type": "string"
-        },
-        "selected_by": {
-          "$ref": "#/$defs/Selection"
-        }
-      },
-      "required": [
-        "id",
-        "port",
-        "selected_by"
-      ],
-      "type": "object"
-    },
-    "BootReason": {
-      "enum": [
-        "power_on",
-        "software",
-        "watchdog",
-        "brownout",
-        "panic",
-        "deep_sleep",
-        "external",
-        "usb",
-        "unknown"
-      ],
-      "type": "string"
-    },
-    "Check": {
-      "oneOf": [
-        {
-          "properties": {
-            "detail": {
-              "type": "string"
-            },
-            "status": {
-              "const": "ok",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "detail"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "status": {
-              "const": "missing",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "detail": {
-              "properties": {
-                "installed": {
-                  "type": "string"
-                },
-                "latest": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "installed",
-                "latest"
-              ],
-              "type": "object"
-            },
-            "status": {
-              "const": "outdated",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "detail"
-          ],
-          "type": "object"
-        }
-      ],
-      "properties": {
-        "fix": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "optional": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "name",
-        "optional",
-        "fix"
-      ],
-      "type": "object"
-    },
     "Chip": {
+      "type": "object",
       "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
         "arch": {
           "$ref": "#/$defs/Arch"
-        },
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
         },
         "rust_target": {
           "type": "string"
@@ -493,24 +28,153 @@
         "arch",
         "rust_target",
         "stable"
-      ],
-      "type": "object"
+      ]
     },
-    "Context": {
+    "Arch": {
+      "type": "string",
+      "enum": [
+        "xtensa",
+        "riscv"
+      ]
+    },
+    "Board": {
+      "type": "object",
       "properties": {
-        "attached": {
-          "items": {
-            "$ref": "#/$defs/Port"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
+        "id": {
+          "type": "string"
         },
-        "binary": {
+        "name": {
+          "type": "string"
+        },
+        "chip": {
+          "type": "string"
+        },
+        "usb": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Usb"
+          }
+        },
+        "led": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "led_kind": {
+          "type": "string"
+        },
+        "button": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "uart_tx": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "uart_rx": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "link": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "chip",
+        "usb",
+        "led_kind",
+        "button",
+        "uart_tx",
+        "uart_rx",
+        "link"
+      ]
+    },
+    "Usb": {
+      "type": "object",
+      "properties": {
+        "vid": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "pid": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "serial_number": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "manufacturer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "vid",
+        "pid"
+      ]
+    },
+    "Dependency": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "Context": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project"
+        },
+        "chip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Chip"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "board": {
@@ -529,6 +193,69 @@
             "null"
           ]
         },
+        "locked": {
+          "type": "boolean"
+        },
+        "crates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        },
+        "hal_features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "binary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "examples": {
+          "$ref": "#/$defs/Examples"
+        },
+        "attached": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Port"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "locked",
+        "crates",
+        "hal_features",
+        "examples"
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "channel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "chip": {
           "anyOf": [
             {
@@ -539,108 +266,765 @@
             }
           ]
         },
-        "crates": {
-          "items": {
-            "$ref": "#/$defs/Dependency"
-          },
-          "type": "array"
-        },
-        "examples": {
-          "$ref": "#/$defs/Examples"
-        },
-        "hal_features": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "locked": {
+        "defmt": {
           "type": "boolean"
-        },
-        "project": {
-          "$ref": "#/$defs/Project"
         }
       },
       "required": [
-        "project",
-        "locked",
-        "crates",
-        "hal_features",
-        "examples"
-      ],
-      "type": "object"
+        "dir",
+        "name",
+        "defmt"
+      ]
     },
-    "Dependency": {
+    "Examples": {
+      "type": "object",
       "properties": {
-        "name": {
-          "type": "string"
-        },
-        "source": {
+        "tag": {
           "type": [
             "string",
             "null"
           ]
         },
+        "cache": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Port": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "usb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "board_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "description"
+      ]
+    },
+    "NeedsHuman": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/HumanAction"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "message"
+      ]
+    },
+    "HumanAction": {
+      "type": "string",
+      "enum": [
+        "download_mode",
+        "replug"
+      ]
+    },
+    "BoardInfo": {
+      "type": "object",
+      "properties": {
+        "chip": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crystal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flash_size": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mac": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "chip"
+      ]
+    },
+    "Artifact": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "file",
+        "url",
+        "sha256"
+      ]
+    },
+    "Release": {
+      "type": "object",
+      "properties": {
         "version": {
+          "type": "string"
+        },
+        "notes_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "ToolRelease": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "artifact": {
+          "$ref": "#/$defs/Artifact"
+        }
+      },
+      "required": [
+        "version",
+        "artifact"
+      ]
+    },
+    "Sync": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sync": {
+              "type": "string",
+              "const": "up_to_date"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sync",
+            "detail"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sync": {
+              "type": "string",
+              "const": "install"
+            },
+            "detail": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "previous": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "version"
+              ]
+            }
+          },
+          "required": [
+            "sync",
+            "detail"
+          ]
+        }
+      ]
+    },
+    "UpdateCheck": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "latest": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "notes_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "current",
+        "latest",
+        "available"
+      ]
+    },
+    "Check": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "fix": {
           "type": "string"
         }
       },
       "required": [
         "name",
-        "version"
+        "optional",
+        "fix"
       ],
-      "type": "object"
-    },
-    "Device": {
-      "properties": {
-        "board": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BoardInfo"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ok"
             },
-            {
-              "type": "null"
+            "detail": {
+              "type": "string"
             }
+          },
+          "required": [
+            "status",
+            "detail"
           ]
         },
-        "error": {
-          "type": [
-            "string",
-            "null"
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "missing"
+            }
+          },
+          "required": [
+            "status"
           ]
         },
-        "lease": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Lease"
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "outdated"
             },
-            {
-              "type": "null"
+            "detail": {
+              "type": "object",
+              "properties": {
+                "installed": {
+                  "type": "string"
+                },
+                "latest": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "installed",
+                "latest"
+              ]
             }
+          },
+          "required": [
+            "status",
+            "detail"
           ]
-        },
-        "port": {
-          "$ref": "#/$defs/Port"
         }
-      },
-      "required": [
-        "port"
-      ],
-      "type": "object"
+      ]
     },
-    "Diagnostic": {
-      "properties": {
-        "code": {
-          "type": [
-            "string",
-            "null"
+    "Event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Level"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "module": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "location": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "event": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "required": [
+            "event",
+            "text"
           ]
         },
-        "column": {
-          "format": "uint32",
-          "minimum": 0,
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "reset"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "warning"
+            }
+          },
+          "required": [
+            "event",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Frame"
+              }
+            },
+            "event": {
+              "type": "string",
+              "const": "panic"
+            }
+          },
+          "required": [
+            "event",
+            "message",
+            "frames"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hex": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "required": [
+            "event",
+            "hex"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            },
+            "code": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "raw": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "boot"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "address": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Frame"
+              }
+            },
+            "event": {
+              "type": "string",
+              "const": "exception"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "diagnostic"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "size"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "expected"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "rejected"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "matched"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "after_ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "timeout"
+            }
+          },
+          "required": [
+            "event",
+            "after_ms"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "port": {
+              "$ref": "#/$defs/Port"
+            },
+            "event": {
+              "type": "string",
+              "const": "attached"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "detached"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "reconnected"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "percent": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "event": {
+              "type": "string",
+              "const": "flashing"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "flashed"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ]
+        }
+      ]
+    },
+    "Level": {
+      "type": "string",
+      "enum": [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ]
+    },
+    "Frame": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "function": {
           "type": [
-            "integer",
+            "string",
             "null"
           ]
         },
@@ -650,19 +1034,69 @@
             "null"
           ]
         },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "address"
+      ]
+    },
+    "BootReason": {
+      "type": "string",
+      "enum": [
+        "power_on",
+        "software",
+        "watchdog",
+        "brownout",
+        "panic",
+        "deep_sleep",
+        "external",
+        "usb",
+        "unknown"
+      ]
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
         "level": {
           "type": "string"
         },
-        "line": {
-          "format": "uint32",
-          "minimum": 0,
+        "code": {
           "type": [
-            "integer",
+            "string",
             "null"
           ]
         },
         "message": {
           "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
         },
         "rendered": {
           "type": [
@@ -674,10 +1108,432 @@
       "required": [
         "level",
         "message"
+      ]
+    },
+    "Size": {
+      "type": "object",
+      "properties": {
+        "flash": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ram": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "app_partition": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "flash",
+        "ram"
+      ]
+    },
+    "Stamped": {
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ts"
       ],
-      "type": "object"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Level"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "module": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "location": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "event": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "required": [
+            "event",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "reset"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "warning"
+            }
+          },
+          "required": [
+            "event",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Frame"
+              }
+            },
+            "event": {
+              "type": "string",
+              "const": "panic"
+            }
+          },
+          "required": [
+            "event",
+            "message",
+            "frames"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hex": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "required": [
+            "event",
+            "hex"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            },
+            "code": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "raw": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "boot"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "address": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Frame"
+              }
+            },
+            "event": {
+              "type": "string",
+              "const": "exception"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "diagnostic"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "size"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "expected"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "rejected"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "matched"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "after_ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "timeout"
+            }
+          },
+          "required": [
+            "event",
+            "after_ms"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "port": {
+              "$ref": "#/$defs/Port"
+            },
+            "event": {
+              "type": "string",
+              "const": "attached"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "detached"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "reconnected"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "percent": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "event": {
+              "type": "string",
+              "const": "flashing"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "flashed"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ]
+        }
+      ]
+    },
+    "ErrorReport": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
     },
     "ErrorCode": {
+      "type": "string",
       "enum": [
         "not_project",
         "rust_not_found",
@@ -724,460 +1580,47 @@
         "policy_denied",
         "interrupted",
         "io"
-      ],
-      "type": "string"
-    },
-    "ErrorReport": {
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/ErrorCode"
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "code",
-        "message"
-      ],
-      "type": "object"
-    },
-    "Event": {
-      "oneOf": [
-        {
-          "properties": {
-            "event": {
-              "const": "line",
-              "type": "string"
-            },
-            "level": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Level"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "location": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "module": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "text"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "reset",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "warning",
-              "type": "string"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "message"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "panic",
-              "type": "string"
-            },
-            "frames": {
-              "items": {
-                "$ref": "#/$defs/Frame"
-              },
-              "type": "array"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "message",
-            "frames"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "bytes",
-              "type": "string"
-            },
-            "hex": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "hex"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "code": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "event": {
-              "const": "boot",
-              "type": "string"
-            },
-            "raw": {
-              "type": "string"
-            },
-            "reason": {
-              "$ref": "#/$defs/BootReason"
-            }
-          },
-          "required": [
-            "event",
-            "reason",
-            "raw"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "address": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "event": {
-              "const": "exception",
-              "type": "string"
-            },
-            "frames": {
-              "items": {
-                "$ref": "#/$defs/Frame"
-              },
-              "type": "array"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "kind",
-            "frames"
-          ],
-          "type": "object"
-        },
-        {
-          "$ref": "#/$defs/Diagnostic",
-          "properties": {
-            "event": {
-              "const": "diagnostic",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "$ref": "#/$defs/Size",
-          "properties": {
-            "event": {
-              "const": "size",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "expected",
-              "type": "string"
-            },
-            "index": {
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern",
-            "index"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "rejected",
-              "type": "string"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "matched",
-              "type": "string"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "after_ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "event": {
-              "const": "timeout",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "after_ms"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "done",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "attached",
-              "type": "string"
-            },
-            "port": {
-              "$ref": "#/$defs/Port"
-            }
-          },
-          "required": [
-            "event",
-            "port"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "detached",
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "path"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "reconnected",
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "path"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "flashing",
-              "type": "string"
-            },
-            "percent": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "event",
-            "percent"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "bytes": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "event": {
-              "const": "flashed",
-              "type": "string"
-            },
-            "ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "event",
-            "bytes",
-            "ms"
-          ],
-          "type": "object"
-        }
       ]
     },
-    "Examples": {
+    "Device": {
+      "type": "object",
       "properties": {
-        "cache": {
+        "port": {
+          "$ref": "#/$defs/Port"
+        },
+        "board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
           "type": [
             "string",
             "null"
           ]
         },
-        "files": {
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "tag": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "Frame": {
-      "properties": {
-        "address": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "file": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "function": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "line": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
+        "lease": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lease"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
       "required": [
-        "address"
-      ],
-      "type": "object"
-    },
-    "HumanAction": {
-      "enum": [
-        "download_mode",
-        "replug"
-      ],
-      "type": "string"
+        "port"
+      ]
     },
     "Lease": {
+      "type": "object",
       "properties": {
         "board": {
           "type": "string"
@@ -1189,20 +1632,558 @@
       "required": [
         "board",
         "holder"
-      ],
-      "type": "object"
+      ]
     },
-    "Level": {
-      "enum": [
-        "trace",
-        "debug",
-        "info",
-        "warn",
-        "error"
+    "BoardState": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "port": {
+          "$ref": "#/$defs/Port"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "lease": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "port",
+        "connected"
+      ]
+    },
+    "Sequenced": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "seq",
+        "ts"
       ],
-      "type": "string"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Level"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "module": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "location": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "event": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "required": [
+            "event",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "reset"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "warning"
+            }
+          },
+          "required": [
+            "event",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Frame"
+              }
+            },
+            "event": {
+              "type": "string",
+              "const": "panic"
+            }
+          },
+          "required": [
+            "event",
+            "message",
+            "frames"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hex": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "required": [
+            "event",
+            "hex"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/BootReason"
+            },
+            "code": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "raw": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "boot"
+            }
+          },
+          "required": [
+            "event",
+            "reason",
+            "raw"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "address": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Frame"
+              }
+            },
+            "event": {
+              "type": "string",
+              "const": "exception"
+            }
+          },
+          "required": [
+            "event",
+            "kind",
+            "frames"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Diagnostic",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "diagnostic"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "$ref": "#/$defs/Size",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "size"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "expected"
+            }
+          },
+          "required": [
+            "event",
+            "pattern",
+            "index"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "rejected"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "matched"
+            }
+          },
+          "required": [
+            "event",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "after_ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "timeout"
+            }
+          },
+          "required": [
+            "event",
+            "after_ms"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "port": {
+              "$ref": "#/$defs/Port"
+            },
+            "event": {
+              "type": "string",
+              "const": "attached"
+            }
+          },
+          "required": [
+            "event",
+            "port"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "detached"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string",
+              "const": "reconnected"
+            }
+          },
+          "required": [
+            "event",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "percent": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "event": {
+              "type": "string",
+              "const": "flashing"
+            }
+          },
+          "required": [
+            "event",
+            "percent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "event": {
+              "type": "string",
+              "const": "flashed"
+            }
+          },
+          "required": [
+            "event",
+            "bytes",
+            "ms"
+          ]
+        }
+      ]
+    },
+    "Batch": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sequenced"
+          }
+        },
+        "next": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dropped": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "events",
+        "next",
+        "dropped"
+      ]
+    },
+    "ProjectConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "BoardBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baud": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      }
+    },
+    "AgentConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "boards": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "erase": {
+          "type": "boolean",
+          "default": false
+        },
+        "flash": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "BoardTarget": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "port": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected_by": {
+          "$ref": "#/$defs/Selection"
+        }
+      },
+      "required": [
+        "id",
+        "port",
+        "selected_by"
+      ]
+    },
+    "Selection": {
+      "type": "string",
+      "enum": [
+        "flag",
+        "name",
+        "project",
+        "single"
+      ]
     },
     "Named": {
+      "type": "object",
       "properties": {
         "id": {
           "type": "string"
@@ -1214,1100 +2195,119 @@
       "required": [
         "id",
         "name"
-      ],
-      "type": "object"
-    },
-    "NeedsHuman": {
-      "properties": {
-        "action": {
-          "$ref": "#/$defs/HumanAction"
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "action",
-        "message"
-      ],
-      "type": "object"
-    },
-    "Port": {
-      "properties": {
-        "board_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "description": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "usb": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Usb"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "path",
-        "description"
-      ],
-      "type": "object"
-    },
-    "Project": {
-      "properties": {
-        "channel": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "chip": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Chip"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "defmt": {
-          "type": "boolean"
-        },
-        "dir": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "target": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "dir",
-        "name",
-        "defmt"
-      ],
-      "type": "object"
-    },
-    "ProjectConfig": {
-      "additionalProperties": false,
-      "properties": {
-        "agent": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "board": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BoardBinding"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "Release": {
-      "properties": {
-        "artifact": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Artifact"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "notes_url": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "version"
-      ],
-      "type": "object"
-    },
-    "Selection": {
-      "enum": [
-        "flag",
-        "name",
-        "project",
-        "single"
-      ],
-      "type": "string"
-    },
-    "Sequenced": {
-      "oneOf": [
-        {
-          "properties": {
-            "event": {
-              "const": "line",
-              "type": "string"
-            },
-            "level": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Level"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "location": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "module": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "text"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "reset",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "warning",
-              "type": "string"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "message"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "panic",
-              "type": "string"
-            },
-            "frames": {
-              "items": {
-                "$ref": "#/$defs/Frame"
-              },
-              "type": "array"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "message",
-            "frames"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "bytes",
-              "type": "string"
-            },
-            "hex": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "hex"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "code": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "event": {
-              "const": "boot",
-              "type": "string"
-            },
-            "raw": {
-              "type": "string"
-            },
-            "reason": {
-              "$ref": "#/$defs/BootReason"
-            }
-          },
-          "required": [
-            "event",
-            "reason",
-            "raw"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "address": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "event": {
-              "const": "exception",
-              "type": "string"
-            },
-            "frames": {
-              "items": {
-                "$ref": "#/$defs/Frame"
-              },
-              "type": "array"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "kind",
-            "frames"
-          ],
-          "type": "object"
-        },
-        {
-          "$ref": "#/$defs/Diagnostic",
-          "properties": {
-            "event": {
-              "const": "diagnostic",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "$ref": "#/$defs/Size",
-          "properties": {
-            "event": {
-              "const": "size",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "expected",
-              "type": "string"
-            },
-            "index": {
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern",
-            "index"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "rejected",
-              "type": "string"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "matched",
-              "type": "string"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "after_ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "event": {
-              "const": "timeout",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "after_ms"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "done",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "attached",
-              "type": "string"
-            },
-            "port": {
-              "$ref": "#/$defs/Port"
-            }
-          },
-          "required": [
-            "event",
-            "port"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "detached",
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "path"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "reconnected",
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "path"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "flashing",
-              "type": "string"
-            },
-            "percent": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "event",
-            "percent"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "bytes": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "event": {
-              "const": "flashed",
-              "type": "string"
-            },
-            "ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "event",
-            "bytes",
-            "ms"
-          ],
-          "type": "object"
-        }
-      ],
-      "properties": {
-        "seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "ts": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "seq",
-        "ts"
-      ],
-      "type": "object"
-    },
-    "Size": {
-      "properties": {
-        "app_partition": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "flash": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "ram": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "flash",
-        "ram"
-      ],
-      "type": "object"
-    },
-    "Stamped": {
-      "oneOf": [
-        {
-          "properties": {
-            "event": {
-              "const": "line",
-              "type": "string"
-            },
-            "level": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Level"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "location": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "module": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "text"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "reset",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "warning",
-              "type": "string"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "message"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "panic",
-              "type": "string"
-            },
-            "frames": {
-              "items": {
-                "$ref": "#/$defs/Frame"
-              },
-              "type": "array"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "message",
-            "frames"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "bytes",
-              "type": "string"
-            },
-            "hex": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "hex"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "code": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "event": {
-              "const": "boot",
-              "type": "string"
-            },
-            "raw": {
-              "type": "string"
-            },
-            "reason": {
-              "$ref": "#/$defs/BootReason"
-            }
-          },
-          "required": [
-            "event",
-            "reason",
-            "raw"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "address": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "event": {
-              "const": "exception",
-              "type": "string"
-            },
-            "frames": {
-              "items": {
-                "$ref": "#/$defs/Frame"
-              },
-              "type": "array"
-            },
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "kind",
-            "frames"
-          ],
-          "type": "object"
-        },
-        {
-          "$ref": "#/$defs/Diagnostic",
-          "properties": {
-            "event": {
-              "const": "diagnostic",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "$ref": "#/$defs/Size",
-          "properties": {
-            "event": {
-              "const": "size",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "expected",
-              "type": "string"
-            },
-            "index": {
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern",
-            "index"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "rejected",
-              "type": "string"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "matched",
-              "type": "string"
-            },
-            "pattern": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "pattern"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "after_ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "event": {
-              "const": "timeout",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "after_ms"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "done",
-              "type": "string"
-            }
-          },
-          "required": [
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "attached",
-              "type": "string"
-            },
-            "port": {
-              "$ref": "#/$defs/Port"
-            }
-          },
-          "required": [
-            "event",
-            "port"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "detached",
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "path"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "reconnected",
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "event",
-            "path"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "event": {
-              "const": "flashing",
-              "type": "string"
-            },
-            "percent": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "event",
-            "percent"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "bytes": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "event": {
-              "const": "flashed",
-              "type": "string"
-            },
-            "ms": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "event",
-            "bytes",
-            "ms"
-          ],
-          "type": "object"
-        }
-      ],
-      "properties": {
-        "ts": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "ts"
-      ],
-      "type": "object"
-    },
-    "Sync": {
-      "oneOf": [
-        {
-          "properties": {
-            "detail": {
-              "type": "string"
-            },
-            "sync": {
-              "const": "up_to_date",
-              "type": "string"
-            }
-          },
-          "required": [
-            "sync",
-            "detail"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "detail": {
-              "properties": {
-                "previous": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "size": {
-                  "format": "uint64",
-                  "minimum": 0,
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "version": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "version"
-              ],
-              "type": "object"
-            },
-            "sync": {
-              "const": "install",
-              "type": "string"
-            }
-          },
-          "required": [
-            "sync",
-            "detail"
-          ],
-          "type": "object"
-        }
       ]
     },
-    "ToolRelease": {
+    "AgentPolicy": {
+      "type": "object",
       "properties": {
-        "artifact": {
-          "$ref": "#/$defs/Artifact"
+        "boards": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "version",
-        "artifact"
-      ],
-      "type": "object"
-    },
-    "UpdateCheck": {
-      "properties": {
-        "artifact": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Artifact"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "available": {
+        "flash": {
           "type": "boolean"
         },
-        "current": {
-          "type": "string"
-        },
-        "latest": {
-          "type": "string"
-        },
-        "notes_url": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "erase": {
+          "type": "boolean"
         }
       },
       "required": [
-        "current",
-        "latest",
-        "available"
-      ],
-      "type": "object"
+        "boards",
+        "flash",
+        "erase"
+      ]
     },
-    "Usb": {
+    "AgentAction": {
+      "type": "string",
+      "enum": [
+        "flash",
+        "erase",
+        "reset"
+      ]
+    },
+    "AuditEntry": {
+      "type": "object",
       "properties": {
-        "manufacturer": {
+        "ts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "client": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "args": {
+          "default": null
+        },
+        "board": {
           "type": [
             "string",
             "null"
           ]
         },
-        "pid": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "product": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "serial_number": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "vid": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        "ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
-        "vid",
-        "pid"
+        "ts",
+        "client",
+        "tool",
+        "ms"
       ],
-      "type": "object"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "ok"
+            }
+          },
+          "required": [
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "denied"
+            },
+            "detail": {
+              "$ref": "#/$defs/ErrorReport"
+            }
+          },
+          "required": [
+            "outcome",
+            "detail"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            },
+            "detail": {
+              "$ref": "#/$defs/ErrorReport"
+            }
+          },
+          "required": [
+            "outcome",
+            "detail"
+          ]
+        }
+      ]
     }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Every type espx-core returns, as espx --json prints it and as the board hub hands it to its readers. Generated from the Rust types by cargo test; do not edit.",
-  "title": "espx"
+  }
 }

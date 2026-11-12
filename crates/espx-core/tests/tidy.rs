@@ -11,6 +11,7 @@ const DEPENDENCIES: &[&str] = &[
     "dirs",
     "espx-core",
     "espx-mcp",
+    "gpui",
     "object",
     "regex-lite",
     "rmcp",
@@ -27,6 +28,10 @@ const DEPENDENCIES: &[&str] = &[
 const ASYNC: &[&str] = &["tokio", "rmcp"];
 
 const ASYNC_CRATE: &str = "espx-mcp";
+
+const UI: &[&str] = &["gpui"];
+
+const UI_CRATE: &str = "espx-desktop";
 
 const FLAG_OWNERS: &[(&str, &str)] = &[
     ("crates/espx-core/src/cargo.rs", "cargo and cargo espflash"),
@@ -425,8 +430,7 @@ fn the_dependency_set_is_a_deliberate_list() {
     );
 }
 
-#[test]
-fn async_stays_in_the_mcp_crate() {
+fn outside(owner: &str, deps: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     for dir in crates() {
         let path = dir.join("Cargo.toml");
@@ -436,20 +440,36 @@ fn async_stays_in_the_mcp_crate() {
             .and_then(|p| p.get("name"))
             .and_then(toml::Value::as_str)
             .unwrap_or_default();
-        if crate_name == ASYNC_CRATE {
+        if crate_name == owner {
             continue;
         }
         for (section, table) in dependency_tables(&manifest) {
-            for dep in ASYNC {
+            for dep in deps {
                 if table.contains_key(*dep) {
                     found.push(format!("{}: [{section}] {dep}", relative(&path)));
                 }
             }
         }
     }
+    found
+}
+
+#[test]
+fn async_stays_in_the_mcp_crate() {
+    let found = outside(ASYNC_CRATE, ASYNC);
     assert!(
         found.is_empty(),
         "No async, no tokio outside crates/{ASYNC_CRATE} (CLAUDE.md, Gotchas; ROADMAP decision 4). The core stays synchronous and threaded:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_ui_toolkit_stays_in_the_desktop_crate() {
+    let found = outside(UI_CRATE, UI);
+    assert!(
+        found.is_empty(),
+        "gpui belongs to crates/{UI_CRATE} only (CLAUDE.md, Layout). The core returns data and a UI renders it; move the behavior into espx-core instead:\n{}",
         found.join("\n")
     );
 }

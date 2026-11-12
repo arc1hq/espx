@@ -1,0 +1,210 @@
+use super::{dispatch, navigate, on_store, shortcut_rows, CheckToolchain, ConfirmErase, Page};
+use crate::live::{self, Setup};
+use crate::store::{BoardTask, Store};
+use crate::ui::prelude::*;
+use crate::ui::{
+    Button, ButtonSize, ButtonStyle, Icon, IconName, IconSize, Indicator, KeyHint, Label,
+    LabelSize, Popover, Tag,
+};
+use espx_core::audit::Outcome;
+use espx_core::doctor::Status;
+use gpui::Entity;
+
+fn value(text: impl Into<SharedString>) -> Label {
+    Label::new(text)
+        .mono()
+        .size(LabelSize::XSmall)
+        .color(Color::Muted)
+}
+
+pub fn toolchain(store: &Store, handle: &Entity<Store>) -> Popover {
+    let description = match (&store.setup, &store.toolchain) {
+        (Setup::Running(step), _) => format!("Installing in the background: {step}."),
+        (Setup::Failed(error), _) => format!("Setup failed: {error}"),
+        (Setup::Idle, None) => "Checking what is installed…".to_string(),
+        (Setup::Idle, Some(toolchain)) if toolchain.ready() => {
+            "Everything espx needs is installed in ~/.espx.".to_string()
+        }
+        (Setup::Idle, Some(toolchain)) => {
+            format!("{} tools are missing.", toolchain.missing().len())
+        }
+    };
+    let rows = store
+        .toolchain
+        .iter()
+        .flat_map(|toolchain| toolchain.checks.iter().filter(|check| !check.optional))
+        .map(|check| {
+            let state = match &check.status {
+                Status::Ok(version) => h_flex()
+                    .gap(px(6.))
+                    .child(value(
+                        version.split(" (").next().unwrap_or(version).to_string(),
+                    ))
+                    .child(
+                        Icon::new(IconName::CircleCheck)
+                            .size(IconSize::XSmall)
+                            .color(Color::Success),
+                    )
+                    .into_any_element(),
+                Status::Outdated { latest, .. } => {
+                    Tag::new(format!("{latest} available"), Severity::Warning).into_any_element()
+                }
+                Status::Missing => Tag::new("missing", Severity::Error).into_any_element(),
+            };
+            (check.name.clone(), state)
+        })
+        .collect::<Vec<_>>();
+    rows.into_iter()
+        .fold(
+            Popover::new("Toolchain").description(description),
+            |popover, (name, state)| popover.row(name, state),
+        )
+        .footer(
+            Button::new("popover-check", "Check again")
+                .size(ButtonSize::Compact)
+                .on_click(dispatch(CheckToolchain)),
+        )
+        .footer(div().flex_1())
+        .footer(
+            Button::new("popover-toolchain", "Details")
+                .size(ButtonSize::Compact)
+                .on_click(navigate(Page::Toolchain)),
+        )
+        .footer(
+            div().when(
+                store
+                    .toolchain
+                    .as_ref()
+                    .is_some_and(|toolchain| !toolchain.ready())
+                    && !matches!(store.setup, Setup::Running(_)),
+                |slot| {
+                    slot.child(
+                        Button::new("popover-install", "Install")
+                            .style(ButtonStyle::Filled)
+                            .size(ButtonSize::Compact)
+                            .on_click(on_store(handle, Store::install)),
+                    )
+                },
+            ),
+        )
+}
+
+pub fn board(store: &Store) -> Popover {
+    let Some(board) = store.live.boards.first() else {
+        return Popover::new("No board plugged in")
+            .leading(
+                Icon::new(IconName::Usb)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .description(
+                "Connect an ESP32 dev board with a USB cable. espx notices it within a second.",
+            );
+    };
+    let task = store.board_tasks.get(&board.id).copied();
+    let model = board
+        .model
+        .map_or_else(|| board.interface(), str::to_string);
+    let id = board.id.clone();
+    Popover::new(board.label())
+        .leading(Indicator::dot(Color::Success))
+        .description(format!("{model} · connected"))
+        .row("Port", value(board.port.path.clone()))
+        .row("Board id", value(board.id.clone()))
+        .when(store.live.boards.len() > 1, |popover| {
+            popover.row(
+                "Also attached",
+                value(format!("{} more", store.live.boards.len() - 1)),
+            )
+        })
+        .footer(
+            Button::new(
+                "popover-reset",
+                if task == Some(BoardTask::Reset) {
+                    "Resetting…"
+                } else {
+                    "Reset"
+                },
+            )
+            .size(ButtonSize::Compact)
+            .icon(IconName::Refresh)
+            .disabled(task.is_some())
+            .on_click(dispatch(super::ResetBoard { board: id.clone() })),
+        )
+        .footer(
+            Button::new(
+                "popover-erase",
+                if task == Some(BoardTask::Erase) {
+                    "Erasing…"
+                } else {
+                    "Erase…"
+                },
+            )
+            .size(ButtonSize::Compact)
+            .color(Color::Error)
+            .disabled(task.is_some())
+            .on_click(dispatch(ConfirmErase { board: id.clone() })),
+        )
+        .footer(div().flex_1())
+        .footer(
+            Button::new("popover-board", "Details")
+                .size(ButtonSize::Compact)
+                .on_click(navigate(Page::Board(Some(id)))),
+        )
+}
+
+pub fn agents(store: &Store) -> Popover {
+    let recent: Vec<_> = store.live.activity.iter().rev().take(4).collect();
+    recent
+        .into_iter()
+        .fold(
+            Popover::new("AI agents").description(
+                "Optional. Lets your coding agent build, flash and read logs, only on boards you allow.",
+            ),
+            |popover, entry| {
+                let (label, severity) = match &entry.outcome {
+                    Outcome::Ok => ("ok", Severity::Success),
+                    Outcome::Denied(_) => ("denied", Severity::Error),
+                    Outcome::Failed(_) => ("failed", Severity::Warning),
+                };
+                popover.child(
+                    h_flex()
+                        .gap(px(10.))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    Label::new(format!("{} · {}", entry.client, entry.tool))
+                                        .size(LabelSize::Small)
+                                        .truncate(),
+                                )
+                                .child(
+                                    Label::new(live::ago(entry.ts, store.now))
+                                        .mono()
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Placeholder),
+                                ),
+                        )
+                        .child(Tag::new(label, severity)),
+                )
+            },
+        )
+        .footer(div().flex_1())
+        .footer(
+            Button::new("popover-agents", "Permissions and activity")
+                .size(ButtonSize::Compact)
+                .on_click(navigate(Page::Agents)),
+        )
+}
+
+pub fn shortcuts() -> Popover {
+    shortcut_rows().into_iter().fold(
+        Popover::new("Shortcuts").leading(
+            Icon::new(IconName::Keyboard)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        ),
+        |popover, (label, keys)| popover.row(label, KeyHint::new(keys).color(Color::Default)),
+    )
+}

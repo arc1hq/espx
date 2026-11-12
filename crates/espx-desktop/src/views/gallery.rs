@@ -1,0 +1,436 @@
+use crate::theme::ThemeColors;
+use crate::ui::prelude::*;
+use crate::ui::{
+    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, EmptyState,
+    Headline, HeadlineSize, Icon, IconButton, IconName, IconSize, Indicator, KeyHint, Label,
+    LabelSize, List, ListItem, Page, Popover, ProgressBar, Section, SegmentedControl, StatusStrip,
+    Tab, TabBar, Tag, Toast,
+};
+use crate::ui::{InputEvent, InputField, TextInput};
+use gpui::{Entity, Hsla, Subscription};
+
+pub struct GalleryView {
+    input: Entity<TextInput>,
+    submitted: Option<SharedString>,
+    _input_events: Subscription,
+}
+
+impl GalleryView {
+    pub fn new(cx: &mut Context<GalleryView>) -> GalleryView {
+        let input = cx.new(|cx| TextInput::new("Type, then press Enter", cx));
+        let events = cx.subscribe(&input, |gallery, input, event: &InputEvent, cx| {
+            if let InputEvent::Submitted(text) = event {
+                gallery.submitted = Some(text.clone());
+                input.update(cx, TextInput::clear);
+            }
+            cx.notify();
+        });
+        GalleryView {
+            input,
+            submitted: None,
+            _input_events: events,
+        }
+    }
+
+    fn input_sample(&self, cx: &App) -> Div {
+        let typed = self.input.read(cx).text().clone();
+        v_flex()
+            .gap(Spacing::Small.px())
+            .child(
+                InputField::new(&self.input)
+                    .icon(IconName::Search)
+                    .end_slot(KeyHint::new("↵")),
+            )
+            .child(
+                Label::new(match &self.submitted {
+                    Some(text) => format!("Submitted: {text}"),
+                    None if typed.is_empty() => "Nothing typed yet".to_string(),
+                    None => format!("{} characters", typed.chars().count()),
+                })
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+            )
+    }
+}
+
+fn swatches(colors: &ThemeColors) -> Vec<(&'static str, Hsla)> {
+    vec![
+        ("background", colors.background),
+        ("surface", colors.surface),
+        ("surface_subtle", colors.surface_subtle),
+        ("element_background", colors.element_background),
+        ("ghost_element_hover", colors.ghost_element_hover),
+        ("ghost_element_selected", colors.ghost_element_selected),
+        ("border", colors.border),
+        ("border_strong", colors.border_strong),
+        ("border_chrome", colors.border_chrome),
+        ("text", colors.text),
+        ("text_muted", colors.text_muted),
+        ("text_placeholder", colors.text_placeholder),
+        ("text_disabled", colors.text_disabled),
+        ("text_accent", colors.text_accent),
+        ("text_inverse", colors.text_inverse),
+        ("accent_background", colors.accent_background),
+        ("scrim", colors.scrim),
+        ("status_bar_background", colors.status_bar_background),
+    ]
+}
+
+fn swatch(name: &'static str, fill: Hsla, edge: Hsla) -> Div {
+    v_flex()
+        .w(px(120.))
+        .gap(px(4.))
+        .child(
+            div()
+                .h(px(36.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(edge)
+                .bg(fill),
+        )
+        .child(
+            Label::new(name)
+                .mono()
+                .size(LabelSize::XSmall)
+                .color(Color::Muted)
+                .truncate(),
+        )
+}
+
+fn row() -> Div {
+    h_flex().flex_wrap().gap(px(10.))
+}
+
+fn buttons() -> Div {
+    let styles = [
+        ("filled", ButtonStyle::Filled),
+        ("outlined", ButtonStyle::Outlined),
+        ("subtle", ButtonStyle::Subtle),
+        ("destructive", ButtonStyle::Destructive),
+    ];
+    let sizes = [
+        ("large", ButtonSize::Large),
+        ("default", ButtonSize::Default),
+        ("compact", ButtonSize::Compact),
+    ];
+    v_flex()
+        .gap(px(10.))
+        .children(styles.map(|(style_name, style)| {
+            row()
+                .children(sizes.map(|(size_name, size)| {
+                    Button::new(
+                        SharedString::from(format!("button-{style_name}-{size_name}")),
+                        format!("{style_name} {size_name}"),
+                    )
+                    .style(style)
+                    .size(size)
+                    .on_click(|_, _, _| {})
+                }))
+                .child(
+                    Button::new(
+                        SharedString::from(format!("button-{style_name}-icon")),
+                        "With icon",
+                    )
+                    .style(style)
+                    .icon(IconName::Folder)
+                    .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Button::new(
+                        SharedString::from(format!("button-{style_name}-disabled")),
+                        "Disabled",
+                    )
+                    .style(style)
+                    .disabled(true)
+                    .on_click(|_, _, _| {}),
+                )
+        }))
+        .child(
+            row()
+                .child(IconButton::new("icon-button", IconName::Sidebar).on_click(|_, _, _| {}))
+                .child(
+                    IconButton::new("icon-button-selected", IconName::Sparkle)
+                        .toggle_state(true)
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Button::new("button-danger", "Erase flash…")
+                        .color(Color::Error)
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    ButtonLike::new("button-like")
+                        .style(ButtonStyle::Subtle)
+                        .size(ButtonSize::Compact)
+                        .child(Indicator::dot(Color::Success))
+                        .child(Label::new("ButtonLike with children").size(LabelSize::XSmall))
+                        .on_click(|_, _, _| {}),
+                ),
+        )
+}
+
+fn colors_section(cx: &App) -> Div {
+    let theme = cx.theme();
+    let colors = theme.colors();
+    let status = theme.status();
+    let edge = colors.border;
+    v_flex()
+        .gap(px(10.))
+        .child(
+            row().children(
+                swatches(colors)
+                    .into_iter()
+                    .map(|(name, fill)| swatch(name, fill, edge)),
+            ),
+        )
+        .child(row().children([
+            swatch("success", status.success, edge),
+            swatch("success_background", status.success_background, edge),
+            swatch("warning", status.warning, edge),
+            swatch("warning_background", status.warning_background, edge),
+            swatch("error", status.error, edge),
+            swatch("error_background", status.error_background, edge),
+        ]))
+}
+
+fn status_samples() -> Div {
+    v_flex()
+        .gap(px(10.))
+        .child(
+            StatusStrip::new("Ready. Run builds blinky and flashes it.").leading(Indicator::idle()),
+        )
+        .child(
+            StatusStrip::new("Building")
+                .leading(
+                    Icon::new(IconName::Loader)
+                        .spinning()
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .detail("compiling esp-hal · 41 crates")
+                .progress(Some(0.6)),
+        )
+        .child(
+            StatusStrip::new("Running on c6-devkit")
+                .tone(Some(Severity::Success))
+                .leading(Indicator::dot(Color::Success))
+                .detail("up 02:14"),
+        )
+        .child(
+            StatusStrip::new("Board not attached")
+                .tone(Some(Severity::Error))
+                .leading(
+                    Icon::new(IconName::CircleX)
+                        .size(IconSize::Small)
+                        .color(Color::Error),
+                )
+                .detail("Plug the board back in")
+                .end_slot(
+                    Button::new("strip-retry", "Try again")
+                        .size(ButtonSize::Compact)
+                        .on_click(|_, _, _| {}),
+                ),
+        )
+        .child(ProgressBar::new(0.35))
+}
+
+fn navigation_samples() -> Div {
+    v_flex()
+        .gap(px(12.))
+        .child(
+            TabBar::new()
+                .child(
+                    Tab::new("gallery-tab-output", "Output")
+                        .toggle_state(true)
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Tab::new("gallery-tab-problems", "Problems")
+                        .count(3, true)
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Tab::new("gallery-tab-details", "Details")
+                        .count(2, false)
+                        .on_click(|_, _, _| {}),
+                ),
+        )
+        .child(
+            row()
+                .child(
+                    SegmentedControl::new("gallery-segments")
+                        .option("All", true, |_, _, _| {})
+                        .option("Warnings", false, |_, _, _| {})
+                        .option("Errors", false, |_, _, _| {}),
+                )
+                .child(Tag::neutral("build"))
+                .child(Tag::new("boot", Severity::Success))
+                .child(Tag::new("warning", Severity::Warning))
+                .child(Tag::new("panic", Severity::Error).strong())
+                .child(KeyHint::new("⌘R")),
+        )
+}
+
+fn overlay_samples() -> Div {
+    row()
+        .items_start()
+        .child(
+            Popover::new("c6-devkit")
+                .leading(Indicator::dot(Color::Success))
+                .description("ESP32-C6-DevKitC-1 · connected")
+                .row(
+                    "Port",
+                    Label::new("/dev/cu.usbmodem101")
+                        .mono()
+                        .size(LabelSize::XSmall),
+                )
+                .footer(
+                    Button::new("gallery-popover-reset", "Reset")
+                        .size(ButtonSize::Compact)
+                        .on_click(|_, _, _| {}),
+                ),
+        )
+        .child(Toast::new("c6-devkit plugged in"))
+}
+
+fn typography() -> Div {
+    v_flex()
+        .gap(px(8.))
+        .child(Headline::new("Headline large"))
+        .child(Headline::new("Headline medium").size(HeadlineSize::Medium))
+        .child(
+            Headline::new("Headline small, accent")
+                .size(HeadlineSize::Small)
+                .color(Color::Accent),
+        )
+        .child(Label::new("Label large").size(LabelSize::Large))
+        .child(Label::new("Label default"))
+        .child(
+            Label::new("Label small, muted")
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+        )
+        .child(
+            Label::new("Label extra small, placeholder")
+                .size(LabelSize::XSmall)
+                .color(Color::Placeholder),
+        )
+        .child(Label::new("Label disabled").color(Color::Disabled))
+        .child(
+            Label::new("/dev/cu.usbmodem101 · mono")
+                .mono()
+                .size(LabelSize::Small),
+        )
+        .child(
+            row()
+                .child(Label::new("success").color(Color::Success))
+                .child(Label::new("warning").color(Color::Warning))
+                .child(Label::new("error").color(Color::Error))
+                .child(Label::new("accent").color(Color::Accent)),
+        )
+}
+
+impl Render for GalleryView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<GalleryView>) -> impl IntoElement {
+        Page::new()
+            .child(Headline::new("Component gallery"))
+            .child(div().mt(px(4.)).child(
+                Label::new("Every design-system component in the current theme. Toggle dark mode to check both.")
+                    .color(Color::Muted),
+            ))
+            .child(Section::new("Colors"))
+            .child(colors_section(cx))
+            .child(Section::new("Text input").description("TextInput inside an InputField: IME, selection, word movement, clipboard."))
+            .child(self.input_sample(cx))
+            .child(Section::new("Typography"))
+            .child(typography())
+            .child(Section::new("Buttons"))
+            .child(buttons())
+            .child(Section::new("Icons"))
+            .child(row().gap(px(16.)).children(IconName::ALL.map(|name| {
+                h_flex()
+                    .gap(px(6.))
+                    .child(Icon::new(name).size(IconSize::Large))
+                    .child(Icon::new(name).size(IconSize::Medium).color(Color::Muted))
+                    .child(Icon::new(name).size(IconSize::Small).color(Color::Accent))
+                    .child(Icon::new(name).size(IconSize::XSmall).color(Color::Placeholder))
+            })))
+            .child(Section::new("Indicators"))
+            .child(
+                row()
+                    .child(Indicator::dot(Color::Success))
+                    .child(Indicator::dot(Color::Warning))
+                    .child(Indicator::dot(Color::Error))
+                    .child(Indicator::idle()),
+            )
+            .child(Section::new("Banners"))
+            .child(Banner::new(Severity::Info, "Info: a hint about the bar at the bottom."))
+            .child(Banner::new(Severity::Success, "Success: the toolchain is ready."))
+            .child(Banner::new(Severity::Warning, "Warning: boards.toml has an unknown key."))
+            .child(
+                Banner::new(Severity::Error, "Error: could not open /tmp: not a project.").end_slot(
+                    Button::new("banner-action", "Dismiss")
+                        .style(ButtonStyle::Subtle)
+                        .size(ButtonSize::Compact)
+                        .on_click(|_, _, _| {}),
+                ),
+            )
+            .child(Section::new("List").description("List, ListItem, slots and descriptions."))
+            .child(
+                List::new()
+                    .child(ListItem::new("item-plain", "Plain item"))
+                    .child(
+                        ListItem::new("item-described", "With description")
+                            .description("A muted second line.")
+                            .end_slot(Icon::new(IconName::CircleCheck).size(IconSize::Small).color(Color::Success)),
+                    )
+                    .child(
+                        ListItem::new("item-error", "Error description")
+                            .description("Run `espx setup`.")
+                            .description_color(Color::Error)
+                            .title_suffix(Label::new("connected").size(LabelSize::Small).color(Color::Success)),
+                    )
+                    .child(
+                        ListItem::new("item-below", "Clickable, with content below")
+                            .below(CopyField::new("gallery-copy", "espx mcp install --client claude-code"))
+                            .on_click(|_, _, _| {}),
+                    ),
+            )
+            .child(Section::new("Details"))
+            .child(
+                Details::new()
+                    .row("Chip", "esp32c6")
+                    .row("Port", "/dev/cu.usbmodem101")
+                    .row("Board id", "40:4C:CA:5F:A2:10"),
+            )
+            .child(Section::new("Cards"))
+            .child(
+                row()
+                    .child(
+                        Card::new("card")
+                            .on_click(|_, _, _| {})
+                            .child(Label::new("blinky").weight(FontWeight::MEDIUM))
+                            .child(Label::new("~/code/blinky").mono().size(LabelSize::XSmall).color(Color::Placeholder)),
+                    )
+                    .child(
+                        Card::new("card-dashed")
+                            .dashed()
+                            .on_click(|_, _, _| {})
+                            .child(Icon::new(IconName::Plus).color(Color::Placeholder))
+                            .child(Label::new("Dashed card").color(Color::Placeholder)),
+                    ),
+            )
+            .child(Section::new("Status and progress"))
+            .child(status_samples())
+            .child(Section::new("Navigation"))
+            .child(navigation_samples())
+            .child(Section::new("Overlays").description("Popover and toast, shown in place."))
+            .child(overlay_samples())
+            .child(Section::new("Empty state"))
+            .child(EmptyState::new(
+                IconName::Usb,
+                "No board plugged in",
+                "Connect an ESP32 dev board with a USB cable.",
+            ))
+    }
+}

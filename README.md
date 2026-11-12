@@ -6,8 +6,11 @@ your board.
 
 espx is one product on three surfaces: the `espx` command in your terminal,
 the espx desktop app, and espx.dev in the browser. They share one core. This
-repository holds that core and the terminal tool; the desktop app and
-espx.dev come later. espx started as [esparc](https://github.com/arc1hq/esparc)
+repository holds that core, the terminal tool and the start of the desktop
+app (`cargo run -p espx-desktop`: open a project and Run builds, flashes
+and shows the board's output and problems; plus the toolchain, attached
+boards with reset and erase, and agent activity, in light or dark mode); espx.dev
+comes later. espx started as [esparc](https://github.com/arc1hq/esparc)
 1.3.0.
 
 espx never reimplements the toolchain. It downloads `espflash`,
@@ -403,8 +406,10 @@ cargo fmt
 
 The repository is a cargo workspace. `crates/espx-core` holds every
 behavior and never prints; `crates/espx-cli` (the `espx` binary) sits on
-top of it. The desktop UI and the MCP server will be other crates on the
-same core, sharing its board hub.
+top of it, as do `crates/espx-mcp` (the MCP server) and
+`crates/espx-desktop` (the desktop app, built with
+[gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)). They
+share one core and its board hub.
 The unit tests run every parser against output captured from the real tools
 under `tests/fixtures/`, so the suite works without a board attached.
 

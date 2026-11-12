@@ -188,6 +188,22 @@ pub struct Diagnostic {
     pub rendered: Option<String>,
 }
 
+impl Diagnostic {
+    pub fn is_summary(&self) -> bool {
+        self.file.is_none()
+            && (self.message.ends_with("emitted") || self.message.starts_with("aborting due to"))
+    }
+
+    pub fn place(&self) -> Option<String> {
+        let file = self.file.as_deref()?;
+        Some(match (self.line, self.column) {
+            (Some(line), Some(column)) => format!("{file}:{line}:{column}"),
+            (Some(line), None) => format!("{file}:{line}"),
+            _ => file.to_string(),
+        })
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Message {
     Diagnostic(Diagnostic),

@@ -9,8 +9,10 @@ Guidance for working in this repository.
 `espx` is a toolkit for bare-metal Rust (esp-hal) on ESP32 chips. It is
 one product on three surfaces: the `espx` CLI, the espx desktop app, and
 espx.dev in the browser, all on one core. This repository (`arc1hq/espx`)
-holds the core (`espx-core`) and the CLI; the desktop app and the website
-are not built yet. espx was imported from esparc 1.3.0 (`arc1hq/esparc`)
+holds the core (`espx-core`), the CLI and the desktop app
+(`espx-desktop`, a gpui window that shows the toolchain, attached boards,
+opened projects and agent activity, and can install the toolchain); the website is not
+built yet. espx was imported from esparc 1.3.0 (`arc1hq/esparc`)
 and renamed; `esparc` survives only where it names real external things: the
 tool mirror at esparc.arc1.io and paths recorded in test fixtures.
 
@@ -42,6 +44,7 @@ cargo test --workspace                                  # every crate, all hardw
 cargo clippy --workspace --all-targets -- -D warnings   # keep this clean
 cargo fmt --all
 cargo run -- <args>                                     # the CLI, e.g. cargo run -- devices
+cargo run -p espx-desktop                               # the desktop app
 scripts/check                                           # fmt --check, clippy -D warnings, test: the gate
 
 # with a board attached (see tests/e2e.rs):
@@ -68,12 +71,15 @@ all behavior; each interface is a thin crate on top of it.
 crates/espx-core      library: every behavior, as data; never prints, never reads stdin
 crates/espx-mcp       library: the MCP server (`espx mcp`) for AI agents, an interface over the core
 crates/espx-cli       binary `espx`: clap, terminal prompts, every line of output
+crates/espx-desktop   binary `espx-desktop`: the gpui desktop app, an interface over the core
 ```
 
-A future UI (also Rust) is another interface crate beside `espx-cli`,
-depending on `espx-core` and sharing one `hub::Hub` between its views.
-It must never need code from `espx-cli`: if the UI would have to copy
-something from `crates/espx-cli`, that thing belongs in the core.
+The desktop app is an interface crate beside `espx-cli`, depending on
+`espx-core` and, once it has features, sharing one `hub::Hub` between its
+views. It must never need code from `espx-cli`: if the UI would have to copy
+something from `crates/espx-cli`, that thing belongs in the core. gpui is
+allowed only in `espx-desktop` (`tidy.rs` checks it, like tokio in
+`espx-mcp`).
 
 ```
 Cargo.toml             workspace: members = crates/*, default-members = espx-cli,
@@ -142,6 +148,59 @@ crates/espx-mcp/
     replay.rs      Recordings: a hub Backend that serves `monitor --record` files as `replay:` ports
     resources.rs   espx:// resources and the three prompts
     install.rs     `espx mcp install`: client config files and commands
+crates/espx-desktop/
+  src/
+    main.rs        the gpui Application: theme::init, app actions (Quit, ToggleTheme), key
+                   bindings (Cmd-Q, Cmd-O, Cmd-B, Cmd-Shift-D), menus (espx, File, View), one
+                   window with a transparent titlebar holding the views::Workspace
+    theme.rs       Theme (Appearance, ThemeColors, StatusColors), the Stone
+                   light and dark palettes, the GlobalTheme and ActiveTheme (`cx.theme()`),
+                   init, toggle and system_changed
+    ui.rs          the design system: prelude, Color and Severity (semantic, resolved against
+                   the theme), Spacing (the spacing scale), ClickHandler, the
+                   Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
+    ui/
+      label.rs     Label (LabelSize, ui or mono font), Headline (HeadlineSize), Tag, KeyHint
+      icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
+                   spinning), IconSize, Indicator
+      button.rs    ButtonLike (ButtonStyle, ButtonSize, width), Button (icon, key hint), IconButton,
+                   CopyField, SegmentedControl
+      list.rs      List, ListItem (description, title suffix, end slot, content below), Details
+      layout.rs    Page (the centred column), Section, Card, Banner, EmptyState, Tab and TabBar,
+                   ProgressBar, StatusStrip
+      overlay.rs   Modal (scrim, dismiss on outside click), Popover (title, rows, footer), Toast
+      input.rs     TextInput (an entity implementing EntityInputHandler: IME, selection, word
+                   movement, clipboard; actions in the `TextInput` key context, bind_keys),
+                   its TextLine element, InputField (border, icon, focus ring), InputEvent
+    live.rs        what the window shows, read from the core: Live (attached boards with names
+                   and catalog model, the agent log, read errors), Toolchain (doctor checks),
+                   Setup, Opened and ProjectId, the setup step wording
+    session.rs     RunSession: one project's run (Phase, Entry, Problem): a worker thread resolves
+                   the board, builds, flashes through the hub and reads its events; a foreground
+                   task drains the worker's channel into the entity
+    store.rs       Store: the model entity: the 1 s poll (board plug/unplug events), doctor
+                   checks, the setup run, the folder picker, opened projects and their
+                   RunSessions, the one shared Hub, board reset and erase; StoreEvent, BoardTask
+    views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
+                   1px divider, no inset or shadow, crumb bar with Run/Stop), the overlay layers
+                   (popover, erase dialog, toasts), one ProjectView per open project, Page and
+                   PopoverKind, the actions, the navigate/dispatch/on_store handlers
+    views/
+      sidebar.rs   Sidebar: Home, projects, boards, agents
+      status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
+                   agent, shortcuts, light/dark; the popover items toggle their popover
+      popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents, shortcuts
+      output.rs    a run's output entries (lines, boots, resets, panics, notes) and problems as
+                   elements, LevelFilter
+      home.rs      HomePage: the get-started guide and the project cards
+      toolchain.rs ToolchainPage: required and on-demand doctor checks, install
+      board.rs     BoardPage: one attached board's USB details, its name, reset and erase, what
+                   agents may do
+      agents.rs    AgentsPage: the `espx mcp install` line per client, the agent.log activity
+      project.rs   ProjectView (an entity: tab, level filter, scroll): the status strip and the
+                   Output, Problems and Details tabs
+      gallery.rs   GalleryView: every ui component and theme colour, with a live TextInput
+                   (View > Component Gallery)
 crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -184,6 +243,7 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
+espx-desktop: main → views → (store, ui) → (live, theme)   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
@@ -852,6 +912,109 @@ mirror and its manifest are built by esparc's `tools` workflow; tool versions
 are pinned there, not in this repository. `fetch::target_triple` lists the
 three targets the mirror ships (no Intel mac).
 
+**The desktop app.** It follows Zed's structure for gpui code. State lives
+in a model entity, `store::Store`, which calls the core the way an op does
+and owns its wording; `views::Workspace` holds an `Entity<Store>`, observes
+it (`cx.observe`, so a store `cx.notify()` re-renders the window) and
+subscribes to its `StoreEvent`s (a project opened or closed moves the page).
+Pages, the sidebar and the status bar are `#[derive(IntoElement)]` structs
+implementing `RenderOnce` over that entity; they never hold state of their
+own. A click changes the page by dispatching the `Navigate` action
+(`views::navigate`), runs an app action (`views::dispatch`) or updates the
+store (`views::on_store`); nothing reaches into the workspace directly.
+Projects are keyed by `ProjectId`, never by index.
+
+The store reads `live::Live` on the background executor every second
+(`board::ports(false)`, `config::Names::load`, `audit::read(Some(50))`), so
+a board plugged in shows up within a second without `board::watch`'s
+thread. `doctor::checks()` runs at start and on "Check again"; "Install"
+runs `setup::run(None, false, ..)` on the background executor and sends
+each step's wording over an `mpsc` channel that a foreground task drains;
+the channel disconnecting is what ends that task. Every spawned task returns
+`gpui::Result<()>` and uses `?` on `WeakEntity::update`, so a task stops
+when its entity is gone instead of discarding the error. Projects come from
+the native folder picker (`cargo::Project::open`) and live in memory only.
+Agent clients are not installed from the window: the Agents page shows the
+`espx mcp install --client <c>` line to copy, because `install.rs` lives in
+`espx-mcp` and an interface never depends on another.
+
+**Running a project.** Run (the crumb bar, Cmd-R, Project > Run) calls
+`Store::run`, which stops every other session and starts the project's
+`session::RunSession`. Its worker is a named `std::thread`, because the
+monitor loop blocks for as long as the board runs: it calls
+`tools::ensure(CargoEspflash)`, `config::resolve_board`, then
+`cargo::build` with `Sink::Cancellable` (each `Compiling` line advances
+`Phase::Building`, every `Diagnostic` that is not `is_summary` becomes a
+`Problem`), then `hub.attach` without a reset, `hub.end` and `hub.flash`
+under the holder `espx desktop`, the same order as `watch::flash_and_open`,
+and then `hub.read` in a loop. Device events become output entries (ANSI
+stripped from lines), `Panic` and `Exception` also become problems. Stop
+(Cmd-.) sets the session's cancel flag: cargo's process group is killed, the
+read loop detaches the hub session, and a flash in progress finishes first.
+A failure carries `recover::diagnose`'s message as a hint. The store holds
+one `Arc<Hub>` for every session and for board reset (`hub.reset`) and
+erase (`hub.borrow` around `espflash::erase_flash`, after stopping the
+sessions), so nothing in the app opens a port twice. `ProjectView` follows
+the output to the bottom while the user is within 48 px of it.
+
+**Overlays.** The workspace owns at most one popover (the status bar's
+toolchain, board, agents and shortcuts items toggle `TogglePopover`), one
+dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
+stack of toasts that expire after 3.2 s (board plugged in or unplugged,
+reset and erase results, from `StoreEvent`). A click outside a popover or
+on the dialog's scrim, or Escape (`Dismiss`), closes them.
+
+**The design system.** Views build UI from `crate::ui` components, not raw
+`div`s with literal colours: `Label`/`Headline` for text (sizes in rems
+through `rems_from_px`, so a later UI scale applies everywhere), `Icon` with
+an `IconName`, `Button`/`IconButton`/`ButtonLike` (`ButtonStyle` filled,
+outlined or subtle; `ButtonSize` large, default or compact), `List` and
+`ListItem`, `Details`, `Card`, `Banner` with a `Severity`, `EmptyState`,
+`CopyField`, `Indicator`. Components are builders: `new` takes what is
+required, `#[must_use]` methods set the rest, shared behaviour comes from
+the `Clickable`, `Disableable` and `Toggleable` traits, and several
+booleans become an enum (`ButtonWidth`, `LabelFont`). Text and icon colours
+are a semantic `ui::Color` (`Muted`, `Placeholder`, `Error`, `Chrome`, ..),
+resolved against the active theme when the component renders; layout code
+that needs a raw token reads `cx.theme().colors()` or `.status()`. A new
+component goes in the `ui/` file of its kind and onto the gallery page, so
+both themes can be checked in one place. A closure that must outlive the
+render (a click handler built in a helper) captures a `WeakEntity`, not the
+`Context`: `cx.listener` called inside a helper ties the handler to the
+context's lifetime and does not compile. `h_flex()`/`v_flex()` replace
+`div().flex()..`.
+
+**Density.** Spacing comes from `ui::Spacing` (2, 4, 6, 8, 12, 16, 24 and
+32 px), not literals, so the app's density is tuned in one place; the
+balance is Zed's, not the full-screen mock's: 40 px crumb bar, 28 px status
+bar, 208 px sidebar, 28/26/22 px buttons, 42 px list rows, 24 px page
+padding and 18 px page titles at the default 1000×680 window. The status
+bar has its own `status_bar_background` and a `border_chrome` top border so
+it does not merge with the sidebar.
+
+**Text input.** `ui::TextInput` is the one text field. It implements
+`EntityInputHandler` and paints its line through `TextLine`, so IME
+composition (marked text), dead keys and the character palette work, and
+all editing is actions in the `TextInput` key context (`bind_keys` from
+`main`). Boundaries are char boundaries, not grapheme clusters: grapheme
+segmentation would need a new crate. The text helpers (boundaries, words,
+UTF-16 offsets) are free functions over `&str` with unit tests. A view owns
+the input entity, subscribes to `InputEvent` and renders it inside
+`ui::InputField`.
+
+**Themes.** `theme::Theme` is a set of semantic tokens (`ThemeColors`:
+background, surfaces, ghost elements, borders, text, chrome text, accent;
+`StatusColors`: success, warning, error and their backgrounds), with a
+Stone light and a Stone dark palette. The active one is a gpui `Global`
+read through `ActiveTheme::theme`. It starts as the system appearance and
+follows it (`observe_window_appearance` calls `theme::system_changed`);
+the sun/moon button in the status bar, View > Toggle Dark Mode and
+Cmd-Shift-D call `theme::toggle`, which pins the other appearance, or goes
+back to following the system when the toggle lands on the system's own.
+Changing it replaces the global and calls `cx.refresh_windows()`. A new
+colour is a new token with a light and a dark value, never a literal in a
+view.
+
 ## Adding things
 
 **A new command:** put the behavior in `espx-core` first (a function that
@@ -903,6 +1066,25 @@ an `Item` with an inventory check and a `Progress` variant, then give it a
 flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 
 ## Gotchas
+
+- gpui is built with `runtime_shaders`: its Metal shaders are compiled when
+  the app starts instead of by its build script, which needs the `metal`
+  compiler that only a full Xcode install has (the Command Line Tools lack
+  it). On Linux gpui needs the X11 and Wayland development libraries
+  (`libxkbcommon`, `libwayland`, `libxcb`) to build, and `cargo build
+  --workspace` builds it. The desktop binary has no `output.rs`: its one
+  line of terminal output, a window that could not open, is written to
+  stderr from `main`, and nothing in it reads stdin.
+- gpui turns on `serde_json`'s `preserve_order`, and cargo unifies features
+  across everything one command builds, so without care a `--workspace`
+  build and a `-p espx-core` build would disagree on JSON key order (and
+  regenerate `schema/espx.json` against each other). The root
+  `[workspace.dependencies]` therefore enables `preserve_order` for every
+  crate: `serde_json::Map` keeps insertion order everywhere, and the schema
+  lists properties in declaration order. It also makes `Map` larger, which
+  is why `Reply.data` in `espx-mcp` is boxed (`clippy::result_large_err`).
+- Launched from `target/`, the app is a bare binary, not a `.app` bundle, so
+  macOS names it `espx-desktop` in the menu bar and the Dock.
 
 - rmcp 3.9 targets MCP 2026-07-28 but negotiates older versions in
   `initialize`; the pipe tests speak 2025-06-18. On 2026-07-28 results carry
@@ -970,9 +1152,10 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   half second or so of output is lost: the chip prints while the host is
   still enumerating it, and esp-println drops USB output nobody drains.
 - No async, no tokio outside `crates/espx-mcp`, which adds `rmcp` and
-  `tokio` and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
+  `tokio` and nothing else. `crates/espx-desktop` adds `gpui` (from
+  crates.io) and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
-  `toml` for espx's own config files, and
+  `toml` for espx's own config files, `gpui` for the desktop app, and
   for the owned monitor `serialport` without default features so Linux needs
   no libudev, `defmt-decoder`, `addr2line` and `object`); prefer `std` or a
   hand-rolled parser over a new crate.

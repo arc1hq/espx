@@ -1,0 +1,581 @@
+mod agents;
+mod board;
+mod gallery;
+mod home;
+mod output;
+mod popovers;
+mod project;
+mod sidebar;
+mod status_bar;
+mod toolchain;
+
+use crate::live::ProjectId;
+use crate::session::RunSession;
+use crate::store::{Store, StoreEvent};
+use crate::theme::{self, UI_FONT};
+use crate::ui::prelude::*;
+use crate::ui::{Button, ButtonStyle, IconName, Label, LabelSize, Modal, Toast};
+use gpui::{
+    actions, Action, Entity, FocusHandle, MouseButton, Subscription, Task, WindowControlArea,
+};
+use std::collections::HashMap;
+use std::time::Duration;
+
+const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
+
+actions!(
+    espx,
+    [
+        ToggleSidebar,
+        ToggleTheme,
+        OpenFolder,
+        CheckToolchain,
+        ShowGallery,
+        RunProject,
+        StopProject,
+        Dismiss
+    ]
+);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Toolchain,
+    Board(Option<String>),
+    Agents,
+    Project(ProjectId),
+    Gallery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopoverKind {
+    Toolchain,
+    Board,
+    Agents,
+    Shortcuts,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct Navigate {
+    pub page: Page,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct TogglePopover {
+    pub kind: PopoverKind,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct ConfirmErase {
+    pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct ResetBoard {
+    pub board: String,
+}
+
+pub fn navigate(page: Page) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    dispatch(Navigate { page })
+}
+
+pub fn dispatch(
+    action: impl Action + Clone,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)
+}
+
+pub fn on_store(
+    store: &Entity<Store>,
+    update: impl Fn(&mut Store, &mut Context<Store>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let store = store.clone();
+    move |_, _, cx| store.update(cx, |store, cx| update(store, cx))
+}
+
+enum Dialog {
+    Erase { board: String, label: String },
+}
+
+struct ToastItem {
+    id: u64,
+    message: SharedString,
+    _expiry: Task<gpui::Result<()>>,
+}
+
+pub struct Workspace {
+    focus: FocusHandle,
+    store: Entity<Store>,
+    page: Page,
+    sidebar_open: bool,
+    popover: Option<PopoverKind>,
+    dialog: Option<Dialog>,
+    toasts: Vec<ToastItem>,
+    next_toast: u64,
+    projects: HashMap<ProjectId, Entity<project::ProjectView>>,
+    gallery: Option<Entity<gallery::GalleryView>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Workspace {
+    pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
+        let store = cx.new(Store::new);
+        let subscriptions = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.subscribe(&store, |workspace, _, event, cx| {
+                workspace.handle_store_event(event, cx);
+            }),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                theme::system_changed(window.appearance(), cx);
+            }),
+        ];
+        let focus = cx.focus_handle();
+        focus.focus(window);
+        Workspace {
+            focus,
+            store,
+            page: Page::Home,
+            sidebar_open: true,
+            popover: None,
+            dialog: None,
+            toasts: Vec::new(),
+            next_toast: 0,
+            projects: HashMap::new(),
+            gallery: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn navigate(&mut self, page: Page, cx: &mut Context<Workspace>) {
+        self.popover = None;
+        if self.page != page {
+            self.page = page;
+        }
+        cx.notify();
+    }
+
+    fn current_project(&self) -> Option<ProjectId> {
+        match self.page {
+            Page::Project(id) => Some(id),
+            Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents | Page::Gallery => None,
+        }
+    }
+
+    fn toast(&mut self, message: impl Into<SharedString>, cx: &mut Context<Workspace>) {
+        self.next_toast += 1;
+        let id = self.next_toast;
+        let expiry = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_LIFETIME).await;
+            this.update(cx, |workspace, cx| {
+                workspace.toasts.retain(|toast| toast.id != id);
+                cx.notify();
+            })
+        });
+        self.toasts.push(ToastItem {
+            id,
+            message: message.into(),
+            _expiry: expiry,
+        });
+        cx.notify();
+    }
+
+    fn handle_store_event(&mut self, event: &StoreEvent, cx: &mut Context<Workspace>) {
+        match event {
+            StoreEvent::ProjectOpened(id) => self.navigate(Page::Project(*id), cx),
+            StoreEvent::ProjectClosed(id) => {
+                self.projects.remove(id);
+                if self.page == Page::Project(*id) {
+                    self.navigate(Page::Home, cx);
+                }
+            }
+            StoreEvent::BoardAttached(label) => self.toast(format!("{label} plugged in"), cx),
+            StoreEvent::BoardDetached(label) => self.toast(format!("{label} unplugged"), cx),
+            StoreEvent::Notify(message) => self.toast(message.clone(), cx),
+        }
+    }
+
+    fn project_view(
+        &mut self,
+        id: ProjectId,
+        cx: &mut Context<Workspace>,
+    ) -> Entity<project::ProjectView> {
+        let store = self.store.clone();
+        self.projects
+            .entry(id)
+            .or_insert_with(|| cx.new(|cx| project::ProjectView::new(store, id, cx)))
+            .clone()
+    }
+
+    fn gallery(&mut self, cx: &mut Context<Workspace>) -> Entity<gallery::GalleryView> {
+        self.gallery
+            .get_or_insert_with(|| cx.new(gallery::GalleryView::new))
+            .clone()
+    }
+
+    fn run_current(&mut self, cx: &mut Context<Workspace>) {
+        if let Some(id) = self.current_project() {
+            self.store.update(cx, |store, cx| store.run(id, cx));
+        }
+    }
+
+    fn stop_current(&mut self, cx: &mut Context<Workspace>) {
+        let id = self
+            .current_project()
+            .or_else(|| self.store.read(cx).running(cx));
+        if let Some(id) = id {
+            self.store.update(cx, |store, cx| store.stop(id, cx));
+        }
+    }
+
+    fn crumb(&self, cx: &App) -> Vec<AnyElement> {
+        let store = self.store.read(cx);
+        let current = |text: SharedString| {
+            Label::new(text)
+                .weight(FontWeight::MEDIUM)
+                .into_any_element()
+        };
+        let parent = |text: &'static str| {
+            Label::new(text)
+                .color(Color::Placeholder)
+                .into_any_element()
+        };
+        let slash = || Label::new("/").color(Color::Disabled).into_any_element();
+        match &self.page {
+            Page::Home => vec![current("Home".into())],
+            Page::Toolchain => vec![current("Toolchain".into())],
+            Page::Agents => vec![current("AI agents".into())],
+            Page::Gallery => vec![current("Component gallery".into())],
+            Page::Board(id) => {
+                let label = id
+                    .as_deref()
+                    .and_then(|id| store.live.board(id))
+                    .or_else(|| store.live.boards.first())
+                    .map_or_else(|| "None".to_string(), crate::live::Board::label);
+                vec![parent("Board"), slash(), current(label.into())]
+            }
+            Page::Project(id) => match store.project(*id) {
+                Some(opened) => vec![
+                    parent("Projects"),
+                    slash(),
+                    current(opened.project.name.clone().into()),
+                    div()
+                        .ml(px(4.))
+                        .min_w_0()
+                        .child(
+                            Label::new(format!(
+                                "{} · {}",
+                                opened.project.dir.display(),
+                                opened.chip()
+                            ))
+                            .mono()
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder)
+                            .truncate(),
+                        )
+                        .into_any_element(),
+                ],
+                None => vec![current("Projects".into())],
+            },
+        }
+    }
+
+    fn crumb_actions(&self, cx: &App) -> Option<AnyElement> {
+        let id = self.current_project()?;
+        let store = self.store.read(cx);
+        let busy = store
+            .session(id)
+            .is_some_and(|session| session.read(cx).phase.busy());
+        let running = store.session(id).is_some_and(|session| {
+            matches!(
+                session.read(cx).phase,
+                crate::session::Phase::Running { .. }
+            )
+        });
+        Some(
+            h_flex()
+                .flex_none()
+                .gap(px(8.))
+                .when(busy, |actions| {
+                    actions.child(
+                        Button::new("stop", "Stop")
+                            .icon(IconName::Stop)
+                            .on_click(dispatch(StopProject)),
+                    )
+                })
+                .child(
+                    Button::new("run", if running { "Run again" } else { "Run" })
+                        .style(ButtonStyle::Filled)
+                        .icon(IconName::Play)
+                        .key_hint("⌘R")
+                        .on_click(dispatch(RunProject)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn page(&mut self, cx: &mut Context<Workspace>) -> AnyElement {
+        let store = self.store.clone();
+        match self.page.clone() {
+            Page::Home => home::HomePage::new(store).into_any_element(),
+            Page::Toolchain => toolchain::ToolchainPage::new(store).into_any_element(),
+            Page::Board(id) => board::BoardPage::new(store, id).into_any_element(),
+            Page::Agents => agents::AgentsPage::new(store).into_any_element(),
+            Page::Project(id) => self.project_view(id, cx).into_any_element(),
+            Page::Gallery => self.gallery(cx).into_any_element(),
+        }
+    }
+
+    fn scrolls(&self) -> bool {
+        !matches!(self.page, Page::Project(_))
+    }
+
+    fn popover_layer(&self, kind: PopoverKind, cx: &mut Context<Workspace>) -> AnyElement {
+        let store = self.store.read(cx);
+        let popover = match kind {
+            PopoverKind::Toolchain => popovers::toolchain(store, &self.store).into_any_element(),
+            PopoverKind::Board => popovers::board(store).into_any_element(),
+            PopoverKind::Agents => popovers::agents(store).into_any_element(),
+            PopoverKind::Shortcuts => popovers::shortcuts().into_any_element(),
+        };
+        let anchored_left = matches!(kind, PopoverKind::Toolchain);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|workspace, _, _, cx| {
+                    workspace.popover = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(30.))
+                    .when(anchored_left, |anchor| anchor.left(px(32.)))
+                    .when(!anchored_left, |anchor| anchor.right(px(8.)))
+                    .child(popover),
+            )
+            .into_any_element()
+    }
+
+    fn dialog_layer(&self, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+        let Dialog::Erase { board, label } = self.dialog.as_ref()?;
+        let board = board.clone();
+        let store = self.store.clone();
+        let close = cx.listener(|workspace, _: &ClickEvent, _, cx| {
+            workspace.dialog = None;
+            cx.notify();
+        });
+        let dismiss = cx.entity().downgrade();
+        Some(
+            Modal::new(format!("Erase all flash on {label}?"))
+                .description(
+                    "This removes the firmware and anything it stored. The board runs nothing until you flash it again.",
+                )
+                .on_dismiss(move |_, cx| {
+                    dismiss
+                        .update(cx, |workspace, cx| {
+                            workspace.dialog = None;
+                            cx.notify();
+                        })
+                        .ok();
+                })
+                .action(Button::new("erase-cancel", "Cancel").on_click(close))
+                .action(
+                    Button::new("erase-confirm", "Erase flash")
+                        .style(ButtonStyle::Destructive)
+                        .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                            workspace.dialog = None;
+                            let board = board.clone();
+                            store.update(cx, |store, cx| store.erase_board(board, cx));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn toast_layer(&self) -> Option<AnyElement> {
+        if self.toasts.is_empty() {
+            return None;
+        }
+        Some(
+            v_flex()
+                .absolute()
+                .bottom(px(36.))
+                .left_0()
+                .w_full()
+                .items_center()
+                .gap(px(6.))
+                .children(
+                    self.toasts
+                        .iter()
+                        .map(|toast| Toast::new(toast.message.clone())),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
+        div.on_action(cx.listener(|workspace, action: &Navigate, _, cx| {
+            workspace.navigate(action.page.clone(), cx);
+        }))
+        .on_action(cx.listener(|workspace, action: &TogglePopover, _, cx| {
+            workspace.popover = if workspace.popover == Some(action.kind) {
+                None
+            } else {
+                Some(action.kind)
+            };
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, action: &ConfirmErase, _, cx| {
+            let label = workspace
+                .store
+                .read(cx)
+                .live
+                .board(&action.board)
+                .map_or_else(|| action.board.clone(), crate::live::Board::label);
+            workspace.popover = None;
+            workspace.dialog = Some(Dialog::Erase {
+                board: action.board.clone(),
+                label,
+            });
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, action: &ResetBoard, _, cx| {
+            workspace.popover = None;
+            let board = action.board.clone();
+            workspace
+                .store
+                .update(cx, |store, cx| store.reset_board(board, cx));
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, _: &Dismiss, _, cx| {
+            workspace.popover = None;
+            workspace.dialog = None;
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, _: &ToggleSidebar, _, cx| {
+            workspace.sidebar_open = !workspace.sidebar_open;
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, _: &ShowGallery, _, cx| {
+            workspace.navigate(Page::Gallery, cx);
+        }))
+        .on_action(cx.listener(|workspace, _: &RunProject, _, cx| workspace.run_current(cx)))
+        .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
+        .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
+            workspace.store.update(cx, Store::open_folder);
+        }))
+        .on_action(cx.listener(|workspace, _: &CheckToolchain, _, cx| {
+            workspace.store.update(cx, Store::check_toolchain);
+        }))
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let colors = theme.colors();
+        let page = self.page(cx);
+        let scrolls = self.scrolls();
+        let popover = self.popover.map(|kind| self.popover_layer(kind, cx));
+        let dialog = self.dialog_layer(cx);
+        let root = div().track_focus(&self.focus).key_context("Workspace");
+        Workspace::register_actions(root, cx)
+            .relative()
+            .size_full()
+            .v_flex()
+            .bg(colors.background)
+            .font_family(UI_FONT)
+            .text_color(colors.text)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(self.sidebar_open, |row| {
+                        row.child(sidebar::Sidebar::new(self.store.clone(), self.page.clone()))
+                    })
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .bg(colors.surface)
+                            .when(self.sidebar_open, |panel| {
+                                panel.border_l_1().border_color(colors.border_chrome)
+                            })
+                            .overflow_hidden()
+                            .child(
+                                h_flex()
+                                    .h(px(40.))
+                                    .flex_none()
+                                    .gap(px(7.))
+                                    .pr(Spacing::Medium.px())
+                                    .pl(px(if self.sidebar_open { 12. } else { 80. }))
+                                    .border_b_1()
+                                    .border_color(colors.border)
+                                    .whitespace_nowrap()
+                                    .window_control_area(WindowControlArea::Drag)
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(7.))
+                                            .overflow_hidden()
+                                            .children(self.crumb(cx)),
+                                    )
+                                    .children(self.crumb_actions(cx)),
+                            )
+                            .map(|panel| {
+                                if scrolls {
+                                    panel.child(
+                                        div()
+                                            .id("content")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .child(page),
+                                    )
+                                } else {
+                                    panel.child(v_flex().flex_1().min_h_0().child(page))
+                                }
+                            }),
+                    ),
+            )
+            .child(status_bar::StatusBar::new(self.store.clone(), self.popover))
+            .children(popover)
+            .children(dialog)
+            .children(self.toast_layer())
+    }
+}
+
+pub fn session_glyph(session: Option<&Entity<RunSession>>, cx: &App) -> Option<AnyElement> {
+    use crate::session::Phase;
+    let phase = &session?.read(cx).phase;
+    let color = match phase {
+        Phase::Running { .. } => Color::Success,
+        Phase::Building { .. } | Phase::Flashing { .. } => Color::Accent,
+        Phase::Failed { .. } => Color::Error,
+        Phase::Idle | Phase::Stopped => return None,
+    };
+    Some(crate::ui::Indicator::dot(color).into_any_element())
+}
+
+pub fn shortcut_rows() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Build, flash and watch", "⌘R"),
+        ("Stop watching", "⌘."),
+        ("Open a project folder", "⌘O"),
+        ("Hide or show the sidebar", "⌘B"),
+        ("Light or dark mode", "⌘⇧D"),
+        ("Close a popover or dialog", "esc"),
+    ]
+}

@@ -1,0 +1,178 @@
+use super::{prelude::*, ClickHandler, Label, LabelSize};
+
+#[derive(IntoElement, Default)]
+pub struct List {
+    children: Vec<AnyElement>,
+}
+
+impl List {
+    pub fn new() -> List {
+        List::default()
+    }
+}
+
+impl ParentElement for List {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for List {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let border = cx.theme().colors().border;
+        v_flex()
+            .border_1()
+            .border_color(border)
+            .rounded(px(8.))
+            .overflow_hidden()
+            .children(self.children.into_iter().enumerate().map(|(index, child)| {
+                div()
+                    .when(index > 0, |row| row.border_t_1().border_color(border))
+                    .child(child)
+            }))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ListItem {
+    id: ElementId,
+    title: SharedString,
+    description: Option<SharedString>,
+    description_color: Color,
+    title_suffix: Option<AnyElement>,
+    end_slot: Option<AnyElement>,
+    below: Option<AnyElement>,
+    on_click: Option<ClickHandler>,
+}
+
+impl ListItem {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> ListItem {
+        ListItem {
+            id: id.into(),
+            title: title.into(),
+            description: None,
+            description_color: Color::Placeholder,
+            title_suffix: None,
+            end_slot: None,
+            below: None,
+            on_click: None,
+        }
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<SharedString>) -> ListItem {
+        self.description = Some(description.into());
+        self
+    }
+
+    #[must_use]
+    pub fn description_color(mut self, color: Color) -> ListItem {
+        self.description_color = color;
+        self
+    }
+
+    #[must_use]
+    pub fn title_suffix(mut self, suffix: impl IntoElement) -> ListItem {
+        self.title_suffix = Some(suffix.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn end_slot(mut self, end: impl IntoElement) -> ListItem {
+        self.end_slot = Some(end.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn below(mut self, below: impl IntoElement) -> ListItem {
+        self.below = Some(below.into_any_element());
+        self
+    }
+}
+
+impl Clickable for ListItem {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ListItem {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hover = cx.theme().colors().surface_subtle;
+        h_flex()
+            .id(self.id)
+            .min_h(px(42.))
+            .px(Spacing::Large.px())
+            .py(Spacing::Medium.px())
+            .gap(Spacing::Large.px())
+            .when_some(self.on_click, |item, handler| {
+                item.cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(Label::new(self.title).weight(FontWeight::MEDIUM))
+                            .children(self.title_suffix),
+                    )
+                    .when_some(self.description, |column, description| {
+                        column.child(
+                            Label::new(description)
+                                .size(LabelSize::Small)
+                                .color(self.description_color),
+                        )
+                    })
+                    .children(
+                        self.below
+                            .map(|below| div().mt(Spacing::Small.px()).child(below)),
+                    ),
+            )
+            .children(self.end_slot.map(|end| div().flex_none().child(end)))
+    }
+}
+
+#[derive(IntoElement, Default)]
+pub struct Details {
+    rows: Vec<(SharedString, SharedString)>,
+}
+
+impl Details {
+    pub fn new() -> Details {
+        Details::default()
+    }
+
+    #[must_use]
+    pub fn row(mut self, key: impl Into<SharedString>, value: impl Into<SharedString>) -> Details {
+        self.rows.push((key.into(), value.into()));
+        self
+    }
+}
+
+impl RenderOnce for Details {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        v_flex()
+            .gap(Spacing::Small.px())
+            .children(self.rows.into_iter().map(|(key, value)| {
+                h_flex()
+                    .items_start()
+                    .child(
+                        div()
+                            .w(px(112.))
+                            .flex_none()
+                            .child(Label::new(key).color(Color::Placeholder)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(value).mono().size(LabelSize::Small)),
+                    )
+            }))
+    }
+}

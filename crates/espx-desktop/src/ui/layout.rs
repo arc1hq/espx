@@ -1,0 +1,484 @@
+use super::{
+    prelude::*, ClickHandler, Headline, HeadlineSize, Icon, IconName, IconSize, Label, LabelSize,
+};
+
+#[derive(IntoElement, Default)]
+pub struct Page {
+    children: Vec<AnyElement>,
+}
+
+impl Page {
+    pub fn new() -> Page {
+        Page::default()
+    }
+}
+
+impl ParentElement for Page {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Page {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        v_flex()
+            .w_full()
+            .max_w(px(720.))
+            .mx_auto()
+            .px(Spacing::XXLarge.px())
+            .pt(Spacing::XXLarge.px())
+            .pb(Spacing::Huge.px())
+            .children(self.children)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Section {
+    title: SharedString,
+    end_slot: Option<AnyElement>,
+    description: Option<SharedString>,
+}
+
+impl Section {
+    pub fn new(title: impl Into<SharedString>) -> Section {
+        Section {
+            title: title.into(),
+            end_slot: None,
+            description: None,
+        }
+    }
+
+    #[must_use]
+    pub fn end_slot(mut self, end: impl IntoElement) -> Section {
+        self.end_slot = Some(end.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<SharedString>) -> Section {
+        self.description = Some(description.into());
+        self
+    }
+}
+
+impl RenderOnce for Section {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        v_flex()
+            .mt(Spacing::XXLarge.px())
+            .mb(Spacing::Medium.px())
+            .gap(px(2.))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(Headline::new(self.title).size(HeadlineSize::Small))
+                    .children(self.end_slot.map(|end| div().flex_none().child(end))),
+            )
+            .when_some(self.description, |section, description| {
+                section.child(
+                    Label::new(description)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Card {
+    id: ElementId,
+    dashed: bool,
+    on_click: Option<ClickHandler>,
+    children: Vec<AnyElement>,
+}
+
+impl Card {
+    pub fn new(id: impl Into<ElementId>) -> Card {
+        Card {
+            id: id.into(),
+            dashed: false,
+            on_click: None,
+            children: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn dashed(mut self) -> Card {
+        self.dashed = true;
+        self
+    }
+}
+
+impl Clickable for Card {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl ParentElement for Card {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Card {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let hover = colors.border_strong;
+        v_flex()
+            .id(self.id)
+            .w(px(196.))
+            .min_h(px(64.))
+            .gap(px(2.))
+            .px(Spacing::Large.px())
+            .py(Spacing::Large.px())
+            .border_1()
+            .border_color(colors.border)
+            .rounded(px(8.))
+            .when(self.dashed, |card| {
+                card.border_dashed()
+                    .h_flex()
+                    .justify_center()
+                    .gap(Spacing::Small.px())
+            })
+            .when_some(self.on_click, |card, handler| {
+                card.cursor_pointer()
+                    .hover(move |style| style.border_color(hover))
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .children(self.children)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Banner {
+    severity: Severity,
+    message: SharedString,
+    end_slot: Option<AnyElement>,
+}
+
+impl Banner {
+    pub fn new(severity: Severity, message: impl Into<SharedString>) -> Banner {
+        Banner {
+            severity,
+            message: message.into(),
+            end_slot: None,
+        }
+    }
+
+    #[must_use]
+    pub fn end_slot(mut self, end: impl IntoElement) -> Banner {
+        self.end_slot = Some(end.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for Banner {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        h_flex()
+            .mt(Spacing::Large.px())
+            .gap(Spacing::Medium.px())
+            .px(Spacing::Large.px())
+            .py(Spacing::Small.px())
+            .rounded(px(6.))
+            .bg(self.severity.background(cx))
+            .child(
+                Icon::new(self.severity.icon())
+                    .size(IconSize::Medium)
+                    .color(self.severity.color()),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Label::new(self.message)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            )
+            .children(self.end_slot.map(|end| div().flex_none().child(end)))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct EmptyState {
+    icon: IconName,
+    title: SharedString,
+    body: SharedString,
+}
+
+impl EmptyState {
+    pub fn new(
+        icon: IconName,
+        title: impl Into<SharedString>,
+        body: impl Into<SharedString>,
+    ) -> EmptyState {
+        EmptyState {
+            icon,
+            title: title.into(),
+            body: body.into(),
+        }
+    }
+}
+
+impl RenderOnce for EmptyState {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tile = cx.theme().colors().element_background;
+        h_flex().w_full().min_h(px(220.)).justify_center().child(
+            v_flex()
+                .max_w(px(340.))
+                .items_center()
+                .child(
+                    h_flex()
+                        .size(px(32.))
+                        .justify_center()
+                        .rounded(px(8.))
+                        .bg(tile)
+                        .child(
+                            Icon::new(self.icon)
+                                .size(IconSize::Large)
+                                .color(Color::Muted),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(Spacing::Large.px())
+                        .mb(Spacing::XXSmall.px())
+                        .child(Headline::new(self.title).size(HeadlineSize::Small)),
+                )
+                .child(Label::new(self.body).color(Color::Muted).text_center()),
+        )
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Tab {
+    id: ElementId,
+    label: SharedString,
+    selected: bool,
+    count: Option<(usize, bool)>,
+    on_click: Option<ClickHandler>,
+}
+
+impl Tab {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Tab {
+        Tab {
+            id: id.into(),
+            label: label.into(),
+            selected: false,
+            count: None,
+            on_click: None,
+        }
+    }
+
+    #[must_use]
+    pub fn count(mut self, count: usize, alarming: bool) -> Tab {
+        self.count = (count > 0).then_some((count, alarming));
+        self
+    }
+}
+
+impl Toggleable for Tab {
+    fn toggle_state(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+}
+
+impl Clickable for Tab {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Tab {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let underline = if self.selected {
+            colors.text
+        } else {
+            gpui::transparent_black()
+        };
+        h_flex()
+            .id(self.id)
+            .h(px(30.))
+            .px(Spacing::Medium.px())
+            .gap(px(6.))
+            .border_b(px(1.5))
+            .border_color(underline)
+            .cursor_pointer()
+            .when_some(self.on_click, |tab, handler| {
+                tab.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .child(
+                Label::new(self.label)
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::MEDIUM)
+                    .color(if self.selected {
+                        Color::Default
+                    } else {
+                        Color::Placeholder
+                    }),
+            )
+            .when_some(self.count, |tab, (count, alarming)| {
+                tab.child(if alarming {
+                    super::Tag::new(count.to_string(), Severity::Error).strong()
+                } else {
+                    super::Tag::neutral(count.to_string())
+                })
+            })
+    }
+}
+
+#[derive(IntoElement, Default)]
+pub struct TabBar {
+    tabs: Vec<AnyElement>,
+}
+
+impl TabBar {
+    pub fn new() -> TabBar {
+        TabBar::default()
+    }
+}
+
+impl ParentElement for TabBar {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.tabs.extend(elements);
+    }
+}
+
+impl RenderOnce for TabBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        h_flex()
+            .flex_none()
+            .gap(px(2.))
+            .px(Spacing::Large.px())
+            .pt(Spacing::XSmall.px())
+            .border_b_1()
+            .border_color(cx.theme().colors().border)
+            .children(self.tabs)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ProgressBar {
+    fraction: f32,
+}
+
+impl ProgressBar {
+    pub fn new(fraction: f32) -> ProgressBar {
+        ProgressBar {
+            fraction: fraction.clamp(0., 1.),
+        }
+    }
+}
+
+impl RenderOnce for ProgressBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        div().w_full().h(px(2.)).bg(colors.border).child(
+            div()
+                .h_full()
+                .w(gpui::relative(self.fraction))
+                .bg(colors.text),
+        )
+    }
+}
+
+#[derive(IntoElement)]
+pub struct StatusStrip {
+    tone: Option<Severity>,
+    leading: Option<AnyElement>,
+    message: SharedString,
+    detail: Option<SharedString>,
+    progress: Option<f32>,
+    end_slot: Option<AnyElement>,
+}
+
+impl StatusStrip {
+    pub fn new(message: impl Into<SharedString>) -> StatusStrip {
+        StatusStrip {
+            tone: None,
+            leading: None,
+            message: message.into(),
+            detail: None,
+            progress: None,
+            end_slot: None,
+        }
+    }
+
+    #[must_use]
+    pub fn tone(mut self, tone: Option<Severity>) -> StatusStrip {
+        self.tone = tone;
+        self
+    }
+
+    #[must_use]
+    pub fn leading(mut self, leading: impl IntoElement) -> StatusStrip {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> StatusStrip {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    #[must_use]
+    pub fn progress(mut self, progress: Option<f32>) -> StatusStrip {
+        self.progress = progress;
+        self
+    }
+
+    #[must_use]
+    pub fn end_slot(mut self, end: impl IntoElement) -> StatusStrip {
+        self.end_slot = Some(end.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for StatusStrip {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let (background, border) = match self.tone {
+            Some(tone) => (tone.background(cx), tone.color().color(cx).opacity(0.25)),
+            None => (colors.surface_subtle, colors.border),
+        };
+        v_flex()
+            .flex_none()
+            .mx(Spacing::Large.px())
+            .mt(Spacing::Medium.px())
+            .rounded(px(6.))
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .gap(Spacing::Medium.px())
+                    .px(Spacing::Large.px())
+                    .py(Spacing::Small.px())
+                    .children(self.leading)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(Label::new(self.message).truncate())
+                            .when_some(self.detail, |row, detail| {
+                                row.child(
+                                    Label::new(detail)
+                                        .mono()
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Placeholder)
+                                        .truncate(),
+                                )
+                            }),
+                    )
+                    .children(self.end_slot.map(|end| div().flex_none().child(end))),
+            )
+            .when_some(self.progress, |strip, progress| {
+                strip.child(ProgressBar::new(progress))
+            })
+    }
+}

@@ -1,0 +1,469 @@
+use super::{
+    prelude::*, rems_from_px, ClickHandler, Icon, IconName, IconSize, KeyHint, Label, LabelSize,
+};
+use gpui::{ClipboardItem, Pixels, Rems};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Filled,
+    #[default]
+    Outlined,
+    Subtle,
+    Destructive,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonSize {
+    Large,
+    #[default]
+    Default,
+    Compact,
+}
+
+impl ButtonSize {
+    fn height(self) -> Pixels {
+        px(match self {
+            ButtonSize::Large => 28.,
+            ButtonSize::Default => 26.,
+            ButtonSize::Compact => 22.,
+        })
+    }
+
+    fn padding(self) -> Pixels {
+        px(match self {
+            ButtonSize::Large | ButtonSize::Default => 8.,
+            ButtonSize::Compact => 6.,
+        })
+    }
+
+    fn radius(self) -> Pixels {
+        px(match self {
+            ButtonSize::Large | ButtonSize::Default => 6.,
+            ButtonSize::Compact => 4.,
+        })
+    }
+
+    fn text(self) -> Rems {
+        rems_from_px(match self {
+            ButtonSize::Large => 13.,
+            ButtonSize::Default => 12.5,
+            ButtonSize::Compact => 12.,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ButtonWidth {
+    #[default]
+    Auto,
+    Full,
+    Square,
+}
+
+#[derive(IntoElement)]
+pub struct ButtonLike {
+    id: ElementId,
+    style: ButtonStyle,
+    size: ButtonSize,
+    disabled: bool,
+    selected: bool,
+    width: ButtonWidth,
+    on_click: Option<ClickHandler>,
+    children: Vec<AnyElement>,
+}
+
+impl ButtonLike {
+    pub fn new(id: impl Into<ElementId>) -> ButtonLike {
+        ButtonLike {
+            id: id.into(),
+            style: ButtonStyle::default(),
+            size: ButtonSize::default(),
+            disabled: false,
+            selected: false,
+            width: ButtonWidth::Auto,
+            on_click: None,
+            children: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn style(mut self, style: ButtonStyle) -> ButtonLike {
+        self.style = style;
+        self
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ButtonSize) -> ButtonLike {
+        self.size = size;
+        self
+    }
+
+    #[must_use]
+    pub fn full_width(mut self) -> ButtonLike {
+        self.width = ButtonWidth::Full;
+        self
+    }
+
+    #[must_use]
+    fn square(mut self) -> ButtonLike {
+        self.width = ButtonWidth::Square;
+        self
+    }
+}
+
+impl Clickable for ButtonLike {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl Disableable for ButtonLike {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl Toggleable for ButtonLike {
+    fn toggle_state(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+}
+
+impl ParentElement for ButtonLike {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for ButtonLike {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let (background, border, hover_background, hover_border) = match self.style {
+            ButtonStyle::Filled => (
+                colors.text,
+                colors.text,
+                colors.text_muted,
+                colors.text_muted,
+            ),
+            ButtonStyle::Destructive => {
+                let error = cx.theme().status().error;
+                let hover = error.opacity(0.85);
+                (error, error, hover, hover)
+            }
+            ButtonStyle::Outlined => (
+                colors.surface,
+                colors.border,
+                colors.element_background,
+                colors.border_strong,
+            ),
+            ButtonStyle::Subtle => {
+                let resting = if self.selected {
+                    colors.ghost_element_selected
+                } else {
+                    gpui::transparent_black()
+                };
+                (
+                    resting,
+                    resting,
+                    colors.ghost_element_hover,
+                    colors.ghost_element_hover,
+                )
+            }
+        };
+        let interactive = !self.disabled && self.on_click.is_some();
+        h_flex()
+            .id(self.id)
+            .flex_none()
+            .h(self.size.height())
+            .map(|button| match self.width {
+                ButtonWidth::Auto => button.px(self.size.padding()),
+                ButtonWidth::Full => button.px(self.size.padding()).w_full(),
+                ButtonWidth::Square => button.w(self.size.height()).justify_center(),
+            })
+            .gap(px(6.))
+            .rounded(self.size.radius())
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .text_size(self.size.text())
+            .whitespace_nowrap()
+            .when(self.disabled, |button| button.opacity(0.45))
+            .when(interactive, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_background).border_color(hover_border))
+            })
+            .when_some(
+                self.on_click.filter(|_| !self.disabled),
+                |button, handler| {
+                    button.on_click(move |event, window, cx| handler(event, window, cx))
+                },
+            )
+            .children(self.children)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Button {
+    base: ButtonLike,
+    label: SharedString,
+    icon: Option<IconName>,
+    color: Option<Color>,
+    key_hint: Option<SharedString>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+        Button {
+            base: ButtonLike::new(id),
+            label: label.into(),
+            icon: None,
+            color: None,
+            key_hint: None,
+        }
+    }
+
+    #[must_use]
+    pub fn key_hint(mut self, keys: impl Into<SharedString>) -> Button {
+        self.key_hint = Some(keys.into());
+        self
+    }
+
+    #[must_use]
+    pub fn style(mut self, style: ButtonStyle) -> Button {
+        self.base = self.base.style(style);
+        self
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ButtonSize) -> Button {
+        self.base = self.base.size(size);
+        self
+    }
+
+    #[must_use]
+    pub fn icon(mut self, icon: IconName) -> Button {
+        self.icon = Some(icon);
+        self
+    }
+
+    #[must_use]
+    pub fn color(mut self, color: Color) -> Button {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl Clickable for Button {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.base = self.base.on_click(handler);
+        self
+    }
+}
+
+impl Disableable for Button {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.base = self.base.disabled(disabled);
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let color = self.color.unwrap_or(match self.base.style {
+            ButtonStyle::Filled => Color::Inverse,
+            ButtonStyle::Destructive => Color::Custom(gpui::white()),
+            ButtonStyle::Outlined => Color::Default,
+            ButtonStyle::Subtle => Color::Muted,
+        });
+        let hint = match self.base.style {
+            ButtonStyle::Filled | ButtonStyle::Destructive => Color::Disabled,
+            ButtonStyle::Outlined | ButtonStyle::Subtle => Color::Placeholder,
+        };
+        let size = match self.base.size {
+            ButtonSize::Large => LabelSize::Default,
+            ButtonSize::Default => LabelSize::Small,
+            ButtonSize::Compact => LabelSize::XSmall,
+        };
+        self.base
+            .when_some(self.icon, |button, icon| {
+                button.child(Icon::new(icon).size(IconSize::Small).color(color))
+            })
+            .child(
+                Label::new(self.label)
+                    .size(size)
+                    .color(color)
+                    .weight(FontWeight::MEDIUM),
+            )
+            .when_some(self.key_hint, |button, keys| {
+                button.child(KeyHint::new(keys).color(hint))
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct IconButton {
+    base: ButtonLike,
+    icon: IconName,
+    color: Color,
+}
+
+impl IconButton {
+    pub fn new(id: impl Into<ElementId>, icon: IconName) -> IconButton {
+        IconButton {
+            base: ButtonLike::new(id)
+                .style(ButtonStyle::Subtle)
+                .size(ButtonSize::Compact)
+                .square(),
+            icon,
+            color: Color::Muted,
+        }
+    }
+
+    #[must_use]
+    pub fn color(mut self, color: Color) -> IconButton {
+        self.color = color;
+        self
+    }
+}
+
+impl Clickable for IconButton {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.base = self.base.on_click(handler);
+        self
+    }
+}
+
+impl Toggleable for IconButton {
+    fn toggle_state(mut self, selected: bool) -> Self {
+        self.base = self.base.toggle_state(selected);
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        self.base
+            .child(Icon::new(self.icon).size(IconSize::Small).color(self.color))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct CopyField {
+    id: ElementId,
+    text: SharedString,
+}
+
+impl CopyField {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> CopyField {
+        CopyField {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl RenderOnce for CopyField {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let hover = colors.border_strong;
+        let text = self.text.clone();
+        h_flex()
+            .id(self.id)
+            .gap(px(8.))
+            .px(Spacing::Medium.px())
+            .py(Spacing::XSmall.px())
+            .rounded(px(5.))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.surface_subtle)
+            .cursor_pointer()
+            .hover(move |style| style.border_color(hover))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+            })
+            .child(
+                Label::new(self.text)
+                    .mono()
+                    .size(LabelSize::XSmall)
+                    .color(Color::Muted)
+                    .grow()
+                    .truncate(),
+            )
+            .child(
+                Label::new("Copy")
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder),
+            )
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SegmentedControl {
+    id: ElementId,
+    options: Vec<(SharedString, bool, ClickHandler)>,
+}
+
+impl SegmentedControl {
+    pub fn new(id: impl Into<ElementId>) -> SegmentedControl {
+        SegmentedControl {
+            id: id.into(),
+            options: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn option(
+        mut self,
+        label: impl Into<SharedString>,
+        selected: bool,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> SegmentedControl {
+        self.options
+            .push((label.into(), selected, Box::new(handler)));
+        self
+    }
+}
+
+impl RenderOnce for SegmentedControl {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let selected_background = colors.surface;
+        let hover = colors.ghost_element_hover;
+        h_flex()
+            .id(self.id)
+            .flex_none()
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded(px(7.))
+            .bg(colors.element_background)
+            .children(self.options.into_iter().enumerate().map(
+                |(index, (label, selected, handler))| {
+                    h_flex()
+                        .id(index)
+                        .h(px(20.))
+                        .px(px(9.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .when(selected, |option| option.bg(selected_background))
+                        .when(!selected, |option| {
+                            option.hover(move |style| style.bg(hover))
+                        })
+                        .on_click(move |event, window, cx| handler(event, window, cx))
+                        .child(
+                            Label::new(label)
+                                .size(LabelSize::XSmall)
+                                .weight(FontWeight::MEDIUM)
+                                .color(if selected {
+                                    Color::Default
+                                } else {
+                                    Color::Muted
+                                }),
+                        )
+                },
+            ))
+    }
+}

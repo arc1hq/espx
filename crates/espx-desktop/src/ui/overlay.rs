@@ -1,0 +1,237 @@
+use super::{prelude::*, Headline, HeadlineSize, Label, LabelSize};
+use gpui::MouseButton;
+
+type DismissHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct Modal {
+    title: SharedString,
+    description: Option<SharedString>,
+    footer: Vec<AnyElement>,
+    on_dismiss: Option<DismissHandler>,
+}
+
+impl Modal {
+    pub fn new(title: impl Into<SharedString>) -> Modal {
+        Modal {
+            title: title.into(),
+            description: None,
+            footer: Vec::new(),
+            on_dismiss: None,
+        }
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<SharedString>) -> Modal {
+        self.description = Some(description.into());
+        self
+    }
+
+    #[must_use]
+    pub fn action(mut self, action: impl IntoElement) -> Modal {
+        self.footer.push(action.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Modal {
+        self.on_dismiss = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Modal {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let colors = theme.colors();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(96.))
+            .bg(colors.scrim)
+            .occlude()
+            .when_some(self.on_dismiss, |scrim, dismiss| {
+                scrim.on_mouse_down(MouseButton::Left, move |_, window, cx| dismiss(window, cx))
+            })
+            .child(
+                v_flex()
+                    .w(px(380.))
+                    .p(Spacing::XLarge.px())
+                    .bg(colors.surface)
+                    .border_1()
+                    .border_color(colors.border)
+                    .rounded(px(10.))
+                    .shadow(theme.elevated_shadow())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(Headline::new(self.title).size(HeadlineSize::Medium))
+                    .when_some(self.description, |dialog, description| {
+                        dialog.child(
+                            div()
+                                .mt(px(4.))
+                                .child(Label::new(description).color(Color::Muted)),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .mt(Spacing::XLarge.px())
+                            .justify_end()
+                            .gap(px(8.))
+                            .children(self.footer),
+                    ),
+            )
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Popover {
+    title: SharedString,
+    description: Option<SharedString>,
+    leading: Option<AnyElement>,
+    children: Vec<AnyElement>,
+    footer: Vec<AnyElement>,
+}
+
+impl Popover {
+    pub fn new(title: impl Into<SharedString>) -> Popover {
+        Popover {
+            title: title.into(),
+            description: None,
+            leading: None,
+            children: Vec::new(),
+            footer: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<SharedString>) -> Popover {
+        self.description = Some(description.into());
+        self
+    }
+
+    #[must_use]
+    pub fn leading(mut self, leading: impl IntoElement) -> Popover {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn footer(mut self, item: impl IntoElement) -> Popover {
+        self.footer.push(item.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn row(self, key: impl Into<SharedString>, value: impl IntoElement) -> Popover {
+        self.child(
+            h_flex()
+                .gap(px(10.))
+                .child(
+                    Label::new(key)
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder)
+                        .grow(),
+                )
+                .child(value),
+        )
+    }
+}
+
+impl ParentElement for Popover {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Popover {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let colors = theme.colors();
+        let border = colors.border;
+        v_flex()
+            .w(px(280.))
+            .bg(colors.surface)
+            .border_1()
+            .border_color(border)
+            .rounded(px(8.))
+            .shadow(theme.elevated_shadow())
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                v_flex()
+                    .px(Spacing::Large.px())
+                    .pt(Spacing::Medium.px())
+                    .pb(Spacing::Medium.px())
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .children(self.leading)
+                            .child(Headline::new(self.title).size(HeadlineSize::Small)),
+                    )
+                    .when_some(self.description, |header, description| {
+                        header.child(
+                            div().mt(px(2.)).child(
+                                Label::new(description)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                        )
+                    }),
+            )
+            .children(self.children.into_iter().map(|child| {
+                div()
+                    .px(Spacing::Large.px())
+                    .py(Spacing::Small.px())
+                    .border_t_1()
+                    .border_color(border)
+                    .child(child)
+            }))
+            .when(!self.footer.is_empty(), |popover| {
+                popover.child(
+                    h_flex()
+                        .gap(px(6.))
+                        .px(Spacing::Large.px())
+                        .py(Spacing::Medium.px())
+                        .border_t_1()
+                        .border_color(border)
+                        .bg(colors.surface_subtle)
+                        .children(self.footer),
+                )
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Toast {
+    message: SharedString,
+}
+
+impl Toast {
+    pub fn new(message: impl Into<SharedString>) -> Toast {
+        Toast {
+            message: message.into(),
+        }
+    }
+}
+
+impl RenderOnce for Toast {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        h_flex()
+            .px(Spacing::Large.px())
+            .py(Spacing::Small.px())
+            .rounded(px(6.))
+            .bg(theme.colors().text)
+            .shadow(theme.elevated_shadow())
+            .child(
+                Label::new(self.message)
+                    .size(LabelSize::Small)
+                    .color(Color::Inverse),
+            )
+    }
+}
