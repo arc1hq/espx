@@ -62,7 +62,13 @@ impl LabelStyle {
             .text_color(self.color.color(cx))
             .when_some(self.weight, Styled::font_weight)
             .when(self.grow, |label| label.flex_1().min_w_0())
-            .when(self.truncate, |label| label.min_w_0().truncate())
+            .when(self.truncate, |label| {
+                label
+                    .min_w_0()
+                    .overflow_hidden()
+                    .line_clamp(1)
+                    .text_ellipsis()
+            })
             .when(self.center, Styled::text_center)
     }
 }

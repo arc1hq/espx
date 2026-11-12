@@ -321,6 +321,7 @@ impl RenderOnce for HomePage {
             .child(Section::new("Projects"))
             .child(
                 h_flex()
+                    .w_full()
                     .flex_wrap()
                     .items_start()
                     .gap(Spacing::Medium.px())

@@ -487,8 +487,13 @@ impl Workspace {
         }
     }
 
-    fn scrolls(&self) -> bool {
-        !matches!(self.page, Page::Project(_) | Page::Board(_))
+    fn scroll_id(&self) -> Option<&'static str> {
+        match self.page {
+            Page::Home => Some("home-scroll"),
+            Page::Toolchain => Some("toolchain-scroll"),
+            Page::Agents => Some("agents-scroll"),
+            Page::Project(_) | Page::Board(_) => None,
+        }
     }
 
     fn popover_layer(&self, kind: PopoverKind, cx: &mut Context<Workspace>) -> AnyElement {
@@ -794,7 +799,7 @@ impl Render for Workspace {
         let theme = cx.theme().clone();
         let colors = theme.colors();
         let page = self.page(cx);
-        let scrolls = self.scrolls();
+        let scroll_id = self.scroll_id();
         let popover = self.popover.map(|kind| self.popover_layer(kind, cx));
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
@@ -847,10 +852,10 @@ impl Render for Workspace {
                                     .children(self.crumb_actions(cx)),
                             )
                             .map(|panel| {
-                                if scrolls {
+                                if let Some(scroll_id) = scroll_id {
                                     panel.child(
                                         div()
-                                            .id("content")
+                                            .id(scroll_id)
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()

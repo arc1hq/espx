@@ -1422,6 +1422,19 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   crate: `serde_json::Map` keeps insertion order everywhere, and the schema
   lists properties in declaration order. It also makes `Map` larger, which
   is why `Reply.data` in `espx-mcp` is boxed (`clippy::result_large_err`).
+- gpui 0.2.2 (the newest on crates.io) caches a `nowrap` text measurement
+  and reuses it whatever width a later layout pass offers, so a label
+  truncated with gpui's `truncate()` keeps the width of its first measure:
+  the whole text clipped without an ellipsis, or nothing but `…`. Zed's own
+  gpui has the fix. `Label` and `HighlightedLabel` therefore truncate with
+  `line_clamp(1)` and `text_ellipsis()` under the normal white-space rule,
+  which re-measures whenever the width changes; never call `truncate()` on
+  a text container directly. For the same reason a `flex_wrap` row is
+  `w_full()`, or its height is computed for one line and the wrapped rows
+  spill into whatever follows.
+- Each scrolling page has its own scroll container id (`Workspace::scroll_id`):
+  gpui keeps scroll offsets per element id, so one shared id made a page
+  open at the previous page's offset.
 - Launched from `target/`, the app is a bare binary, not a `.app` bundle, so
   macOS names it `espx-desktop` in the menu bar and the Dock.
 

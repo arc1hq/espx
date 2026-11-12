@@ -142,6 +142,7 @@ impl RenderOnce for ChecklistItem {
                     .when(!self.actions.is_empty(), |column| {
                         column.child(
                             h_flex()
+                                .w_full()
                                 .flex_wrap()
                                 .mt(Spacing::Medium.px())
                                 .gap(Spacing::Small.px())

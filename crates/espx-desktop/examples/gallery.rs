@@ -410,7 +410,7 @@ fn swatch(name: &'static str, fill: Hsla, edge: Hsla) -> Div {
 }
 
 fn row() -> Div {
-    h_flex().flex_wrap().gap(px(10.))
+    h_flex().w_full().flex_wrap().gap(px(10.))
 }
 
 fn buttons() -> Div {
