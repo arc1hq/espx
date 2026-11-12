@@ -454,12 +454,17 @@ impl ProgressBar {
 impl RenderOnce for ProgressBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
-        div().w_full().h(px(2.)).bg(colors.border).child(
-            div()
-                .h_full()
-                .w(gpui::relative(self.fraction))
-                .bg(colors.text),
-        )
+        div()
+            .w_full()
+            .h(px(2.))
+            .flex_none()
+            .bg(colors.border)
+            .child(
+                div()
+                    .h_full()
+                    .w(gpui::relative(self.fraction))
+                    .bg(colors.text),
+            )
     }
 }
 

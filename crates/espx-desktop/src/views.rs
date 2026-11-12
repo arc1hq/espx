@@ -45,6 +45,15 @@ impl Render for DraggedSidebar {
     }
 }
 
+fn sidebar_width_at(pointer: Pixels, window: &Window, cx: &App) -> u16 {
+    let viewport = window.viewport_size().width;
+    let reach = match cx.settings().layout.sidebar {
+        SidebarPosition::Left => pointer,
+        SidebarPosition::Right => viewport - pointer,
+    };
+    settings::sidebar_width_for(reach, viewport - CONTENT_MIN_WIDTH)
+}
+
 actions!(
     espx,
     [
@@ -621,7 +630,7 @@ impl Workspace {
             .unwrap_or(cx.settings().layout.sidebar_width);
         let width = settings::sidebar_width_for(
             settings::sidebar_pixels(wanted),
-            Workspace::sidebar_room(window),
+            window.viewport_size().width - CONTENT_MIN_WIDTH,
         );
         let handle = div()
             .id("sidebar-resize")
@@ -665,22 +674,13 @@ impl Workspace {
             .child(deferred(handle))
     }
 
-    fn sidebar_room(window: &Window) -> Pixels {
-        window.viewport_size().width - CONTENT_MIN_WIDTH
-    }
-
     fn resize_sidebar(
         &mut self,
         event: &DragMoveEvent<DraggedSidebar>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        let pointer = event.event.position.x;
-        let reach = match cx.settings().layout.sidebar {
-            SidebarPosition::Left => pointer,
-            SidebarPosition::Right => window.viewport_size().width - pointer,
-        };
-        let width = settings::sidebar_width_for(reach, Workspace::sidebar_room(window));
+        let width = sidebar_width_at(event.event.position.x, window, cx);
         if self.sidebar_resize != Some(width) {
             self.sidebar_resize = Some(width);
             cx.notify();
@@ -690,12 +690,12 @@ impl Workspace {
     fn finish_sidebar_resize(
         &mut self,
         _: &DraggedSidebar,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        if let Some(width) = self.sidebar_resize.take() {
-            settings::update(cx, |settings| settings.layout.sidebar_width = width);
-        }
+        let width = sidebar_width_at(window.mouse_position().x, window, cx);
+        self.sidebar_resize = None;
+        settings::update(cx, |settings| settings.layout.sidebar_width = width);
     }
 
     fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {

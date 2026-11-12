@@ -1,7 +1,14 @@
 use super::{prelude::*, rems_from_px};
 use crate::theme::{MONO_FONT, UI_FONT};
-use gpui::{Action, FocusHandle, HighlightStyle, Modifiers, Rems, StyledText};
+use gpui::{
+    point, Action, AvailableSpace, Bounds, Element, FocusHandle, GlobalElementId, HighlightStyle,
+    InspectorElementId, LayoutId, Modifiers, Pixels, Rems, ShapedLine, Size, Style, StyledText,
+    TextAlign, TextRun, TextStyle,
+};
 use std::ops::Range;
+use std::panic::Location;
+
+const ELLIPSIS: &str = "…";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LabelSize {
@@ -62,14 +69,23 @@ impl LabelStyle {
             .text_color(self.color.color(cx))
             .when_some(self.weight, Styled::font_weight)
             .when(self.grow, |label| label.flex_1().min_w_0())
-            .when(self.truncate, |label| {
-                label
-                    .min_w_0()
-                    .overflow_hidden()
-                    .line_clamp(1)
-                    .text_ellipsis()
-            })
             .when(self.center, Styled::text_center)
+    }
+
+    fn element(
+        self,
+        text: SharedString,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+        cx: &App,
+    ) -> Div {
+        let container = self.container(cx);
+        if self.truncate {
+            container.child(TruncatedText { text, highlights })
+        } else if highlights.is_empty() {
+            container.child(text)
+        } else {
+            container.child(StyledText::new(text).with_highlights(highlights))
+        }
     }
 }
 
@@ -132,7 +148,7 @@ impl Label {
 
 impl RenderOnce for Label {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.style.container(cx).child(self.text)
+        self.style.element(self.text, Vec::new(), cx)
     }
 }
 
@@ -190,11 +206,152 @@ impl RenderOnce for HighlightedLabel {
             font_weight: Some(FontWeight::BOLD),
             ..HighlightStyle::default()
         };
-        let ranges = highlight_ranges(&self.text, &self.positions);
-        self.style.container(cx).child(
-            StyledText::new(self.text)
-                .with_highlights(ranges.into_iter().map(|range| (range, highlight))),
+        let highlights = highlight_ranges(&self.text, &self.positions)
+            .into_iter()
+            .map(|range| (range, highlight))
+            .collect();
+        self.style.element(self.text, highlights, cx)
+    }
+}
+
+struct TruncatedText {
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+struct TruncatedLayout {
+    style: TextStyle,
+    font_size: Pixels,
+    line_height: Pixels,
+    runs: Vec<TextRun>,
+}
+
+fn text_runs(
+    text: &str,
+    style: &TextStyle,
+    highlights: &[(Range<usize>, HighlightStyle)],
+) -> Vec<TextRun> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for (range, highlight) in highlights {
+        if range.start > at {
+            runs.push(style.to_run(range.start - at));
+        }
+        runs.push(style.clone().highlight(*highlight).to_run(range.len()));
+        at = range.end;
+    }
+    if text.len() > at {
+        runs.push(style.to_run(text.len() - at));
+    }
+    runs
+}
+
+impl Element for TruncatedText {
+    type RequestLayoutState = TruncatedLayout;
+    type PrepaintState = Option<ShapedLine>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, TruncatedLayout) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style.line_height_in_pixels(window.rem_size());
+        let runs = text_runs(&self.text, &style, &self.highlights);
+        let width = window
+            .text_system()
+            .shape_line(self.text.clone(), font_size, &runs, None)
+            .width;
+        let mut layout = Style::default();
+        layout.min_size.width = px(0.).into();
+        let layout_id = window.request_measured_layout(layout, move |known, available, _, _| {
+            let fitted = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(room) => width.min(room),
+                AvailableSpace::MinContent => px(0.),
+                AvailableSpace::MaxContent => width,
+            });
+            Size {
+                width: fitted,
+                height: line_height,
+            }
+        });
+        (
+            layout_id,
+            TruncatedLayout {
+                style,
+                font_size,
+                line_height,
+                runs,
+            },
         )
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut TruncatedLayout,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<ShapedLine> {
+        let mut runs = layout.runs.clone();
+        let text = cx
+            .text_system()
+            .line_wrapper(layout.style.font(), layout.font_size)
+            .truncate_line(self.text.clone(), bounds.size.width, ELLIPSIS, &mut runs);
+        Some(
+            window
+                .text_system()
+                .shape_line(text, layout.font_size, &runs, None),
+        )
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut TruncatedLayout,
+        line: &mut Option<ShapedLine>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(line) = line.as_ref() else {
+            return;
+        };
+        let slack = (bounds.size.width - line.width).max(px(0.));
+        let offset = match layout.style.text_align {
+            TextAlign::Left => px(0.),
+            TextAlign::Center => slack / 2.,
+            TextAlign::Right => slack,
+        };
+        line.paint(
+            point(bounds.origin.x + offset, bounds.origin.y),
+            layout.line_height,
+            window,
+            cx,
+        )
+        .ok();
+    }
+}
+
+impl IntoElement for TruncatedText {
+    type Element = TruncatedText;
+
+    fn into_element(self) -> TruncatedText {
+        self
     }
 }
 

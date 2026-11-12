@@ -192,8 +192,9 @@ crates/espx-desktop/
                    Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
     ui/
       label.rs     Label (LabelSize, ui or mono font), HighlightedLabel (matched characters in
-                   bold accent), Headline (HeadlineSize), Tag, KeyHint (text, or for_action_in
-                   read from the keymap)
+                   bold accent), TruncatedText (the one-line element both truncate with,
+                   see Gotchas), Headline (HeadlineSize), Tag, KeyHint (text, or
+                   for_action_in read from the keymap)
       icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
                    spinning), IconSize, Indicator
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
@@ -1422,14 +1423,20 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   crate: `serde_json::Map` keeps insertion order everywhere, and the schema
   lists properties in declaration order. It also makes `Map` larger, which
   is why `Reply.data` in `espx-mcp` is boxed (`clippy::result_large_err`).
-- gpui 0.2.2 (the newest on crates.io) caches a `nowrap` text measurement
-  and reuses it whatever width a later layout pass offers, so a label
-  truncated with gpui's `truncate()` keeps the width of its first measure:
-  the whole text clipped without an ellipsis, or nothing but `…`. Zed's own
-  gpui has the fix. `Label` and `HighlightedLabel` therefore truncate with
-  `line_clamp(1)` and `text_ellipsis()` under the normal white-space rule,
-  which re-measures whenever the width changes; never call `truncate()` on
-  a text container directly. For the same reason a `flex_wrap` row is
+- gpui 0.2.2 (the newest on crates.io) keeps the lines of a text element's
+  most recent measure call, while taffy may answer the final size from its
+  own cache without calling the measure again; a label truncated by gpui
+  (`truncate()`, or `line_clamp` with `text_ellipsis`) can therefore paint
+  lines shaped for another width: the whole text clipped without an
+  ellipsis, or nothing but `…`. Zed's own gpui has the fix. `Label` and
+  `HighlightedLabel` therefore truncate through `ui::label`'s private
+  `TruncatedText` element: it reports the full text width for max-content,
+  none for min-content and at most the offered width otherwise, and
+  shapes and truncates the line in `prepaint`, against its final bounds.
+  Never call `truncate()` on a text container directly. Its container is
+  not `min_w_0`: as a direct child of a `v_flex` such a container was laid
+  out 0 px wide, and it needs no minimum because the element's own
+  min-content is zero. For the same measuring reason a `flex_wrap` row is
   `w_full()`, or its height is computed for one line and the wrapped rows
   spill into whatever follows.
 - Each scrolling page has its own scroll container id (`Workspace::scroll_id`):
