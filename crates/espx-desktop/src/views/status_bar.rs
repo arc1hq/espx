@@ -69,9 +69,13 @@ fn toolchain(store: &Store) -> Vec<AnyElement> {
             faint(step.clone()),
         ],
         (Setup::Failed(_), _) => vec![icon(IconName::CircleX, Color::Error), text("Setup failed")],
-        (Setup::Idle, None) => vec![
+        (Setup::Idle, None) if store.checking_toolchain() => vec![
             icon(IconName::Loader, Color::ChromePlaceholder),
             faint("Checking toolchain"),
+        ],
+        (Setup::Idle, None) => vec![
+            icon(IconName::Refresh, Color::ChromePlaceholder),
+            faint("Toolchain not checked"),
         ],
         (Setup::Idle, Some(toolchain)) if toolchain.ready() => {
             let outdated = toolchain.outdated().len();
@@ -219,7 +223,11 @@ impl RenderOnce for StatusBar {
             })
             .child(div().flex_1())
             .child(popover_item("board-status", PopoverKind::Board, open).children(board(store)))
-            .child(popover_item("agent-status", PopoverKind::Agents, open).children(agent(store)))
+            .when(cx.settings().agents.status_bar, |bar| {
+                bar.child(
+                    popover_item("agent-status", PopoverKind::Agents, open).children(agent(store)),
+                )
+            })
             .child(
                 IconButton::new("shortcuts", IconName::Keyboard)
                     .color(Color::ChromeMuted)

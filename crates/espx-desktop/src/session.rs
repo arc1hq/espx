@@ -1,3 +1,4 @@
+use crate::settings::ActiveSettings;
 use espx_core::backtrace::without_ansi;
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Diagnostic, Project};
@@ -18,7 +19,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const HOLDER: &str = "espx desktop";
-const OUTPUT_LIMIT: usize = 4000;
 const READ_WAIT: Duration = Duration::from_millis(200);
 const READ_BATCH: usize = 400;
 const PUMP: Duration = Duration::from_millis(50);
@@ -93,6 +93,12 @@ impl Problem {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RunOptions {
+    pub clear_output: bool,
+    pub monitor_baud: u32,
+}
+
 enum Update {
     Phase(Phase),
     Entry(Entry),
@@ -122,14 +128,22 @@ impl RunSession {
         }
     }
 
-    pub fn start(&mut self, project: Project, hub: Arc<Hub>, cx: &mut Context<RunSession>) {
+    pub fn start(
+        &mut self,
+        project: Project,
+        hub: Arc<Hub>,
+        options: RunOptions,
+        cx: &mut Context<RunSession>,
+    ) {
         self.cancel.store(true, Ordering::SeqCst);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Arc::clone(&cancel);
         self.problems.clear();
-        self.output.clear();
+        if options.clear_output || self.output.is_empty() {
+            self.output.clear();
+            self.started = now_ms();
+        }
         self.revision += 1;
-        self.started = now_ms();
         self.phase = Phase::Building {
             crates: 0,
             current: "Starting cargo".to_string(),
@@ -138,7 +152,7 @@ impl RunSession {
         let (sender, receiver) = mpsc::channel();
         let spawned = thread::Builder::new()
             .name(format!("espx-run-{}", project.name))
-            .spawn(move || work(&project, &hub, &cancel, &sender));
+            .spawn(move || work(&project, &hub, options.monitor_baud, &cancel, &sender));
         if let Err(error) = spawned {
             self.phase = Phase::Failed {
                 message: format!("Could not start the run: {error}"),
@@ -158,8 +172,9 @@ impl RunSession {
             };
             if !updates.is_empty() {
                 this.update(cx, |session, cx| {
+                    let limit = cx.settings().output.max_lines;
                     for update in updates {
-                        session.apply(update);
+                        session.apply(update, limit);
                     }
                     cx.notify();
                 })?;
@@ -177,6 +192,7 @@ impl RunSession {
 
     pub fn clear_output(&mut self, cx: &mut Context<RunSession>) {
         self.output.clear();
+        self.started = now_ms();
         self.revision += 1;
         cx.notify();
     }
@@ -188,11 +204,11 @@ impl RunSession {
             .count()
     }
 
-    fn apply(&mut self, update: Update) {
+    fn apply(&mut self, update: Update, limit: usize) {
         match update {
             Update::Phase(phase) => self.phase = phase,
             Update::Entry(entry) => {
-                if self.output.len() == OUTPUT_LIMIT {
+                while self.output.len() >= limit.max(1) {
                     self.output.pop_front();
                 }
                 self.output.push_back(entry);
@@ -225,9 +241,15 @@ fn note(updates: &Sender<Update>, note: Note, text: impl Into<String>, detail: O
     );
 }
 
-fn work(project: &Project, hub: &Arc<Hub>, cancel: &AtomicBool, updates: &Sender<Update>) {
+fn work(
+    project: &Project,
+    hub: &Arc<Hub>,
+    baud: u32,
+    cancel: &AtomicBool,
+    updates: &Sender<Update>,
+) {
     let mut lines = Vec::new();
-    match run(project, hub, cancel, updates, &mut lines) {
+    match run(project, hub, baud, cancel, updates, &mut lines) {
         Ok(()) | Err(Error::Interrupted) => {
             note(
                 updates,
@@ -254,6 +276,7 @@ fn work(project: &Project, hub: &Arc<Hub>, cancel: &AtomicBool, updates: &Sender
 fn run(
     project: &Project,
     hub: &Arc<Hub>,
+    monitor_baud: u32,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
     lines: &mut Vec<String>,
@@ -276,6 +299,7 @@ fn run(
     let session = hub.attach(
         &board,
         MonitorOptions {
+            baud: Some(monitor_baud),
             reset: false,
             ..MonitorOptions::default()
         },

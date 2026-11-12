@@ -1,6 +1,8 @@
 mod fuzzy;
 mod live;
 mod session;
+mod settings;
+mod settings_ui;
 mod store;
 mod theme;
 mod ui;
@@ -12,8 +14,8 @@ use gpui::{
 };
 use std::io::Write;
 use views::{
-    CheckToolchain, Dismiss, InstallToolchain, OpenFolder, Quit, RunProject, ShowGallery,
-    StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
+    CheckToolchain, Dismiss, InstallToolchain, OpenFolder, OpenSettings, Quit, RunProject,
+    ShowGallery, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -38,11 +40,23 @@ fn main() {
     Application::new()
         .with_assets(ui::Assets)
         .run(|cx: &mut App| {
+            settings::init(cx);
             theme::init(cx.window_appearance(), cx);
             ui::bind_input_keys(cx);
             ui::bind_picker_keys(cx);
+            ui::bind_select_keys(cx);
+            settings_ui::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
+            cx.on_action(|_: &OpenSettings, cx| {
+                if let Err(error) = settings_ui::open(cx) {
+                    writeln!(
+                        std::io::stderr(),
+                        "error: could not open the settings window: {error}"
+                    )
+                    .ok();
+                }
+            });
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -57,7 +71,11 @@ fn main() {
             cx.set_menus(vec![
                 Menu {
                     name: "espx".into(),
-                    items: vec![MenuItem::action("Quit espx", Quit)],
+                    items: vec![
+                        MenuItem::action("Settings…", OpenSettings),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit espx", Quit),
+                    ],
                 },
                 Menu {
                     name: "File".into(),

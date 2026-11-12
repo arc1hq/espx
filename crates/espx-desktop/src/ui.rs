@@ -6,6 +6,8 @@ mod layout;
 mod list;
 mod overlay;
 mod picker;
+mod select;
+mod toggle;
 
 pub use button::{
     Button, ButtonLike, ButtonSize, ButtonStyle, CopyField, IconButton, SegmentedControl,
@@ -14,9 +16,11 @@ pub use icon::{Assets, Icon, IconName, IconSize, Indicator};
 pub use input::{bind_keys as bind_input_keys, InputEvent, InputField, TextInput};
 pub use label::{Headline, HeadlineSize, HighlightedLabel, KeyHint, Label, LabelSize, Tag};
 pub use layout::{Banner, Card, EmptyState, Page, ProgressBar, Section, StatusStrip, Tab, TabBar};
-pub use list::{Details, List, ListItem};
+pub use list::{Details, List, ListItem, SettingGroup, SettingRow};
 pub use overlay::{Modal, Popover, Toast};
 pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
+pub use select::{bind_keys as bind_select_keys, Select};
+pub use toggle::Switch;
 
 use crate::theme::ActiveTheme;
 use gpui::{div, px, rems, App, ClickEvent, Div, Hsla, Pixels, Rems, Styled, Window};
@@ -25,6 +29,7 @@ pub mod prelude {
     pub use super::{
         h_flex, v_flex, Clickable, Color, Disableable, Severity, Spacing, StyledExt, Toggleable,
     };
+    pub use crate::settings::ActiveSettings;
     pub use crate::theme::ActiveTheme;
     pub use gpui::prelude::*;
     pub use gpui::{

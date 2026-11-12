@@ -1,7 +1,7 @@
 use super::{
     prelude::*, rems_from_px, ClickHandler, Icon, IconName, IconSize, KeyHint, Label, LabelSize,
 };
-use gpui::{ClipboardItem, Pixels, Rems};
+use gpui::{ClipboardItem, FocusHandle, MouseButton, Pixels, Rems};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonStyle {
@@ -68,6 +68,7 @@ pub struct ButtonLike {
     disabled: bool,
     selected: bool,
     width: ButtonWidth,
+    focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
     children: Vec<AnyElement>,
 }
@@ -81,9 +82,16 @@ impl ButtonLike {
             disabled: false,
             selected: false,
             width: ButtonWidth::Auto,
+            focus: None,
             on_click: None,
             children: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn track_focus(mut self, focus: &FocusHandle) -> ButtonLike {
+        self.focus = Some(focus.clone());
+        self
     }
 
     #[must_use]
@@ -174,6 +182,7 @@ impl RenderOnce for ButtonLike {
             }
         };
         let interactive = !self.disabled && self.on_click.is_some();
+        let ring = colors.border_focused;
         h_flex()
             .id(self.id)
             .flex_none()
@@ -195,6 +204,12 @@ impl RenderOnce for ButtonLike {
                 button
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover_background).border_color(hover_border))
+            })
+            .when_some(self.focus.filter(|_| interactive), |button, focus| {
+                button
+                    .track_focus(&focus)
+                    .focus(move |style| style.border_color(ring))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             })
             .when_some(
                 self.on_click.filter(|_| !self.disabled),

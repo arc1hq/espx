@@ -176,3 +176,84 @@ impl RenderOnce for Details {
             }))
     }
 }
+
+#[derive(IntoElement, Default)]
+pub struct SettingGroup {
+    children: Vec<AnyElement>,
+}
+
+impl SettingGroup {
+    pub fn new() -> SettingGroup {
+        SettingGroup::default()
+    }
+}
+
+impl ParentElement for SettingGroup {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for SettingGroup {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let border = cx.theme().colors().border;
+        v_flex().children(self.children.into_iter().enumerate().map(|(index, child)| {
+            div()
+                .when(index > 0, |row| row.border_t_1().border_color(border))
+                .child(child)
+        }))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SettingRow {
+    title: SharedString,
+    description: Option<SharedString>,
+    control: Option<AnyElement>,
+}
+
+impl SettingRow {
+    pub fn new(title: impl Into<SharedString>) -> SettingRow {
+        SettingRow {
+            title: title.into(),
+            description: None,
+            control: None,
+        }
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<SharedString>) -> SettingRow {
+        self.description = Some(description.into());
+        self
+    }
+
+    #[must_use]
+    pub fn control(mut self, control: impl IntoElement) -> SettingRow {
+        self.control = Some(control.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for SettingRow {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        h_flex()
+            .min_h(px(56.))
+            .py(Spacing::Large.px())
+            .gap(Spacing::XXLarge.px())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(Label::new(self.title))
+                    .when_some(self.description, |column, description| {
+                        column.child(
+                            Label::new(description)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                    }),
+            )
+            .children(self.control.map(|control| div().flex_none().child(control)))
+    }
+}

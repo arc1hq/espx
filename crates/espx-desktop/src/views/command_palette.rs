@@ -1,6 +1,7 @@
 use super::{
-    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, OpenFolder, Page, PopoverKind, Quit,
-    ResetBoard, RunProject, ShowGallery, StopProject, TogglePopover, ToggleSidebar, ToggleTheme,
+    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, OpenFolder, OpenSettings, Page,
+    PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject, TogglePopover,
+    ToggleSidebar, ToggleTheme,
 };
 use crate::fuzzy;
 use crate::live::Setup;
@@ -103,6 +104,7 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
             ));
         }
     }
+    commands.push(Command::new("Open settings", OpenSettings));
     commands.push(Command::new("Toggle sidebar", ToggleSidebar));
     commands.push(Command::new("Toggle dark mode", ToggleTheme));
     match (&store.setup, &store.toolchain) {

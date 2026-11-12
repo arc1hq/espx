@@ -64,13 +64,13 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn read() -> Live {
+    pub fn read(all: bool) -> Live {
         let mut problems = Vec::new();
         let names = Names::load().unwrap_or_else(|error| {
             problems.push(error.to_string());
             Names::default()
         });
-        let boards = board::ports(false)
+        let boards = board::ports(all)
             .unwrap_or_else(|error| {
                 problems.push(error.to_string());
                 Vec::new()

@@ -5,7 +5,8 @@ use crate::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, EmptyState,
     Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize, Indicator,
     KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover, ProgressBar,
-    Section, SegmentedControl, StatusStrip, Tab, TabBar, Tag, Toast,
+    Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch, Tab, TabBar,
+    Tag, Toast,
 };
 use crate::ui::{InputEvent, InputField, TextInput};
 use espx_core::chips::{Chip, CHIPS};
@@ -87,11 +88,14 @@ impl PickerDelegate for ChipPickerDelegate {
         )
     }
 }
+const FLAVORS: [&str; 3] = ["Espresso", "Flat white", "Cortado"];
 
 pub struct GalleryView {
     input: Entity<TextInput>,
     submitted: Option<SharedString>,
     picker: Entity<Picker<ChipPickerDelegate>>,
+    switched: bool,
+    flavor: usize,
     _input_events: Subscription,
 }
 
@@ -111,6 +115,8 @@ impl GalleryView {
             input,
             submitted: None,
             picker,
+            switched: true,
+            flavor: 0,
             _input_events: events,
         }
     }
@@ -136,6 +142,65 @@ impl GalleryView {
                 })
                 .size(LabelSize::Small)
                 .color(Color::Muted),
+            )
+    }
+
+    fn controls(&self, cx: &Context<GalleryView>) -> Div {
+        let view = cx.entity().downgrade();
+        let switch = {
+            let view = view.clone();
+            Switch::new("gallery-switch", self.switched).on_toggle(move |on, _, cx| {
+                view.update(cx, |gallery, cx| {
+                    gallery.switched = on;
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        let select = FLAVORS.into_iter().enumerate().fold(
+            Select::new("gallery-select", FLAVORS[self.flavor]),
+            |select, (index, flavor)| {
+                let view = view.clone();
+                select.option(flavor, index == self.flavor, move |_, cx| {
+                    view.update(cx, |gallery, cx| {
+                        gallery.flavor = index;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            },
+        );
+        v_flex()
+            .gap(px(10.))
+            .child(
+                row()
+                    .child(switch)
+                    .child(Switch::new("gallery-switch-off", false).on_toggle(|_, _, _| {}))
+                    .child(Switch::new("gallery-switch-disabled", true).disabled(true))
+                    .child(
+                        Select::new("gallery-select-disabled", "Disabled")
+                            .option("Disabled", true, |_, _| {})
+                            .disabled(true),
+                    ),
+            )
+            .child(
+                SettingGroup::new()
+                    .child(
+                        SettingRow::new("Switch in a row")
+                            .description(if self.switched {
+                                "On. Tab focuses the switch, Space or Enter flips it."
+                            } else {
+                                "Off. Tab focuses the switch, Space or Enter flips it."
+                            })
+                            .control(Label::new(if self.switched { "on" } else { "off" }).mono()),
+                    )
+                    .child(
+                        SettingRow::new("Select in a row")
+                            .description(
+                                "Click, or focus it and press Space, then use the arrow keys.",
+                            )
+                            .control(select),
+                    ),
             )
     }
 
@@ -171,6 +236,7 @@ fn swatches(colors: &ThemeColors) -> Vec<(&'static str, Hsla)> {
         ("border", colors.border),
         ("border_strong", colors.border_strong),
         ("border_chrome", colors.border_chrome),
+        ("border_focused", colors.border_focused),
         ("text", colors.text),
         ("text_muted", colors.text_muted),
         ("text_placeholder", colors.text_placeholder),
@@ -432,6 +498,34 @@ fn list_sample() -> List {
         )
 }
 
+fn banners() -> Div {
+    v_flex()
+        .child(Banner::new(
+            Severity::Info,
+            "Info: a hint about the bar at the bottom.",
+        ))
+        .child(Banner::new(
+            Severity::Success,
+            "Success: the toolchain is ready.",
+        ))
+        .child(Banner::new(
+            Severity::Warning,
+            "Warning: boards.toml has an unknown key.",
+        ))
+        .child(
+            Banner::new(
+                Severity::Error,
+                "Error: could not open /tmp: not a project.",
+            )
+            .end_slot(
+                Button::new("banner-action", "Dismiss")
+                    .style(ButtonStyle::Subtle)
+                    .size(ButtonSize::Compact)
+                    .on_click(|_, _, _| {}),
+            ),
+        )
+}
+
 fn typography() -> Div {
     v_flex()
         .gap(px(8.))
@@ -493,6 +587,8 @@ impl Render for GalleryView {
             .child(self.input_sample(cx))
             .child(Section::new("Picker").description("Picker with a PickerDelegate: fuzzy matches, highlighted labels, arrows, Enter, hover and click."))
             .child(self.picker_sample(cx))
+            .child(Section::new("Controls").description("Switch, Select and SettingRow inside a SettingGroup, as the settings window uses them."))
+            .child(self.controls(cx))
             .child(Section::new("Typography"))
             .child(typography())
             .child(Section::new("Buttons"))
@@ -515,17 +611,7 @@ impl Render for GalleryView {
                     .child(Indicator::idle()),
             )
             .child(Section::new("Banners"))
-            .child(Banner::new(Severity::Info, "Info: a hint about the bar at the bottom."))
-            .child(Banner::new(Severity::Success, "Success: the toolchain is ready."))
-            .child(Banner::new(Severity::Warning, "Warning: boards.toml has an unknown key."))
-            .child(
-                Banner::new(Severity::Error, "Error: could not open /tmp: not a project.").end_slot(
-                    Button::new("banner-action", "Dismiss")
-                        .style(ButtonStyle::Subtle)
-                        .size(ButtonSize::Compact)
-                        .on_click(|_, _, _| {}),
-                ),
-            )
+            .child(banners())
             .child(Section::new("List").description("List, ListItem, slots and descriptions."))
             .child(list_sample())
             .child(Section::new("Details"))

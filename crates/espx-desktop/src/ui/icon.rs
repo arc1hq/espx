@@ -5,7 +5,9 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
+    ArrowUpRight,
     Check,
+    ChevronDown,
     Chip,
     CircleCheck,
     CircleX,
@@ -19,6 +21,7 @@ pub enum IconName {
     Plus,
     Refresh,
     Search,
+    Settings,
     Sidebar,
     Sparkle,
     Stop,
@@ -30,8 +33,10 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 22] = [
+    pub const ALL: [IconName; 25] = [
+        IconName::ArrowUpRight,
         IconName::Check,
+        IconName::ChevronDown,
         IconName::Chip,
         IconName::CircleCheck,
         IconName::CircleX,
@@ -45,6 +50,7 @@ impl IconName {
         IconName::Plus,
         IconName::Refresh,
         IconName::Search,
+        IconName::Settings,
         IconName::Sidebar,
         IconName::Sparkle,
         IconName::Stop,
@@ -57,7 +63,9 @@ impl IconName {
 
     pub fn path(self) -> &'static str {
         match self {
+            IconName::ArrowUpRight => "icons/arrow_up_right.svg",
             IconName::Check => "icons/check.svg",
+            IconName::ChevronDown => "icons/chevron_down.svg",
             IconName::Chip => "icons/chip.svg",
             IconName::CircleCheck => "icons/circle_check.svg",
             IconName::CircleX => "icons/circle_x.svg",
@@ -71,6 +79,7 @@ impl IconName {
             IconName::Plus => "icons/plus.svg",
             IconName::Refresh => "icons/refresh.svg",
             IconName::Search => "icons/search.svg",
+            IconName::Settings => "icons/settings.svg",
             IconName::Sidebar => "icons/sidebar.svg",
             IconName::Sparkle => "icons/sparkle.svg",
             IconName::Stop => "icons/stop.svg",
@@ -84,7 +93,9 @@ impl IconName {
 
     fn shape(self) -> &'static str {
         match self {
+            IconName::ArrowUpRight => r#"<path d="M5 11 11 5M6 5h5v5"/>"#,
             IconName::Check => r#"<path d="M3.5 8.5 6.6 11.4 12.5 5.2"/>"#,
+            IconName::ChevronDown => r#"<path d="M4.5 6.25 8 9.75l3.5-3.5"/>"#,
             IconName::Chip => {
                 r#"<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>"#
             }
@@ -131,6 +142,9 @@ impl IconName {
             }
             IconName::Search => {
                 r#"<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/>"#
+            }
+            IconName::Settings => {
+                r#"<path d="M2.5 4.75h7M12.5 4.75h1M2.5 11.25h1M6.5 11.25h7"/><circle cx="11" cy="4.75" r="1.5"/><circle cx="5" cy="11.25" r="1.5"/>"#
             }
             IconName::Stop => r#"<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>"#,
             IconName::Terminal => r#"<path d="M3 5l3 3-3 3M8 11h5"/>"#,
@@ -234,7 +248,7 @@ impl RenderOnce for Icon {
             .size(self.size.rems())
             .flex_none()
             .text_color(self.color.color(cx));
-        if self.spinning {
+        if self.spinning && !cx.settings().appearance.reduce_motion {
             icon.with_animation(
                 "spin",
                 Animation::new(Duration::from_millis(900)).repeat(),

@@ -21,7 +21,10 @@ pub fn toolchain(store: &Store, handle: &Entity<Store>) -> Popover {
     let description = match (&store.setup, &store.toolchain) {
         (Setup::Running(step), _) => format!("Installing in the background: {step}."),
         (Setup::Failed(error), _) => format!("Setup failed: {error}"),
-        (Setup::Idle, None) => "Checking what is installed…".to_string(),
+        (Setup::Idle, None) if store.checking_toolchain() => {
+            "Checking what is installed…".to_string()
+        }
+        (Setup::Idle, None) => "Not checked yet. Check to see what is installed.".to_string(),
         (Setup::Idle, Some(toolchain)) if toolchain.ready() => {
             "Everything espx needs is installed in ~/.espx.".to_string()
         }

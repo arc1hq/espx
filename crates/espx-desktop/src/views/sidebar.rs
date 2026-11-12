@@ -137,7 +137,7 @@ impl RenderOnce for Sidebar {
         let boards = board_items(store, page);
         let agent = store.live.activity.last().map(|entry| entry.client.clone());
         v_flex()
-            .w(px(208.))
+            .w(cx.settings().layout.sidebar_width.width())
             .flex_none()
             .pt(px(42.))
             .pb(Spacing::Medium.px())

@@ -49,14 +49,14 @@ impl ProjectView {
         cx.notify();
     }
 
-    fn follow(&mut self, revision: u64) {
+    fn follow(&mut self, revision: u64, enabled: bool) {
         if revision == self.seen {
             return;
         }
         let offset = self.scroll.offset();
         let max = self.scroll.max_offset();
         let distance = max.height + offset.y;
-        if self.seen == 0 || distance < px(STICK) {
+        if enabled && (self.seen == 0 || distance < px(STICK)) {
             self.scroll.scroll_to_bottom();
         }
         self.seen = revision;
@@ -156,7 +156,9 @@ impl ProjectView {
             return blank_output(cx);
         }
         let revision = session.revision;
-        let start = session.started;
+        let output_settings = &cx.settings().output;
+        let start = output_settings.timestamps.then_some(session.started);
+        let follow = output_settings.follow;
         let filter = self.filter;
         let entries: Vec<AnyElement> = session
             .output
@@ -164,7 +166,7 @@ impl ProjectView {
             .filter(|entry| output::visible(entry, filter))
             .filter_map(|entry| output::entry(entry, start, cx))
             .collect();
-        self.follow(revision);
+        self.follow(revision, follow);
         let border = cx.theme().colors().border;
         let view = cx.entity().downgrade();
         let control = [

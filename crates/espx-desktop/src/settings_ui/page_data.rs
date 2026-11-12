@@ -1,0 +1,629 @@
+use crate::settings::{
+    Settings, SettingsStore, SidebarPosition, SidebarWidth, ThemeMode, ToastDuration, UiFontSize,
+};
+use crate::views::{CheckToolchain, Navigate, Page};
+use espx_core::paths;
+use espx_core::update;
+use gpui::{App, SharedString, Window};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Appearance,
+    Layout,
+    Output,
+    Notifications,
+    Toolchain,
+    Boards,
+    Agents,
+    About,
+}
+
+impl Category {
+    pub const ALL: [Category; 8] = [
+        Category::Appearance,
+        Category::Layout,
+        Category::Output,
+        Category::Notifications,
+        Category::Toolchain,
+        Category::Boards,
+        Category::Agents,
+        Category::About,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Category::Appearance => "Appearance",
+            Category::Layout => "Layout",
+            Category::Output => "Output",
+            Category::Notifications => "Notifications",
+            Category::Toolchain => "Toolchain",
+            Category::Boards => "Boards",
+            Category::Agents => "AI agents",
+            Category::About => "About",
+        }
+    }
+}
+
+pub struct Field<T> {
+    pub get: fn(&Settings) -> T,
+    pub set: fn(&mut Settings, T),
+}
+
+impl<T> Clone for Field<T> {
+    fn clone(&self) -> Field<T> {
+        *self
+    }
+}
+
+impl<T> Copy for Field<T> {}
+
+pub trait SelectField {
+    fn current(&self, settings: &Settings) -> SharedString;
+    fn options(&self, settings: &Settings) -> Vec<(SharedString, bool)>;
+    fn choose(&self, index: usize, settings: &mut Settings);
+}
+
+struct Presets<T: 'static> {
+    field: Field<T>,
+    values: &'static [T],
+    label: fn(T) -> String,
+}
+
+impl<T: Copy + PartialEq> SelectField for Presets<T> {
+    fn current(&self, settings: &Settings) -> SharedString {
+        (self.label)((self.field.get)(settings)).into()
+    }
+
+    fn options(&self, settings: &Settings) -> Vec<(SharedString, bool)> {
+        let current = (self.field.get)(settings);
+        self.values
+            .iter()
+            .map(|value| ((self.label)(*value).into(), *value == current))
+            .collect()
+    }
+
+    fn choose(&self, index: usize, settings: &mut Settings) {
+        if let Some(value) = self.values.get(index) {
+            (self.field.set)(settings, *value);
+        }
+    }
+}
+
+pub enum Control {
+    Switch(Field<bool>),
+    Select(Rc<dyn SelectField>),
+    Button {
+        label: &'static str,
+        run: fn(&mut Window, &mut App),
+    },
+    Value(fn() -> String),
+    Path(fn(&App) -> PathBuf),
+    Link(&'static str),
+}
+
+pub struct SettingItem {
+    pub category: Category,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub control: Control,
+}
+
+impl SettingItem {
+    pub fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || self.title.to_lowercase().contains(query)
+            || self.description.to_lowercase().contains(query)
+    }
+}
+
+fn item(
+    category: Category,
+    title: &'static str,
+    description: &'static str,
+    control: Control,
+) -> SettingItem {
+    SettingItem {
+        category,
+        title,
+        description,
+        control,
+    }
+}
+
+fn presets<T: Copy + PartialEq + 'static>(
+    get: fn(&Settings) -> T,
+    set: fn(&mut Settings, T),
+    values: &'static [T],
+    label: fn(T) -> String,
+) -> Control {
+    Control::Select(Rc::new(Presets {
+        field: Field { get, set },
+        values,
+        label,
+    }))
+}
+
+fn switch(get: fn(&Settings) -> bool, set: fn(&mut Settings, bool)) -> Control {
+    Control::Switch(Field { get, set })
+}
+
+fn grouped(value: usize) -> String {
+    let digits = value.to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+fn theme_label(mode: ThemeMode) -> String {
+    match mode {
+        ThemeMode::System => "System",
+        ThemeMode::Light => "Light",
+        ThemeMode::Dark => "Dark",
+    }
+    .to_string()
+}
+
+fn font_size_label(size: UiFontSize) -> String {
+    let name = match size {
+        UiFontSize::Small => "Small",
+        UiFontSize::Default => "Default",
+        UiFontSize::Large => "Large",
+        UiFontSize::ExtraLarge => "Extra large",
+    };
+    format!("{name} · {} px", size.text_size())
+}
+
+fn sidebar_label(position: SidebarPosition) -> String {
+    match position {
+        SidebarPosition::Left => "Left",
+        SidebarPosition::Right => "Right",
+    }
+    .to_string()
+}
+
+fn width_label(width: SidebarWidth) -> String {
+    match width {
+        SidebarWidth::Narrow => "Narrow",
+        SidebarWidth::Default => "Default",
+        SidebarWidth::Wide => "Wide",
+    }
+    .to_string()
+}
+
+fn duration_label(duration: ToastDuration) -> String {
+    let name = match duration {
+        ToastDuration::Short => "Short",
+        ToastDuration::Default => "Default",
+        ToastDuration::Long => "Long",
+    };
+    format!("{name} · {:.1} s", duration.lifetime().as_secs_f32())
+}
+
+fn lines_label(lines: usize) -> String {
+    format!("{} lines", grouped(lines))
+}
+
+fn baud_label(baud: u32) -> String {
+    format!("{} baud", grouped(baud as usize))
+}
+
+fn check_toolchain(_: &mut Window, cx: &mut App) {
+    super::dispatch_to_workspace(Box::new(CheckToolchain), false, cx);
+}
+
+fn show_toolchain(_: &mut Window, cx: &mut App) {
+    super::dispatch_to_workspace(
+        Box::new(Navigate {
+            page: Page::Toolchain,
+        }),
+        true,
+        cx,
+    );
+}
+
+fn show_agents(_: &mut Window, cx: &mut App) {
+    super::dispatch_to_workspace(Box::new(Navigate { page: Page::Agents }), true, cx);
+}
+
+fn appearance() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Appearance,
+            "Theme",
+            "Follow the system appearance, or always use light or dark. ⌘⇧D switches between them.",
+            presets(
+                |settings| settings.appearance.theme,
+                |settings, theme| settings.appearance.theme = theme,
+                &[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark],
+                theme_label,
+            ),
+        ),
+        item(
+            Category::Appearance,
+            "UI font size",
+            "Scales the text in every espx window.",
+            presets(
+                |settings| settings.appearance.ui_font_size,
+                |settings, size| settings.appearance.ui_font_size = size,
+                &[
+                    UiFontSize::Small,
+                    UiFontSize::Default,
+                    UiFontSize::Large,
+                    UiFontSize::ExtraLarge,
+                ],
+                font_size_label,
+            ),
+        ),
+        item(
+            Category::Appearance,
+            "Reduce motion",
+            "Stop the spinners that show building, flashing and setup.",
+            switch(
+                |settings| settings.appearance.reduce_motion,
+                |settings, on| settings.appearance.reduce_motion = on,
+            ),
+        ),
+    ]
+}
+
+fn layout() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Layout,
+            "Sidebar position",
+            "Which side of the window the sidebar sits on.",
+            presets(
+                |settings| settings.layout.sidebar,
+                |settings, position| settings.layout.sidebar = position,
+                &[SidebarPosition::Left, SidebarPosition::Right],
+                sidebar_label,
+            ),
+        ),
+        item(
+            Category::Layout,
+            "Sidebar width",
+            "How much room the sidebar takes. ⌘B hides it.",
+            presets(
+                |settings| settings.layout.sidebar_width,
+                |settings, width| settings.layout.sidebar_width = width,
+                &[
+                    SidebarWidth::Narrow,
+                    SidebarWidth::Default,
+                    SidebarWidth::Wide,
+                ],
+                width_label,
+            ),
+        ),
+        item(
+            Category::Layout,
+            "Status bar",
+            "Show the bar along the bottom with the toolchain, problems, board and agent.",
+            switch(
+                |settings| settings.layout.status_bar,
+                |settings, on| settings.layout.status_bar = on,
+            ),
+        ),
+        item(
+            Category::Layout,
+            "Get started guide",
+            "Show the setup checklist on Home until every step is done.",
+            switch(
+                |settings| settings.layout.get_started,
+                |settings, on| settings.layout.get_started = on,
+            ),
+        ),
+    ]
+}
+
+fn output() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Output,
+            "Follow output",
+            "Keep the newest line in view while the board prints, as long as you are near the bottom.",
+            switch(
+                |settings| settings.output.follow,
+                |settings, on| settings.output.follow = on,
+            ),
+        ),
+        item(
+            Category::Output,
+            "Clear output on each run",
+            "Start every run with empty output. Off keeps earlier runs above the new one.",
+            switch(
+                |settings| settings.output.clear_on_run,
+                |settings, on| settings.output.clear_on_run = on,
+            ),
+        ),
+        item(
+            Category::Output,
+            "Timestamps",
+            "Show the time since the output started next to every line.",
+            switch(
+                |settings| settings.output.timestamps,
+                |settings, on| settings.output.timestamps = on,
+            ),
+        ),
+        item(
+            Category::Output,
+            "Lines kept",
+            "Once a project's output holds this many lines, the oldest are dropped.",
+            presets(
+                |settings| settings.output.max_lines,
+                |settings, lines| settings.output.max_lines = lines,
+                &[1000, 2000, 4000, 10_000, 20_000],
+                lines_label,
+            ),
+        ),
+    ]
+}
+
+fn notifications() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Notifications,
+            "Board plugged in or unplugged",
+            "Show a toast when a board appears or goes away.",
+            switch(
+                |settings| settings.notifications.board_connections,
+                |settings, on| settings.notifications.board_connections = on,
+            ),
+        ),
+        item(
+            Category::Notifications,
+            "Reset and erase results",
+            "Show a toast when resetting or erasing a board finishes or fails.",
+            switch(
+                |settings| settings.notifications.board_actions,
+                |settings, on| settings.notifications.board_actions = on,
+            ),
+        ),
+        item(
+            Category::Notifications,
+            "Toast duration",
+            "How long a toast stays on screen.",
+            presets(
+                |settings| settings.notifications.duration,
+                |settings, duration| settings.notifications.duration = duration,
+                &[
+                    ToastDuration::Short,
+                    ToastDuration::Default,
+                    ToastDuration::Long,
+                ],
+                duration_label,
+            ),
+        ),
+    ]
+}
+
+fn toolchain() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Toolchain,
+            "Check at launch",
+            "Look for rustup, cargo and the pinned espflash tools when espx starts.",
+            switch(
+                |settings| settings.toolchain.check_at_launch,
+                |settings, on| settings.toolchain.check_at_launch = on,
+            ),
+        ),
+        item(
+            Category::Toolchain,
+            "Check the toolchain",
+            "Run the check again now, for example after installing Rust.",
+            Control::Button {
+                label: "Check now",
+                run: check_toolchain,
+            },
+        ),
+        item(
+            Category::Toolchain,
+            "Installed tools",
+            "See every tool espx found and install what is missing.",
+            Control::Button {
+                label: "Show",
+                run: show_toolchain,
+            },
+        ),
+    ]
+}
+
+fn boards() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Boards,
+            "Monitor speed",
+            "The serial speed a board's output is read at. Match the firmware's UART; native USB ignores it.",
+            presets(
+                |settings| settings.boards.monitor_baud,
+                |settings, baud| settings.boards.monitor_baud = baud,
+                &[9600, 57_600, 115_200, 230_400, 460_800, 921_600],
+                baud_label,
+            ),
+        ),
+        item(
+            Category::Boards,
+            "Show every serial port",
+            "List ports that are not ESP32 dev boards too, such as Bluetooth and debug consoles.",
+            switch(
+                |settings| settings.boards.all_ports,
+                |settings, on| settings.boards.all_ports = on,
+            ),
+        ),
+        item(
+            Category::Boards,
+            "Confirm before erasing",
+            "Ask before erasing a board's flash. Off erases as soon as you choose Erase.",
+            switch(
+                |settings| settings.boards.confirm_erase,
+                |settings, on| settings.boards.confirm_erase = on,
+            ),
+        ),
+    ]
+}
+
+fn agents() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Agents,
+            "Agent activity in the status bar",
+            "Show which agent called espx last, and when, at the bottom of the window.",
+            switch(
+                |settings| settings.agents.status_bar,
+                |settings, on| settings.agents.status_bar = on,
+            ),
+        ),
+        item(
+            Category::Agents,
+            "Connect an agent",
+            "Let Claude Code, Cursor or Codex build, flash and read logs through espx.",
+            Control::Button {
+                label: "Show",
+                run: show_agents,
+            },
+        ),
+    ]
+}
+
+fn about() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::About,
+            "Version",
+            "The espx core this app runs on.",
+            Control::Value(|| update::current_version().to_string()),
+        ),
+        item(
+            Category::About,
+            "Settings file",
+            "Where these settings are saved. Keys espx does not know are kept and reported here.",
+            Control::Path(|cx| cx.global::<SettingsStore>().path().to_path_buf()),
+        ),
+        item(
+            Category::About,
+            "espx home",
+            "Tools, board names and recorded sessions. Set ESPX_HOME to move it.",
+            Control::Path(|_| paths::home()),
+        ),
+        item(
+            Category::About,
+            "Agent log",
+            "Every call an AI agent made through espx, one JSON line each.",
+            Control::Path(|_| paths::agent_log()),
+        ),
+        item(
+            Category::About,
+            "Source code",
+            "github.com/arc1hq/espx",
+            Control::Link("https://github.com/arc1hq/espx"),
+        ),
+        item(
+            Category::About,
+            "esp-hal documentation",
+            "The API reference for the hardware abstraction layer espx projects use.",
+            Control::Link("https://docs.rs/esp-hal"),
+        ),
+        item(
+            Category::About,
+            "The Rust on ESP Book",
+            "Espressif's guide to bare-metal Rust on ESP32 chips.",
+            Control::Link("https://docs.espressif.com/projects/rust/book/"),
+        ),
+    ]
+}
+
+pub fn items() -> Vec<SettingItem> {
+    [
+        appearance(),
+        layout(),
+        output(),
+        notifications(),
+        toolchain(),
+        boards(),
+        agents(),
+        about(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_category_has_settings_and_titles_are_unique() {
+        let items = items();
+        for category in Category::ALL {
+            assert!(
+                items.iter().any(|item| item.category == category),
+                "{} is empty",
+                category.title()
+            );
+        }
+        let mut titles: Vec<&str> = items.iter().map(|item| item.title).collect();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), items.len());
+    }
+
+    #[test]
+    fn search_matches_title_and_description_case_insensitively() {
+        let items = items();
+        let found = |query: &str| -> Vec<&str> {
+            items
+                .iter()
+                .filter(|item| item.matches(query))
+                .map(|item| item.title)
+                .collect()
+        };
+        assert_eq!(found("reduce"), ["Reduce motion"]);
+        assert_eq!(found("bluetooth"), ["Show every serial port"]);
+        assert_eq!(
+            found(""),
+            items.iter().map(|item| item.title).collect::<Vec<_>>()
+        );
+        assert!(found("no such setting").is_empty());
+    }
+
+    #[test]
+    fn presets_read_and_write_their_field() {
+        let field = Presets {
+            field: Field {
+                get: |settings: &Settings| settings.output.max_lines,
+                set: |settings: &mut Settings, lines| settings.output.max_lines = lines,
+            },
+            values: &[1000, 4000],
+            label: lines_label,
+        };
+        let mut settings = Settings::default();
+        assert_eq!(field.current(&settings), "4,000 lines");
+        assert_eq!(
+            field.options(&settings),
+            [
+                (SharedString::from("1,000 lines"), false),
+                (SharedString::from("4,000 lines"), true)
+            ]
+        );
+        field.choose(0, &mut settings);
+        assert_eq!(settings.output.max_lines, 1000);
+        field.choose(9, &mut settings);
+        assert_eq!(settings.output.max_lines, 1000);
+    }
+
+    #[test]
+    fn numbers_are_grouped_by_thousands() {
+        assert_eq!(grouped(9600), "9,600");
+        assert_eq!(grouped(921_600), "921,600");
+        assert_eq!(grouped(100), "100");
+        assert_eq!(grouped(20_000), "20,000");
+    }
+}

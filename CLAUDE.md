@@ -150,15 +150,28 @@ crates/espx-mcp/
     install.rs     `espx mcp install`: client config files and commands
 crates/espx-desktop/
   src/
-    main.rs        the gpui Application: theme::init, app actions (Quit, ToggleTheme), key
-                   bindings (Cmd-Q, Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-K and Cmd-Shift-P, Escape
-                   in the `Workspace` context), menus (espx, File, View), one window with a
-                   transparent titlebar holding the views::Workspace
+    main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
+                   ToggleTheme, OpenSettings), key bindings (Cmd-Q, Cmd-O, Cmd-B, Cmd-Shift-D,
+                   Cmd-,, Cmd-K and Cmd-Shift-P, Escape in the `Workspace` context), menus (espx
+                   with Settings…, File, View), one window with a transparent titlebar holding
+                   the views::Workspace
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
+    settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
+                   UiFontSize, SidebarPosition, ToastDuration), parse (unknown keys and
+                   invalid values become Problems, never errors), text (writes the file back,
+                   keeping keys it does not know), the SettingsStore global, ActiveSettings
+                   (`cx.settings()`), init and update; ~/.espx/desktop.toml
+    settings_ui.rs SettingsWindow: the separate settings window (Cmd-,): search field and
+                   category navigation on the left, the page or the search results on the right,
+                   problems with desktop.toml as banners; its key bindings, open (for the
+                   `views::OpenSettings` action)
+    settings_ui/
+      page_data.rs Category, SettingItem (title, description, Control), Field and the
+                   SelectField presets: the table of every setting, one function per category
     theme.rs       Theme (Appearance, ThemeColors, StatusColors), the Stone
                    light and dark palettes, the GlobalTheme and ActiveTheme (`cx.theme()`),
-                   init, toggle and system_changed
+                   init (follows `appearance.theme` in the settings), toggle and system_changed
     ui.rs          the design system: prelude, Color and Severity (semantic, resolved against
                    the theme), Spacing (the spacing scale), ClickHandler, the
                    Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
@@ -168,9 +181,13 @@ crates/espx-desktop/
                    read from the keymap)
       icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
                    spinning), IconSize, Indicator
-      button.rs    ButtonLike (ButtonStyle, ButtonSize, width), Button (icon, key hint), IconButton,
-                   CopyField, SegmentedControl
-      list.rs      List, ListItem (description, title suffix, end slot, content below), Details
+      button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
+                   Button (icon, key hint), IconButton, CopyField, SegmentedControl
+      toggle.rs    Switch: an on/off toggle, a tab stop that Space or Enter flips
+      select.rs    Select: a button showing the current value that opens a menu of options
+                   (deferred, anchored under the trigger, arrow keys, Enter, Escape), bind_keys
+      list.rs      List, ListItem (description, title suffix, end slot, content below), Details,
+                   SettingGroup and SettingRow (title, muted description, control slot)
       layout.rs    Page (the centred column), Section, Card, Banner, EmptyState, Tab and TabBar,
                    ProgressBar, StatusStrip
       overlay.rs   Modal (scrim, dismiss on outside click), Popover (title, rows, footer), Toast
@@ -253,7 +270,7 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → views → (store, ui, fuzzy) → (live, theme)   (gpui; over the core like the CLI)
+espx-desktop: main → settings_ui → views → (store, ui, fuzzy) → (live, theme) → settings   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
@@ -970,7 +987,7 @@ the output to the bottom while the user is within 48 px of it.
 **Overlays.** The workspace owns at most one popover (the status bar's
 toolchain, board, agents and shortcuts items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
-stack of toasts that expire after 3.2 s (board plugged in or unplugged,
+stack of toasts that expire after `notifications.duration` (board plugged in or unplugged,
 reset and erase results, from `StoreEvent`). A click outside a popover or
 on the dialog's scrim, or Escape (`Dismiss`), closes them.
 
@@ -993,6 +1010,67 @@ focusing the workspace, emitting `DismissEvent` and only then
 Hover selects a row, a click runs it, and a click outside closes the
 palette. Escape is bound to `Dismiss` only in the `Workspace` context, so
 the deeper `Picker` binding wins inside the palette.
+
+**Settings.** `settings::Settings` is one typed struct with a section per
+category (`appearance`, `layout`, `output`, `notifications`, `toolchain`,
+`boards`, `agents`), every field defaulted, held in the `SettingsStore`
+global and read through `cx.settings()` (`ActiveSettings`, in the ui
+prelude). `settings::update(cx, |settings| ..)` is the only writer: it
+replaces the global, which notifies every `observe_global` observer, and
+saves `~/.espx/desktop.toml` (`paths::home()`, staged as
+`desktop.toml.new`, then renamed) synchronously, because the file is a few
+hundred bytes and two writes in flight would race on the staging file.
+Parsing never fails the app: the file is read as a `toml::Table`, every key
+is checked against the serialized defaults, an unknown key is
+`Problem::UnknownKey` and an invalid value (wrong type, `output.max_lines`
+outside 100..=20000, a zero baud) is `Problem::InvalidValue` that keeps the
+default for that key only; the settings window shows each as a banner.
+Saving overlays the known values onto the table that was read, so keys a
+later version wrote survive. A file that is not TOML at all
+(`Problem::Syntax`) is never overwritten; changes then apply for the session
+only. Every setting is wired: `theme::init` observes the store and applies
+`appearance.theme` (Cmd-Shift-D and the status bar's button go through
+`theme::toggle`, which writes the setting, so the window's select and the
+toggle stay in step); `Workspace` and `SettingsWindow` call
+`window.set_rem_size(ui_font_size.rem_size())` in render, so every size in
+rems scales; `Icon` stops spinning under `reduce_motion`; the workspace
+reads `layout` for the sidebar side (the crumb bar keeps its 80 px
+traffic-light padding whenever the sidebar is not on the left), its width
+and the status bar; the get-started guide's Hide writes
+`layout.get_started`; `RunSession` reads `output.max_lines` when it applies
+updates and takes `RunOptions` (`clear_on_run`, `boards.monitor_baud` for
+`hub.attach`) from the store; `ProjectView` follows output and shows
+timestamps per `output`; the store's poll lists ports with
+`board::ports(boards.all_ports)` and skips the plug/unplug diff on the poll
+where that flag changed; the toasts check `notifications`;
+`ConfirmErase` erases at once when `boards.confirm_erase` is off;
+`toolchain.check_at_launch` decides whether `Store::new` runs the doctor
+checks (`Store::checking_toolchain` tells "checking" from "not checked");
+the agent item in the status bar follows `agents.status_bar`.
+
+**The settings window.** `settings_ui::open` (Cmd-, or espx > Settings…)
+focuses the existing `SettingsWindow` or opens a second gpui window with a
+transparent titlebar. The search field (`ui::TextInput`, focused on open)
+filters `page_data::items()` by title and description, case-insensitively;
+with a query the navigation lists only categories with matches and the page
+shows every match grouped by category, and choosing a category scrolls to
+its group (`ScrollHandle::scroll_to_item`). Up and Down move between
+categories while the search field or the navigation has focus, Tab and
+Shift-Tab move through the search field, the navigation, switches and
+selects, Escape clears the search, Cmd-W closes the window. Each
+`SettingItem` has a `Control`: `Switch` and `Select` take a `Field` of
+plain `fn` pointers into `Settings` (a `Presets` table of values and labels
+for selects), and `Button`, `Value`, `Path` and `Link` cover the Toolchain,
+Agents and About rows. Buttons that act on the main window (check the
+toolchain, show the toolchain or agents page) dispatch the workspace's own
+action into its window (`dispatch_to_workspace`). `ui::Switch` and the
+`ui::Select` trigger prevent the focus that a mouse down would give them, so
+the focus ring appears only for keyboard focus; a select's menu takes focus
+while it is open, behind a transparent backdrop that closes it on any
+click, and gives focus back to whatever had it. The trigger opens on a key
+binding (`SelectTrigger` context) and ignores gpui's keyboard clicks,
+because Enter in the menu is handled on key down and its key up would
+otherwise reopen the menu.
 
 **The design system.** Views build UI from `crate::ui` components, not raw
 `div`s with literal colours: `Label`/`Headline` for text (sizes in rems
@@ -1183,7 +1261,8 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   still enumerating it, and esp-println drops USB output nobody drains.
 - No async, no tokio outside `crates/espx-mcp`, which adds `rmcp` and
   `tokio` and nothing else. `crates/espx-desktop` adds `gpui` (from
-  crates.io) and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
+  crates.io), plus the workspace's `serde` and `toml` for its settings
+  file, and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
   `toml` for espx's own config files, `gpui` for the desktop app, and
   for the owned monitor `serialport` without default features so Linux needs
