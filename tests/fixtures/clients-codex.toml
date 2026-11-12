@@ -1,0 +1,13 @@
+model = "gpt-5-codex"
+model_reasoning_effort = "high"
+
+[projects."/Users/me/code/blinky"]
+trust_level = "trusted"
+
+[mcp_servers.espx]
+command = "/Users/me/.espx/bin/espx"
+args = ["mcp"]
+
+[mcp_servers.linear]
+command = "npx"
+args = ["-y", "mcp-remote", "https://mcp.linear.app/sse"]

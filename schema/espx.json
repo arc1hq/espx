@@ -1578,6 +1578,10 @@
         "bad_board_name",
         "name_taken",
         "policy_denied",
+        "client_config",
+        "client_not_found",
+        "client_command_failed",
+        "espx_not_found",
         "interrupted",
         "io"
       ]
@@ -2305,6 +2309,140 @@
           "required": [
             "outcome",
             "detail"
+          ]
+        }
+      ]
+    },
+    "McpClient": {
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "cursor",
+        "vscode",
+        "claude_desktop"
+      ]
+    },
+    "McpClientState": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/McpClient"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "string"
+        },
+        "found": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServerEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client",
+        "installed",
+        "config"
+      ]
+    },
+    "McpServerEntry": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "McpClientChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "program": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "dir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "change": {
+              "type": "string",
+              "const": "command"
+            }
+          },
+          "required": [
+            "change",
+            "program",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "required": [
+            "change",
+            "path",
+            "content"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "change": {
+              "type": "string",
+              "const": "unchanged"
+            }
+          },
+          "required": [
+            "change"
           ]
         }
       ]

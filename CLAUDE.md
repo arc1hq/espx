@@ -104,6 +104,9 @@ crates/espx-core/
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy
     audit.rs       the agent audit log: Entry, Outcome, Call, record, read
+    clients.rs     MCP clients (Claude Code, Codex, Cursor, VS Code, Claude Desktop): Machine
+                   (where their files and programs are), State (installed, espx's entry),
+                   connect/disconnect as a Change (command or file), apply, the espx binary
     context.rs     Context (project, chip, board, bound board, crates, features, examples, attached), gather, markdown
     recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD
     env.rs         the process environment every cargo/rustup call gets
@@ -147,7 +150,6 @@ crates/espx-mcp/
     shape.rs       log shaping: collapse repeats, caps, rendering, source snippets around frames
     replay.rs      Recordings: a hub Backend that serves `monitor --record` files as `replay:` ports
     resources.rs   espx:// resources and the three prompts
-    install.rs     `espx mcp install`: client config files and commands
 crates/espx-desktop/
   src/
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
@@ -196,6 +198,10 @@ crates/espx-desktop/
                    its TextLine element, InputField (border, icon, focus ring), InputEvent
       picker.rs    Picker (an entity: query TextInput, scrolled match list, selection, actions
                    in the `Picker` key context, bind_keys, DismissEvent) over a PickerDelegate
+    connections.rs Connections: the model entity for MCP clients: a 5 s scan of
+                   `clients::states` and each unconnected client's connect plan, Connect and
+                   Disconnect on the background executor, what each last changed;
+                   ConnectionsEvent (the toast)
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log, read errors), Toolchain (doctor checks),
                    Setup, Opened and ProjectId, the setup step wording
@@ -204,7 +210,8 @@ crates/espx-desktop/
                    task drains the worker's channel into the entity
     store.rs       Store: the model entity: the 1 s poll (board plug/unplug events), doctor
                    checks, the setup run, the folder picker, opened projects and their
-                   RunSessions, the one shared Hub, board reset and erase; StoreEvent, BoardTask
+                   RunSessions, the one shared Hub, board reset and erase, the Connections
+                   entity; StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with Run/Stop), the overlay layers
                    (popover, erase dialog, toasts), one ProjectView per open project, Page and
@@ -216,14 +223,17 @@ crates/espx-desktop/
                    and commands(): what the app can do right now, each with its Action
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
                    agent, shortcuts, light/dark; the popover items toggle their popover
-      popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents, shortcuts
+      popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
+                   client's state, Connect), shortcuts
       output.rs    a run's output entries (lines, boots, resets, panics, notes) and problems as
                    elements, LevelFilter
       home.rs      HomePage: the get-started guide and the project cards
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
       board.rs     BoardPage: one attached board's USB details, its name, reset and erase, what
                    agents may do
-      agents.rs    AgentsPage: the `espx mcp install` line per client, the agent.log activity
+      agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or the line to
+                   copy), what the last change ran or wrote, each open project's agent policy,
+                   the agent.log activity; connection_tag and connection_action
       project.rs   ProjectView (an entity: tab, level filter, scroll): the status strip and the
                    Output, Problems and Details tabs
       gallery.rs   GalleryView: every ui component and theme colour, with a live TextInput
@@ -270,11 +280,11 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → settings_ui → views → (store, ui, fuzzy) → (live, theme) → settings   (gpui; over the core like the CLI)
+espx-desktop: main → settings_ui → views → (store, ui, fuzzy) → (live, connections, theme) → settings   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
-espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, board, tools, cargo, espflash, rustup, update, chips, lease, monitor) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor) → (env, fetch, exec)
                                                           ↓                                                   ↓
                                                  error, paths, manifest, shell, size             decode → (defmt, backtrace, boot)
 ```
@@ -837,11 +847,41 @@ esp-rs crates from Cargo.lock (or the requirements in Cargo.toml before the
 first build), the esp-hal features, and the matching examples when their tag
 is cached (never fetched here). `espx context` and the `context` tool print
 the same markdown plus attached boards (`attached: Some(..)`); the tool adds
-open sessions. `espx mcp install --client <c>` (`install.rs`) prints `claude
-mcp add espx -- <exe> mcp` or `codex mcp add ..`, and merges an `espx` entry
-into Claude Desktop's, Cursor's or the project's `.vscode/mcp.json`, always
-with the absolute path of the running binary; `--print` shows the result
-without writing.
+open sessions.
+
+**MCP clients.** `core::clients` knows the five clients espx can be added
+to. `Machine::current()` is where to look: the home and config directories,
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME`, `/Applications`, and a search path of
+`PATH` plus the usual user and Homebrew bin directories, because a GUI app
+gets a minimal `PATH`. `clients::state(machine, client, scope)` says whether
+the client is installed (its CLI found for Claude Code and Codex; its data
+directory, app bundle or launcher for the apps) and reads espx's entry from
+the file the client itself treats as the truth: `~/.claude.json` (user
+`mcpServers`; in a `Scope::Project`, also `projects[<dir>]` and the
+project's `.mcp.json`), `~/.codex/config.toml` (`[mcp_servers.espx]`),
+`~/.cursor/mcp.json`, VS Code's user `Code/User/mcp.json` (or the project's
+`.vscode/mcp.json`, key `servers`) and Claude Desktop's
+`claude_desktop_config.json`. A file that does not parse is the state's
+`problem`, never a crash. `connect` and `disconnect` return a `Change`:
+for Claude Code and Codex a `Command` for their own CLI (`claude mcp add -s
+user espx -- <espx> mcp` in `Scope::User`, the same without `-s user` in
+the project's directory for `Scope::Project`; `codex mcp add`/`remove`),
+because espx never edits files those CLIs own; for the JSON clients a `File`
+with espx's entry merged in or removed and every other key kept in order;
+`Unchanged` when there is nothing to remove. `apply` runs the command
+through `exec::capture` (the user's environment, `PATH` led by the program's
+own directory so an npm-installed CLI finds `node`) or writes the file
+staged as `<file>.new` and renamed. `Machine::espx()` finds the CLI binary
+a client should start: `~/.espx/bin/espx`, then beside the running
+executable, then the search path, else `Error::EspxNotFound`. The unit
+tests lay the `clients-*` fixtures out under a scratch `Machine` with fake
+`claude` and `codex` scripts, so they touch nothing real. `clients.rs`
+spells only short flags (`-s`), so it needs no `FLAG_OWNERS` entry.
+
+`espx mcp install --client <c>` (`ops/mcp.rs`) is `clients::connect` with
+the running binary and `Scope::Project(cwd)`: it prints the `claude mcp add
+espx -- <exe> mcp` or `codex mcp add ..` line and never runs it, and writes
+a JSON client's file through `clients::apply` unless `--print`.
 
 **The audit log.** `audit::record(&Entry)` appends one JSON line to
 `~/.espx/agent.log`: `{ts, client, tool, args, board?, outcome, detail?,
@@ -961,9 +1001,20 @@ the channel disconnecting is what ends that task. Every spawned task returns
 `gpui::Result<()>` and uses `?` on `WeakEntity::update`, so a task stops
 when its entity is gone instead of discarding the error. Projects come from
 the native folder picker (`cargo::Project::open`) and live in memory only.
-Agent clients are not installed from the window: the Agents page shows the
-`espx mcp install --client <c>` line to copy, because `install.rs` lives in
-`espx-mcp` and an interface never depends on another.
+Agent clients live in their own entity, `connections::Connections`, which
+the store creates and observes (so a change re-renders the window) and the
+workspace subscribes to for `ConnectionsEvent::Finished`, a toast. It scans
+`clients::states(.., Scope::User)` and `Machine::espx()` every 5 s on the
+background executor, with each unconnected client's `clients::connect` plan,
+so the Agents page can say before the click exactly which command Connect
+runs or which file it writes. The `ConnectClient` and `DisconnectClient`
+actions (page buttons, the agents popover, the palette's "Connect <client>"
+for installed, unconnected clients) run `connect` or `disconnect` and
+`apply` on the background executor, one at a time per client; the toast and
+the client's row then name the command run or the file changed, and a
+rescan follows. A client that is not installed gets the line to copy (its
+CLI command, or `espx mcp install --client <c>`). The page also lists each
+open project's `AgentPolicy`.
 
 **Running a project.** Run (the crumb bar, Cmd-R, Project > Run) calls
 `Store::run`, which stops every other session and starts the project's
@@ -988,7 +1039,8 @@ the output to the bottom while the user is within 48 px of it.
 toolchain, board, agents and shortcuts items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
 stack of toasts that expire after `notifications.duration` (board plugged in or unplugged,
-reset and erase results, from `StoreEvent`). A click outside a popover or
+reset and erase results, from `StoreEvent`; agent client connect and
+disconnect results, from `ConnectionsEvent`). A click outside a popover or
 on the dialog's scrim, or Escape (`Dismiss`), closes them.
 
 **The command palette.** Cmd-Shift-P, Cmd-K and View > Command Palette

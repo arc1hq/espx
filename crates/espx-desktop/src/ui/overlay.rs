@@ -223,6 +223,7 @@ impl RenderOnce for Toast {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().clone();
         h_flex()
+            .max_w(px(560.))
             .px(Spacing::Large.px())
             .py(Spacing::Small.px())
             .rounded(px(6.))

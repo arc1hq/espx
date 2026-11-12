@@ -1,0 +1,19 @@
+{
+  "servers": {
+    "espx": {
+      "type": "stdio",
+      "command": "/Users/me/.espx/bin/espx",
+      "args": [
+        "mcp"
+      ]
+    },
+    "fetch": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "mcp-server-fetch"
+      ]
+    }
+  },
+  "inputs": []
+}

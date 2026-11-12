@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-dirs = { workspace = true }
 espx-core = { workspace = true }
 regex-lite = { workspace = true }
 rmcp = { workspace = true }

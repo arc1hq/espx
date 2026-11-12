@@ -152,6 +152,18 @@ pub enum Error {
     #[error("espx.toml does not let an agent {action} board {board}. A person can run the command, or allow it in the project's espx.toml with [agent] boards = [\"{board}\"]{}.", if *action == "reset" { String::new() } else { format!(" and {action} = true") })]
     PolicyDenied { action: &'static str, board: String },
 
+    #[error("{path} {problem}. Fix or move it, then try again.")]
+    ClientConfig { path: String, problem: String },
+
+    #[error("`{program}` is not on the PATH, in ~/.local/bin or in Homebrew's bin. Install it, or run `{command}` in a terminal where it is.")]
+    ClientNotFound { program: String, command: String },
+
+    #[error("`{command}` failed: {detail}. Run it in a terminal to see why.")]
+    ClientCommandFailed { command: String, detail: String },
+
+    #[error("the espx command-line tool is not in {bin}, beside this app or on the PATH, and MCP clients start espx through it. Install it (`cargo install --path crates/espx-cli` in a checkout of espx), then try again.")]
+    EspxNotFound { bin: String },
+
     #[error("interrupted")]
     Interrupted,
 
@@ -205,6 +217,10 @@ pub enum ErrorCode {
     BadBoardName,
     NameTaken,
     PolicyDenied,
+    ClientConfig,
+    ClientNotFound,
+    ClientCommandFailed,
+    EspxNotFound,
     Interrupted,
     Io,
 }
@@ -262,6 +278,10 @@ impl Error {
             Error::BadBoardName(..) => ErrorCode::BadBoardName,
             Error::NameTaken { .. } => ErrorCode::NameTaken,
             Error::PolicyDenied { .. } => ErrorCode::PolicyDenied,
+            Error::ClientConfig { .. } => ErrorCode::ClientConfig,
+            Error::ClientNotFound { .. } => ErrorCode::ClientNotFound,
+            Error::ClientCommandFailed { .. } => ErrorCode::ClientCommandFailed,
+            Error::EspxNotFound { .. } => ErrorCode::EspxNotFound,
             Error::Interrupted => ErrorCode::Interrupted,
             Error::Io(..) => ErrorCode::Io,
         }

@@ -4,6 +4,7 @@ use colored::Colorize;
 use espx_core::audit::{self, Outcome};
 use espx_core::boot::BootReason;
 use espx_core::chips::Chip;
+use espx_core::clients::{self, Change};
 use espx_core::config::{self, Named, Names};
 use espx_core::doctor::{Check, Status};
 use espx_core::error::Error;
@@ -484,24 +485,21 @@ pub fn print_source(source: &str) {
     print!("{source}");
 }
 
-pub fn print_mcp_install(client: &str, install: &espx_mcp::install::Install) {
-    match install {
-        espx_mcp::install::Install::Command(command) => {
+pub fn print_mcp_install(client: &str, change: &Change, written: bool) {
+    match change {
+        Change::Command { program, args, .. } => {
             eprintln!("{} run this to add espx to {client}:", "=>".cyan().bold());
-            println!("{command}");
+            println!("{}", clients::shell_line(program, args));
         }
-        espx_mcp::install::Install::File {
-            path,
-            content,
-            written: false,
-        } => {
+        Change::File { path, content } if !written => {
             eprintln!("{} add this to {}:", "=>".cyan().bold(), path.display());
             print!("{content}");
         }
-        espx_mcp::install::Install::File { path, .. } => {
+        Change::File { path, .. } => {
             ok(&format!("added espx to {client} in {}", path.display()));
             println!("  restart {client} to load it");
         }
+        Change::Unchanged => ok(&format!("espx is already set up in {client}")),
     }
 }
 

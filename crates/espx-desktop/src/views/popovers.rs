@@ -1,4 +1,7 @@
-use super::{dispatch, navigate, on_store, shortcut_rows, CheckToolchain, ConfirmErase, Page};
+use super::{
+    agents, dispatch, navigate, on_store, shortcut_rows, CheckToolchain, ConfirmErase,
+    ConnectClient, Page,
+};
 use crate::live::{self, Setup};
 use crate::store::{BoardTask, Store};
 use crate::ui::prelude::*;
@@ -156,43 +159,60 @@ pub fn board(store: &Store) -> Popover {
         )
 }
 
-pub fn agents(store: &Store) -> Popover {
-    let recent: Vec<_> = store.live.activity.iter().rev().take(4).collect();
-    recent
-        .into_iter()
+pub fn agents(store: &Store, cx: &App) -> Popover {
+    let connections = store.connections.read(cx);
+    let clients = connections
+        .clients
+        .iter()
+        .enumerate()
         .fold(
             Popover::new("AI agents").description(
                 "Optional. Lets your coding agent build, flash and read logs, only on boards you allow.",
             ),
-            |popover, entry| {
-                let (label, severity) = match &entry.outcome {
-                    Outcome::Ok => ("ok", Severity::Success),
-                    Outcome::Denied(_) => ("denied", Severity::Error),
-                    Outcome::Failed(_) => ("failed", Severity::Warning),
+            |popover, (index, connection)| {
+                let client = connection.client();
+                let state = if connections.can_connect(connection) {
+                    Button::new(("popover-connect", index), "Connect")
+                        .size(ButtonSize::Compact)
+                        .on_click(dispatch(ConnectClient { client }))
+                        .into_any_element()
+                } else {
+                    agents::connection_tag(connection, connections).into_any_element()
                 };
-                popover.child(
-                    h_flex()
-                        .gap(px(10.))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    Label::new(format!("{} · {}", entry.client, entry.tool))
-                                        .size(LabelSize::Small)
-                                        .truncate(),
-                                )
-                                .child(
-                                    Label::new(live::ago(entry.ts, store.now))
-                                        .mono()
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Placeholder),
-                                ),
-                        )
-                        .child(Tag::new(label, severity)),
-                )
+                popover.row(client.label(), state)
             },
-        )
+        );
+    let recent: Vec<_> = store.live.activity.iter().rev().take(4).collect();
+    recent
+        .into_iter()
+        .fold(clients, |popover, entry| {
+            let (label, severity) = match &entry.outcome {
+                Outcome::Ok => ("ok", Severity::Success),
+                Outcome::Denied(_) => ("denied", Severity::Error),
+                Outcome::Failed(_) => ("failed", Severity::Warning),
+            };
+            popover.child(
+                h_flex()
+                    .gap(px(10.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Label::new(format!("{} · {}", entry.client, entry.tool))
+                                    .size(LabelSize::Small)
+                                    .truncate(),
+                            )
+                            .child(
+                                Label::new(live::ago(entry.ts, store.now))
+                                    .mono()
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Placeholder),
+                            ),
+                    )
+                    .child(Tag::new(label, severity)),
+            )
+        })
         .footer(div().flex_1())
         .footer(
             Button::new("popover-agents", "Permissions and activity")

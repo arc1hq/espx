@@ -9,7 +9,8 @@ the espx desktop app, and espx.dev in the browser. They share one core. This
 repository holds that core, the terminal tool and the start of the desktop
 app (`cargo run -p espx-desktop`: open a project and Run builds, flashes
 and shows the board's output and problems; plus the toolchain, attached
-boards with reset and erase, and agent activity, in light or dark mode, with a
+boards with reset and erase, AI agent clients connected or disconnected in one
+click with their activity, in light or dark mode, with a
 settings window on Cmd-, saved to `~/.espx/desktop.toml`); espx.dev
 comes later. espx started as [esparc](https://github.com/arc1hq/esparc)
 1.3.0.
@@ -307,7 +308,11 @@ espx mcp install --client vscode        # writes .vscode/mcp.json in this direct
 ```
 
 `claude-desktop` and `codex` work the same way; `--print` shows the config
-instead of writing it.
+instead of writing it. The desktop app's AI agents page does the same for
+your whole account: it finds which of these clients are installed and
+whether espx is in each, and Connect or Disconnect runs `claude mcp add -s
+user` / `codex mcp add` (or `remove`) or edits the client's own config file,
+touching nothing but espx's entry.
 
 | Tools | |
 | --- | --- |

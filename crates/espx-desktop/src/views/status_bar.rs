@@ -216,15 +216,25 @@ fn board(store: &Store, parts: Parts) -> Vec<AnyElement> {
     .finish()
 }
 
-fn agent(store: &Store, parts: Parts) -> Vec<AnyElement> {
+fn agent(store: &Store, parts: Parts, cx: &App) -> Vec<AnyElement> {
     let parts = parts.icon(IconName::Sparkle, Color::ChromeMuted);
-    match store.live.activity.last() {
-        Some(entry) => parts.text(entry.client.clone()).detail(format!(
+    let connected: Vec<&str> = store
+        .connections
+        .read(cx)
+        .connected()
+        .map(|connection| connection.client().label())
+        .collect();
+    match (store.live.activity.last(), connected.as_slice()) {
+        (Some(entry), _) => parts.text(entry.client.clone()).detail(format!(
             "{} {}",
             entry.tool,
             live::ago(entry.ts, store.now)
         )),
-        None => parts.text("No agent"),
+        (None, []) => parts.text("No agent connected"),
+        (None, [only]) => parts.text(*only).detail("connected"),
+        (None, several) => parts
+            .text(plural(several.len(), "agent", "agents"))
+            .detail("connected"),
     }
     .finish()
 }
@@ -266,8 +276,11 @@ impl RenderOnce for StatusBar {
             )
             .when(show_agent, |group| {
                 group.child(
-                    popover_item("agent-status", PopoverKind::Agents, open)
-                        .children(agent(store, Parts::new(detailed))),
+                    popover_item("agent-status", PopoverKind::Agents, open).children(agent(
+                        store,
+                        Parts::new(detailed),
+                        cx,
+                    )),
                 )
             });
         h_flex()

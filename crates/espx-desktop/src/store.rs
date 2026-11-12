@@ -1,3 +1,4 @@
+use crate::connections::Connections;
 use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
 use crate::session::{RunOptions, RunSession, HOLDER};
 use crate::settings::ActiveSettings;
@@ -47,6 +48,7 @@ pub struct Store {
     pub notice: Option<String>,
     pub now: u64,
     pub board_tasks: HashMap<String, BoardTask>,
+    pub connections: Entity<Connections>,
     hub: Arc<Hub>,
     sessions: HashMap<ProjectId, Running>,
     listed_all: Option<bool>,
@@ -57,6 +59,7 @@ pub struct Store {
     progress: Option<Task<gpui::Result<()>>>,
     opening: Option<Task<gpui::Result<()>>>,
     board_work: HashMap<String, Task<gpui::Result<()>>>,
+    _connections: Subscription,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -72,6 +75,8 @@ impl Store {
             this.update(cx, |store, cx| store.refresh(live, all, cx))?;
             cx.background_executor().timer(POLL).await;
         });
+        let connections = cx.new(Connections::new);
+        let observed = cx.observe(&connections, |_, _, cx| cx.notify());
         let mut store = Store {
             live: Live::default(),
             toolchain: None,
@@ -80,6 +85,7 @@ impl Store {
             notice: None,
             now: now_ms(),
             board_tasks: HashMap::new(),
+            connections,
             hub: Arc::new(Hub::new()),
             sessions: HashMap::new(),
             listed_all: None,
@@ -90,6 +96,7 @@ impl Store {
             progress: None,
             opening: None,
             board_work: HashMap::new(),
+            _connections: observed,
         };
         if cx.settings().toolchain.check_at_launch {
             store.check_toolchain(cx);

@@ -1,7 +1,7 @@
 use super::{
-    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, OpenFolder, OpenSettings, Page,
-    PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject, TogglePopover,
-    ToggleSidebar, ToggleTheme,
+    CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate, OpenFolder,
+    OpenSettings, Page, PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject,
+    TogglePopover, ToggleSidebar, ToggleTheme,
 };
 use crate::fuzzy;
 use crate::live::Setup;
@@ -104,6 +104,7 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
             ));
         }
     }
+    commands.extend(connect_commands(store, cx));
     commands.push(Command::new("Open settings", OpenSettings));
     commands.push(Command::new("Toggle sidebar", ToggleSidebar));
     commands.push(Command::new("Toggle dark mode", ToggleTheme));
@@ -126,6 +127,21 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
     ));
     commands.push(Command::new("Quit espx", Quit));
     commands
+}
+
+fn connect_commands(store: &Store, cx: &App) -> Vec<Command> {
+    store
+        .connections
+        .read(cx)
+        .connectable()
+        .map(|connection| {
+            let client = connection.client();
+            Command::new(
+                format!("Connect {}", client.label()),
+                ConnectClient { client },
+            )
+        })
+        .collect()
 }
 
 pub struct CommandPalette {
