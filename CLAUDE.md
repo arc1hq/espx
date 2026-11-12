@@ -1098,7 +1098,13 @@ balance is Zed's, not the full-screen mock's: 40 px crumb bar, 28 px status
 bar, 208 px sidebar, 28/26/22 px buttons, 42 px list rows, 24 px page
 padding and 18 px page titles at the default 1000×680 window. The status
 bar has its own `status_bar_background` and a `border_chrome` top border so
-it does not merge with the sidebar.
+it does not merge with the sidebar. Below 900 px of window width the status bar
+drops its faint detail text (`Parts::detail`), and its leading and trailing
+groups clip instead of pushing the fixed icon buttons out of the window.
+A flex item's automatic minimum width is its content's, so any container
+that may hold non-wrapping text (`Label::truncate`, `CopyField`, a path)
+is `min_w_0`, and so is `ui::Page`; without it one long line widens the
+whole page past the window instead of truncating.
 
 **Text input.** `ui::TextInput` is the one text field. It implements
 `EntityInputHandler` and paints its line through `TextLine`, so IME

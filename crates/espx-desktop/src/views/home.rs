@@ -238,9 +238,12 @@ fn guide_header(
         .justify_between()
         .px(Spacing::Large.px())
         .py(Spacing::Medium.px())
+        .gap(Spacing::Large.px())
         .bg(colors.surface_subtle)
         .child(
             v_flex()
+                .flex_1()
+                .min_w_0()
                 .child(Headline::new("Get started").size(HeadlineSize::Small))
                 .child(
                     Label::new("Do these in any order. Nothing here is required to explore.")

@@ -23,6 +23,7 @@ impl RenderOnce for Page {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         v_flex()
             .w_full()
+            .min_w_0()
             .max_w(px(720.))
             .mx_auto()
             .px(Spacing::XXLarge.px())

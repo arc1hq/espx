@@ -251,7 +251,7 @@ fn swatches(colors: &ThemeColors) -> Vec<(&'static str, Hsla)> {
 
 fn swatch(name: &'static str, fill: Hsla, edge: Hsla) -> Div {
     v_flex()
-        .w(px(120.))
+        .w(px(160.))
         .gap(px(4.))
         .child(
             div()
@@ -265,8 +265,7 @@ fn swatch(name: &'static str, fill: Hsla, edge: Hsla) -> Div {
             Label::new(name)
                 .mono()
                 .size(LabelSize::XSmall)
-                .color(Color::Muted)
-                .truncate(),
+                .color(Color::Muted),
         )
 }
 

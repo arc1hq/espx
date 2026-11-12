@@ -43,17 +43,58 @@ fn icon(name: IconName, color: Color) -> AnyElement {
     }
 }
 
-fn text(content: impl Into<SharedString>) -> AnyElement {
-    Label::new(content)
-        .size(LabelSize::XSmall)
-        .color(Color::ChromeMuted)
-        .into_any_element()
+const DETAILED_WIDTH: f32 = 900.;
+
+struct Parts {
+    detailed: bool,
+    items: Vec<AnyElement>,
 }
 
-fn faint(content: impl Into<SharedString>) -> AnyElement {
+impl Parts {
+    fn new(detailed: bool) -> Parts {
+        Parts {
+            detailed,
+            items: Vec::new(),
+        }
+    }
+
+    fn icon(mut self, name: IconName, color: Color) -> Parts {
+        self.items.push(icon(name, color));
+        self
+    }
+
+    fn dot(mut self, color: Color) -> Parts {
+        self.items.push(Indicator::dot(color).into_any_element());
+        self
+    }
+
+    fn text(mut self, content: impl Into<SharedString>) -> Parts {
+        self.items.push(label(content, Color::ChromeMuted));
+        self
+    }
+
+    fn faint(mut self, content: impl Into<SharedString>) -> Parts {
+        self.items.push(label(content, Color::ChromePlaceholder));
+        self
+    }
+
+    fn detail(self, content: impl Into<SharedString>) -> Parts {
+        if self.detailed {
+            self.faint(content)
+        } else {
+            self
+        }
+    }
+
+    fn finish(self) -> Vec<AnyElement> {
+        self.items
+    }
+}
+
+fn label(content: impl Into<SharedString>, color: Color) -> AnyElement {
     Label::new(content)
         .size(LabelSize::XSmall)
-        .color(Color::ChromePlaceholder)
+        .color(color)
         .into_any_element()
 }
 
@@ -61,87 +102,86 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn toolchain(store: &Store) -> Vec<AnyElement> {
+fn toolchain(store: &Store, parts: Parts) -> Vec<AnyElement> {
     match (&store.setup, &store.toolchain) {
-        (Setup::Running(step), _) => vec![
-            icon(IconName::Loader, Color::ChromeMuted),
-            text("Setting up"),
-            faint(step.clone()),
-        ],
-        (Setup::Failed(_), _) => vec![icon(IconName::CircleX, Color::Error), text("Setup failed")],
-        (Setup::Idle, None) if store.checking_toolchain() => vec![
-            icon(IconName::Loader, Color::ChromePlaceholder),
-            faint("Checking toolchain"),
-        ],
-        (Setup::Idle, None) => vec![
-            icon(IconName::Refresh, Color::ChromePlaceholder),
-            faint("Toolchain not checked"),
-        ],
+        (Setup::Running(step), _) => parts
+            .icon(IconName::Loader, Color::ChromeMuted)
+            .text("Setting up")
+            .detail(step.clone()),
+        (Setup::Failed(_), _) => parts
+            .icon(IconName::CircleX, Color::Error)
+            .text("Setup failed"),
+        (Setup::Idle, None) if store.checking_toolchain() => parts
+            .icon(IconName::Loader, Color::ChromePlaceholder)
+            .faint("Checking toolchain"),
+        (Setup::Idle, None) => parts
+            .icon(IconName::Refresh, Color::ChromePlaceholder)
+            .faint("Toolchain not checked"),
         (Setup::Idle, Some(toolchain)) if toolchain.ready() => {
             let outdated = toolchain.outdated().len();
-            let mut parts = vec![
-                icon(IconName::CircleCheck, Color::Success),
-                text("Toolchain ready"),
-            ];
+            let parts = parts
+                .icon(IconName::CircleCheck, Color::Success)
+                .text("Toolchain ready");
             if outdated > 0 {
-                parts.push(faint(plural(outdated, "update", "updates")));
+                parts.detail(plural(outdated, "update", "updates"))
+            } else {
+                parts
             }
-            parts
         }
-        (Setup::Idle, Some(toolchain)) => vec![
-            icon(IconName::Warning, Color::Warning),
-            text("Toolchain incomplete"),
-            faint(format!("{} missing", toolchain.missing().len())),
-        ],
+        (Setup::Idle, Some(toolchain)) => parts
+            .icon(IconName::Warning, Color::Warning)
+            .text("Toolchain incomplete")
+            .detail(format!("{} missing", toolchain.missing().len())),
     }
+    .finish()
 }
 
-fn problems(store: &Store, cx: &App) -> Vec<AnyElement> {
+fn problems(store: &Store, parts: Parts, cx: &App) -> Vec<AnyElement> {
     let (errors, warnings) = store
         .projects
         .iter()
-        .fold((0, 0), |(errors, warnings), opened| {
-            match store.session(opened.id) {
-                Some(session) => {
-                    let session = session.read(cx);
-                    let found = session.errors();
-                    (errors + found, warnings + session.problems.len() - found)
-                }
-                None => (errors, warnings),
-            }
+        .filter_map(|opened| store.session(opened.id))
+        .fold((0, 0), |(errors, warnings), session| {
+            let session = session.read(cx);
+            let found = session.errors();
+            (errors + found, warnings + session.problems.len() - found)
         });
-    let mut parts = Vec::new();
+    let mut parts = parts;
     if errors > 0 {
-        parts.push(icon(IconName::CircleX, Color::Error));
-        parts.push(text(plural(errors, "error", "errors")));
+        parts = parts
+            .icon(IconName::CircleX, Color::Error)
+            .text(plural(errors, "error", "errors"));
     }
     if warnings > 0 {
-        parts.push(icon(IconName::Warning, Color::Warning));
-        parts.push(text(plural(warnings, "warning", "warnings")));
+        parts = parts
+            .icon(IconName::Warning, Color::Warning)
+            .text(plural(warnings, "warning", "warnings"));
     }
-    if parts.is_empty() {
-        parts.push(icon(IconName::CircleCheck, Color::ChromePlaceholder));
-        parts.push(faint("No problems"));
+    if errors == 0 && warnings == 0 {
+        parts = parts
+            .icon(IconName::CircleCheck, Color::ChromePlaceholder)
+            .detail("No problems");
     }
-    parts
+    parts.finish()
 }
 
-fn work(store: &Store, cx: &App) -> Option<(Page, Vec<AnyElement>)> {
+fn work(store: &Store, detailed: bool, cx: &App) -> Option<(Page, Vec<AnyElement>)> {
     store.projects.iter().find_map(|opened| {
         let session = store.session(opened.id)?.read(cx);
-        let (glyph, detail) = match &session.phase {
+        let parts = Parts::new(detailed);
+        let (parts, detail) = match &session.phase {
             Phase::Building { crates, .. } => (
-                icon(IconName::Loader, Color::ChromeMuted),
+                parts.icon(IconName::Loader, Color::ChromeMuted),
                 format!("building · {crates} crates"),
             ),
             Phase::Flashing { .. } => (
-                icon(IconName::Loader, Color::ChromeMuted),
+                parts.icon(IconName::Loader, Color::ChromeMuted),
                 "flashing".to_string(),
             ),
             Phase::Running { since, .. } => {
                 let seconds = store.now.saturating_sub(*since) / 1000;
                 (
-                    Indicator::dot(Color::Success).into_any_element(),
+                    parts.dot(Color::Success),
                     format!("running {:02}:{:02}", seconds / 60, seconds % 60),
                 )
             }
@@ -149,53 +189,87 @@ fn work(store: &Store, cx: &App) -> Option<(Page, Vec<AnyElement>)> {
         };
         Some((
             Page::Project(opened.id),
-            vec![glyph, text(opened.project.name.clone()), faint(detail)],
+            parts
+                .text(opened.project.name.clone())
+                .detail(detail)
+                .finish(),
         ))
     })
 }
 
-fn board(store: &Store) -> Vec<AnyElement> {
+fn board(store: &Store, parts: Parts) -> Vec<AnyElement> {
     match store.live.boards.first() {
         Some(first) => {
-            let mut parts = vec![
-                Indicator::dot(Color::Success).into_any_element(),
-                text(first.label()),
-                faint(first.short_path().to_string()),
-            ];
-            if store.live.boards.len() > 1 {
-                parts.push(faint(format!("+{} more", store.live.boards.len() - 1)));
+            let parts = parts
+                .dot(Color::Success)
+                .text(first.label())
+                .detail(first.short_path().to_string());
+            match store.live.boards.len() {
+                0 | 1 => parts,
+                count => parts.detail(format!("+{} more", count - 1)),
             }
-            parts
         }
-        None => vec![icon(IconName::Usb, Color::ChromeMuted), text("No board")],
+        None => parts
+            .icon(IconName::Usb, Color::ChromeMuted)
+            .text("No board"),
     }
+    .finish()
 }
 
-fn agent(store: &Store) -> Vec<AnyElement> {
-    let mut parts = vec![icon(IconName::Sparkle, Color::ChromeMuted)];
+fn agent(store: &Store, parts: Parts) -> Vec<AnyElement> {
+    let parts = parts.icon(IconName::Sparkle, Color::ChromeMuted);
     match store.live.activity.last() {
-        Some(entry) => {
-            parts.push(text(entry.client.clone()));
-            parts.push(faint(format!(
-                "{} {}",
-                entry.tool,
-                live::ago(entry.ts, store.now)
-            )));
-        }
-        None => parts.push(text("No agent")),
+        Some(entry) => parts.text(entry.client.clone()).detail(format!(
+            "{} {}",
+            entry.tool,
+            live::ago(entry.ts, store.now)
+        )),
+        None => parts.text("No agent"),
     }
-    parts
+    .finish()
 }
 
 impl RenderOnce for StatusBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dark = cx.theme().appearance == Appearance::Dark;
         let border = cx.theme().colors().border_chrome;
         let background = cx.theme().colors().status_bar_background;
+        let detailed = window.viewport_size().width >= px(DETAILED_WIDTH);
+        let show_agent = cx.settings().agents.status_bar;
         let store = self.store.read(cx);
-        let work = work(store, cx);
-        let problems = problems(store, cx);
         let open = self.open;
+        let work = work(store, detailed, cx);
+        let leading = h_flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .gap(px(1.))
+            .child(
+                popover_item("toolchain", PopoverKind::Toolchain, open)
+                    .children(toolchain(store, Parts::new(detailed))),
+            )
+            .child(
+                item("problems")
+                    .children(problems(store, Parts::new(detailed), cx))
+                    .on_click(navigate(Page::Home)),
+            )
+            .when_some(work, |group, (page, parts)| {
+                group.child(item("work").children(parts).on_click(navigate(page)))
+            });
+        let trailing = h_flex()
+            .min_w_0()
+            .overflow_hidden()
+            .gap(px(1.))
+            .child(
+                popover_item("board-status", PopoverKind::Board, open)
+                    .children(board(store, Parts::new(detailed))),
+            )
+            .when(show_agent, |group| {
+                group.child(
+                    popover_item("agent-status", PopoverKind::Agents, open)
+                        .children(agent(store, Parts::new(detailed))),
+                )
+            });
         h_flex()
             .h(px(28.))
             .flex_none()
@@ -210,24 +284,8 @@ impl RenderOnce for StatusBar {
                     .color(Color::ChromeMuted)
                     .on_click(dispatch(ToggleSidebar)),
             )
-            .child(
-                popover_item("toolchain", PopoverKind::Toolchain, open).children(toolchain(store)),
-            )
-            .child(
-                item("problems")
-                    .children(problems)
-                    .on_click(navigate(Page::Home)),
-            )
-            .when_some(work, |bar, (page, parts)| {
-                bar.child(item("work").children(parts).on_click(navigate(page)))
-            })
-            .child(div().flex_1())
-            .child(popover_item("board-status", PopoverKind::Board, open).children(board(store)))
-            .when(cx.settings().agents.status_bar, |bar| {
-                bar.child(
-                    popover_item("agent-status", PopoverKind::Agents, open).children(agent(store)),
-                )
-            })
+            .child(leading)
+            .child(trailing)
             .child(
                 IconButton::new("shortcuts", IconName::Keyboard)
                     .color(Color::ChromeMuted)

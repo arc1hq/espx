@@ -388,6 +388,9 @@ impl RenderOnce for CopyField {
         let text = self.text.clone();
         h_flex()
             .id(self.id)
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .gap(px(8.))
             .px(Spacing::Medium.px())
             .py(Spacing::XSmall.px())

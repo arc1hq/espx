@@ -166,6 +166,8 @@ fn menu(state: &Entity<SelectState>, options: &Rc<[SelectOption]>, cx: &App) -> 
         .border_color(colors.border)
         .rounded(px(8.))
         .shadow(theme.elevated_shadow())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_action({
             let weak = weak.clone();
             move |_: &SelectNext, _, cx| {
