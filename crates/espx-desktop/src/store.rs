@@ -1,8 +1,10 @@
 use crate::connections::Connections;
 use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
+use crate::monitor::BoardMonitor;
 use crate::session::{RunOptions, RunSession, HOLDER};
 use crate::settings::ActiveSettings;
 use espx_core::board::BoardId;
+use espx_core::config::{self, Named};
 use espx_core::doctor;
 use espx_core::espflash;
 use espx_core::event::now_ms;
@@ -40,6 +42,11 @@ struct Running {
     _changes: Subscription,
 }
 
+struct Monitoring {
+    monitor: Entity<BoardMonitor>,
+    _changes: Subscription,
+}
+
 pub struct Store {
     pub live: Live,
     pub toolchain: Option<Toolchain>,
@@ -51,6 +58,7 @@ pub struct Store {
     pub connections: Entity<Connections>,
     hub: Arc<Hub>,
     sessions: HashMap<ProjectId, Running>,
+    monitors: HashMap<String, Monitoring>,
     listed_all: Option<bool>,
     next_project: u64,
     _poll: Task<gpui::Result<()>>,
@@ -66,14 +74,19 @@ impl EventEmitter<StoreEvent> for Store {}
 
 impl Store {
     pub fn new(cx: &mut Context<Store>) -> Store {
-        let poll = cx.spawn(async move |this, cx| loop {
-            let all = this.read_with(cx, |_, cx| cx.settings().boards.all_ports)?;
-            let live = cx
-                .background_executor()
-                .spawn(async move { Live::read(all) })
-                .await;
-            this.update(cx, |store, cx| store.refresh(live, all, cx))?;
-            cx.background_executor().timer(POLL).await;
+        let hub = Arc::new(Hub::new());
+        let poll = cx.spawn({
+            let hub = Arc::clone(&hub);
+            async move |this, cx| loop {
+                let all = this.read_with(cx, |_, cx| cx.settings().boards.all_ports)?;
+                let hub = Arc::clone(&hub);
+                let live = cx
+                    .background_executor()
+                    .spawn(async move { Live::read(all, &hub) })
+                    .await;
+                this.update(cx, |store, cx| store.refresh(live, all, cx))?;
+                cx.background_executor().timer(POLL).await;
+            }
         });
         let connections = cx.new(Connections::new);
         let observed = cx.observe(&connections, |_, _, cx| cx.notify());
@@ -86,8 +99,9 @@ impl Store {
             now: now_ms(),
             board_tasks: HashMap::new(),
             connections,
-            hub: Arc::new(Hub::new()),
+            hub,
             sessions: HashMap::new(),
+            monitors: HashMap::new(),
             listed_all: None,
             next_project: 0,
             _poll: poll,
@@ -255,6 +269,62 @@ impl Store {
         });
     }
 
+    pub fn monitor(&self, id: &str) -> Option<&Entity<BoardMonitor>> {
+        self.monitors
+            .get(&id.to_ascii_lowercase())
+            .map(|monitoring| &monitoring.monitor)
+    }
+
+    pub fn start_monitor(&mut self, id: &str, cx: &mut Context<Store>) {
+        let baud = cx.settings().boards.monitor_baud;
+        let hub = Arc::clone(&self.hub);
+        let monitor = self
+            .monitors
+            .entry(id.to_ascii_lowercase())
+            .or_insert_with(|| {
+                let board = BoardId(id.to_string());
+                let monitor = cx.new(|cx| BoardMonitor::new(board, hub, cx));
+                let changes = cx.observe(&monitor, |_, _, cx| cx.notify());
+                Monitoring {
+                    monitor,
+                    _changes: changes,
+                }
+            })
+            .monitor
+            .clone();
+        monitor.update(cx, |monitor, cx| monitor.start(baud, cx));
+    }
+
+    pub fn stop_monitor(&mut self, id: &str, cx: &mut Context<Store>) {
+        if let Some(monitor) = self.monitor(id).cloned() {
+            monitor.update(cx, BoardMonitor::stop);
+        }
+    }
+
+    pub fn name_board(
+        id: String,
+        name: String,
+        cx: &mut Context<Store>,
+    ) -> Task<gpui::Result<Named>> {
+        let saved = cx
+            .background_executor()
+            .spawn(async move { config::name_board(&id, &name) });
+        cx.spawn(async move |this, cx| {
+            let named = saved.await?;
+            this.update(cx, |store, cx| store.named(&named, cx))?;
+            Ok(named)
+        })
+    }
+
+    fn named(&mut self, named: &Named, cx: &mut Context<Store>) {
+        for board in &mut self.live.boards {
+            if board.id.eq_ignore_ascii_case(&named.id) {
+                board.name = Some(named.name.clone());
+            }
+        }
+        cx.notify();
+    }
+
     fn board_task(
         &mut self,
         id: String,
@@ -294,7 +364,7 @@ impl Store {
         if let Some(running) = self.sessions.get(&id) {
             return running.session.clone();
         }
-        let session = cx.new(|_| RunSession::new());
+        let session = cx.new(RunSession::new);
         let changes = cx.observe(&session, |_, _, cx| cx.notify());
         self.sessions.insert(
             id,

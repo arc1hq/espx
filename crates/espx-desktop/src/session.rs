@@ -1,27 +1,23 @@
-use crate::settings::ActiveSettings;
-use espx_core::backtrace::without_ansi;
+use crate::console::{kilobytes, Console, Entry, Note};
+use crate::stream;
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Diagnostic, Project};
 use espx_core::config::{self, ProjectConfig};
 use espx_core::event::{now_ms, Event, Frame};
 use espx_core::exec::Sink;
-use espx_core::hub::{Filter, FlashOptions, Hub, MonitorOptions};
+use espx_core::hub::{FlashOptions, Hub, MonitorOptions, Sequenced};
 use espx_core::recover;
 use espx_core::size::Size;
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
-use gpui::{Context, Task};
-use std::collections::VecDeque;
+use gpui::{AppContext, Context, Entity, Task};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const HOLDER: &str = "espx desktop";
-const READ_WAIT: Duration = Duration::from_millis(200);
-const READ_BATCH: usize = 400;
-const PUMP: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -51,28 +47,6 @@ impl Phase {
             Phase::Idle | Phase::Stopped | Phase::Failed { .. } => false,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Note {
-    Build,
-    Flash,
-    Stop,
-    Failure,
-}
-
-#[derive(Clone, Debug)]
-pub enum Entry {
-    Device {
-        ts: u64,
-        event: Event,
-    },
-    Note {
-        ts: u64,
-        note: Note,
-        text: String,
-        detail: Option<String>,
-    },
 }
 
 #[derive(Clone, Debug)]
@@ -107,22 +81,18 @@ enum Update {
 
 pub struct RunSession {
     pub phase: Phase,
-    pub output: VecDeque<Entry>,
+    pub console: Entity<Console>,
     pub problems: Vec<Problem>,
-    pub revision: u64,
-    pub started: u64,
     cancel: Arc<AtomicBool>,
     pump: Option<Task<gpui::Result<()>>>,
 }
 
 impl RunSession {
-    pub fn new() -> RunSession {
+    pub fn new(cx: &mut Context<RunSession>) -> RunSession {
         RunSession {
             phase: Phase::Idle,
-            output: VecDeque::new(),
+            console: cx.new(|_| Console::new()),
             problems: Vec::new(),
-            revision: 0,
-            started: now_ms(),
             cancel: Arc::new(AtomicBool::new(false)),
             pump: None,
         }
@@ -139,11 +109,9 @@ impl RunSession {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Arc::clone(&cancel);
         self.problems.clear();
-        if options.clear_output || self.output.is_empty() {
-            self.output.clear();
-            self.started = now_ms();
+        if options.clear_output || self.console.read(cx).is_empty() {
+            self.console.update(cx, Console::clear);
         }
-        self.revision += 1;
         self.phase = Phase::Building {
             crates: 0,
             current: "Starting cargo".to_string(),
@@ -160,40 +128,11 @@ impl RunSession {
             };
             return;
         }
-        self.pump = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(PUMP).await;
-            let mut updates = Vec::new();
-            let finished = loop {
-                match receiver.try_recv() {
-                    Ok(update) => updates.push(update),
-                    Err(mpsc::TryRecvError::Empty) => break false,
-                    Err(mpsc::TryRecvError::Disconnected) => break true,
-                }
-            };
-            if !updates.is_empty() {
-                this.update(cx, |session, cx| {
-                    let limit = cx.settings().output.max_lines;
-                    for update in updates {
-                        session.apply(update, limit);
-                    }
-                    cx.notify();
-                })?;
-            }
-            if finished {
-                return Ok(());
-            }
-        }));
+        self.pump = Some(stream::pump(receiver, cx, RunSession::apply));
     }
 
     pub fn stop(&mut self, cx: &mut Context<RunSession>) {
         self.cancel.store(true, Ordering::SeqCst);
-        cx.notify();
-    }
-
-    pub fn clear_output(&mut self, cx: &mut Context<RunSession>) {
-        self.output.clear();
-        self.started = now_ms();
-        self.revision += 1;
         cx.notify();
     }
 
@@ -204,18 +143,18 @@ impl RunSession {
             .count()
     }
 
-    fn apply(&mut self, update: Update, limit: usize) {
-        match update {
-            Update::Phase(phase) => self.phase = phase,
-            Update::Entry(entry) => {
-                while self.output.len() >= limit.max(1) {
-                    self.output.pop_front();
-                }
-                self.output.push_back(entry);
-                self.revision += 1;
+    fn apply(&mut self, updates: Vec<Update>, cx: &mut Context<RunSession>) {
+        let mut entries = Vec::new();
+        for update in updates {
+            match update {
+                Update::Phase(phase) => self.phase = phase,
+                Update::Entry(entry) => entries.push(entry),
+                Update::Problem(problem) => self.problems.push(problem),
             }
-            Update::Problem(problem) => self.problems.push(problem),
         }
+        self.console
+            .update(cx, |console, cx| console.extend(entries, cx));
+        cx.notify();
     }
 }
 
@@ -230,15 +169,7 @@ fn send(updates: &Sender<Update>, update: Update) {
 }
 
 fn note(updates: &Sender<Update>, note: Note, text: impl Into<String>, detail: Option<String>) {
-    send(
-        updates,
-        Update::Entry(Entry::Note {
-            ts: now_ms(),
-            note,
-            text: text.into(),
-            detail,
-        }),
-    );
+    send(updates, Update::Entry(Entry::note(note, text, detail)));
 }
 
 fn work(
@@ -296,7 +227,7 @@ fn run(
             board: label.clone(),
         }),
     );
-    let session = hub.attach(
+    let attachment = hub.share(
         &board,
         MonitorOptions {
             baud: Some(monitor_baud),
@@ -304,26 +235,18 @@ fn run(
             ..MonitorOptions::default()
         },
     )?;
-    let flashed = hub.end(session).and_then(|from| {
-        hub.flash(
-            &board,
-            project,
-            FlashOptions {
-                baud,
-                extra: Vec::new(),
-                holder: Some(HOLDER.to_string()),
-            },
-            &mut |line| lines.push(line.to_string()),
-        )
-        .map(|()| from)
-    });
-    let mut cursor = match flashed {
-        Ok(from) => from,
-        Err(error) => {
-            hub.detach(session);
-            return Err(error);
-        }
-    };
+    let session = attachment.session();
+    let mut cursor = hub.end(session)?;
+    hub.flash(
+        &board,
+        project,
+        FlashOptions {
+            baud,
+            extra: Vec::new(),
+            holder: Some(HOLDER.to_string()),
+        },
+        &mut |line| lines.push(line.to_string()),
+    )?;
     send(
         updates,
         Update::Phase(Phase::Running {
@@ -331,21 +254,9 @@ fn run(
             since: now_ms(),
         }),
     );
-    loop {
-        if cancel.load(Ordering::SeqCst) {
-            hub.detach(session);
-            return Err(Error::Interrupted);
-        }
-        let batch = match hub.read(session, cursor, READ_BATCH, READ_WAIT, &Filter::default()) {
-            Ok(batch) => batch,
-            Err(Error::SessionClosed(_)) => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        cursor = batch.next;
-        for item in batch.events {
-            forward(item.ts, item.event, updates);
-        }
-    }
+    stream::follow(hub, session, &mut cursor, cancel, |item| {
+        forward(item, updates);
+    })
 }
 
 fn build(project: &Project, cancel: &AtomicBool, updates: &Sender<Update>) -> Result<(), Error> {
@@ -390,48 +301,16 @@ fn build(project: &Project, cancel: &AtomicBool, updates: &Sender<Update>) -> Re
     Ok(())
 }
 
-fn forward(ts: u64, event: Event, updates: &Sender<Update>) {
-    match event {
-        Event::Bytes { .. } | Event::Flashing { .. } => {}
-        Event::Flashed { bytes, ms } => note(
-            updates,
-            Note::Flash,
-            "Flashed",
-            Some(format!("{} in {:.1} s", kilobytes(bytes), seconds(ms))),
-        ),
-        Event::Panic {
-            ref message,
-            ref frames,
-        } => {
-            send(updates, crash(message.clone(), frames));
-            send(updates, Update::Entry(Entry::Device { ts, event }));
-        }
-        Event::Exception {
-            ref kind,
-            ref frames,
-            ..
-        } => {
+fn forward(item: Sequenced, updates: &Sender<Update>) {
+    match &item.event {
+        Event::Panic { message, frames } => send(updates, crash(message.clone(), frames)),
+        Event::Exception { kind, frames, .. } => {
             send(updates, crash(format!("Exception: {kind}"), frames));
-            send(updates, Update::Entry(Entry::Device { ts, event }));
         }
-        Event::Line {
-            text,
-            level,
-            module,
-            location,
-        } => send(
-            updates,
-            Update::Entry(Entry::Device {
-                ts,
-                event: Event::Line {
-                    text: without_ansi(&text),
-                    level,
-                    module,
-                    location,
-                },
-            }),
-        ),
-        other => send(updates, Update::Entry(Entry::Device { ts, event: other })),
+        _ => {}
+    }
+    if let Some(entry) = Entry::of(item) {
+        send(updates, Update::Entry(entry));
     }
 }
 
@@ -451,17 +330,4 @@ fn describe_size(size: &Size) -> String {
         Some(partition) => format!("{} of {}", kilobytes(size.flash), kilobytes(partition)),
         None => kilobytes(size.flash),
     }
-}
-
-pub fn kilobytes(bytes: u64) -> String {
-    let kib = bytes.div_ceil(1024);
-    if kib >= 1024 {
-        format!("{:.1} MB", kib as f64 / 1024.)
-    } else {
-        format!("{kib} KB")
-    }
-}
-
-fn seconds(ms: u64) -> f64 {
-    ms as f64 / 1000.
 }

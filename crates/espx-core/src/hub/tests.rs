@@ -488,6 +488,59 @@ fn borrowing_the_port_pauses_the_session_and_brings_it_back_at_boot() {
 }
 
 #[test]
+fn shared_attachments_keep_one_session_until_the_last_one_drops() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let run = hub.share(&board, options(None)).unwrap();
+    assert!(!run.joined());
+    let monitor = hub.share(&BoardId::from(PATH), options(None)).unwrap();
+    assert!(monitor.joined());
+    assert_eq!(monitor.session(), run.session());
+    assert_eq!(fake.lock().opens, 1);
+
+    let session = run.session();
+    let mut cursor = Cursor::START;
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    let boot = hub.last_boot(&board).unwrap();
+    assert!(matches!(boot.event, Event::Boot { .. }));
+
+    drop(run);
+    assert_eq!(hub.boards()[0].session, Some(session));
+    hub.write(&board, b"ping\n").unwrap();
+    assert_eq!(fake.lock().written, b"ping\n");
+
+    drop(monitor);
+    assert_eq!(hub.boards()[0].session, None);
+    assert!(matches!(
+        hub.read(
+            session,
+            Cursor::START,
+            1,
+            Duration::ZERO,
+            &Filter::default()
+        ),
+        Err(Error::SessionClosed(_))
+    ));
+    assert_eq!(hub.last_boot(&board).unwrap().seq, boot.seq);
+    let again = hub.share(&board, options(None)).unwrap();
+    assert!(!again.joined());
+    assert_ne!(again.session(), session);
+}
+
+#[test]
+fn the_holder_is_whoever_leased_the_board() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    assert_eq!(hub.holder(&board), None);
+    hub.lease(&board, "agent").unwrap();
+    assert_eq!(hub.holder(&board).as_deref(), Some("agent"));
+    hub.release(&board, "agent").unwrap();
+    assert_eq!(hub.holder(&board), None);
+}
+
+#[test]
 fn a_flash_without_a_monitor_and_a_board_that_never_returns() {
     let fake = Fake::new();
     let hub = hub(&fake, LIMITS);

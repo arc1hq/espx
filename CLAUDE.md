@@ -122,9 +122,11 @@ crates/espx-core/
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
     monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder, replay
-    hub/           the board hub: mod.rs (Hub, Backend, System, options, stream),
-                   ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
-                   per-board reader thread), tests.rs (fake backend over the fixtures)
+    hub/           the board hub: mod.rs (Hub, Backend, System, options, stream, holder,
+                   last_boot), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
+                   per-board reader thread), share.rs (Attachment: a reference-counted
+                   attach, detached when the last one drops), tests.rs (fake backend over
+                   the fixtures)
     watch.rs       Watch (expect, reject, timeout, cancel), open_board, flash_and_open, observe
     decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, boots, symbolization)
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
@@ -205,13 +207,22 @@ crates/espx-desktop/
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log, read errors), Toolchain (doctor checks),
                    Setup, Opened and ProjectId, the setup step wording
-    session.rs     RunSession: one project's run (Phase, Entry, Problem): a worker thread resolves
-                   the board, builds, flashes through the hub and reads its events; a foreground
-                   task drains the worker's channel into the entity
+    session.rs     RunSession: one project's run (Phase, Problem, its Console): a worker thread
+                   resolves the board, builds, shares the board's hub session, flashes and
+                   reads its events; stream::pump drains the worker's channel into the entity
+    console.rs     Console: the entries one stream shows (Entry, Note), capped at
+                   output.max_lines, with a revision and a start time; Entry::of turns a hub
+                   event into an entry; kilobytes
+    stream.rs      what RunSession and BoardMonitor share: pump (a worker's channel into an
+                   entity every 50 ms), follow (read a hub session until cancelled or
+                   closed), since_boot
+    monitor.rs     BoardMonitor: one board's monitor without a project (Watching, its Console):
+                   a worker thread holds a hub Attachment and follows it, resumes at its last
+                   cursor on the same session, send writes a line plus \n through hub.write
     store.rs       Store: the model entity: the 1 s poll (board plug/unplug events), doctor
                    checks, the setup run, the folder picker, opened projects and their
-                   RunSessions, the one shared Hub, board reset and erase, the Connections
-                   entity; StoreEvent, BoardTask
+                   RunSessions, the board monitors, the one shared Hub, board reset, erase and
+                   naming (config::name_board), the Connections entity; StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with Run/Stop), the overlay layers
                    (popover, erase dialog, toasts), one ProjectView per open project, Page and
@@ -225,16 +236,19 @@ crates/espx-desktop/
                    agent, shortcuts, light/dark; the popover items toggle their popover
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
                    client's state, Connect), shortcuts
-      output.rs    a run's output entries (lines, boots, resets, panics, notes) and problems as
-                   elements, LevelFilter
+      output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
+                   scrolled stream; reuse keeps one per console), the entries (lines, boots,
+                   resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide and the project cards
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
-      board.rs     BoardPage: one attached board's USB details, its name, reset and erase, what
-                   agents may do
+      board.rs     BoardView (an entity per board: Overview and Monitor tabs, the inline rename
+                   in the `BoardRename` key context, the send-line TextInput), bind_keys,
+                   no_board: USB details, lease holder, last boot, bound projects and what
+                   agents may do, reset and erase, the live monitor
       agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or the line to
                    copy), what the last change ran or wrote, each open project's agent policy,
                    the agent.log activity; connection_tag and connection_action
-      project.rs   ProjectView (an entity: tab, level filter, scroll): the status strip and the
+      project.rs   ProjectView (an entity: tab, its OutputView): the status strip and the
                    Output, Problems and Details tabs
       gallery.rs   GalleryView: every ui component and theme colour, with a live TextInput
                    and a live chip Picker (View > Component Gallery)
@@ -280,7 +294,7 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → settings_ui → views → (store, ui, fuzzy) → (live, connections, theme) → settings   (gpui; over the core like the CLI)
+espx-desktop: main → settings_ui → views → (store, ui, fuzzy) → (session, monitor, live, connections, theme) → (console, stream) → settings   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
@@ -524,7 +538,15 @@ takes the lease, sends `Release`, runs `work(&port)`, and sends `Reacquire`
 with the decoding the session already had (`Reacquire(None)`), so the
 session resumes at a fresh boot. `hub.write` needs an attached board (`NotAttached`). `detach`
 closes the ring for that session (`read` is then `SessionClosed`) and joins
-the thread; dropping the hub detaches everything. `hub::stream` adapts a
+the thread; dropping the hub detaches everything. `hub.share(board,
+options)` is `attach` for several consumers in one process: it returns an
+`Attachment` (the `SessionId`, and `joined` when the session was already
+open) and counts them per session under one lock, so the last `Attachment`
+to drop detaches and a `share` racing that drop either joins before it or
+opens a fresh session after it. Mixing `share` with a plain `detach` of the
+same session closes it for every attachment. `hub.holder(board)` is the
+lease holder and `hub.last_boot(board)` the newest `Boot` event the
+board's ring still holds, kept after the session closes. `hub::stream` adapts a
 session to the channel `monitor::Session` that `watch::observe` and the
 recorder tests use, turning `dropped` into a `Warning`. The hub's tests
 (`hub/tests.rs`) drive it through a fake `Backend` whose links replay the
@@ -1023,17 +1045,52 @@ monitor loop blocks for as long as the board runs: it calls
 `tools::ensure(CargoEspflash)`, `config::resolve_board`, then
 `cargo::build` with `Sink::Cancellable` (each `Compiling` line advances
 `Phase::Building`, every `Diagnostic` that is not `is_summary` becomes a
-`Problem`), then `hub.attach` without a reset, `hub.end` and `hub.flash`
+`Problem`), then `hub.share` without a reset, `hub.end` and `hub.flash`
 under the holder `espx desktop`, the same order as `watch::flash_and_open`,
-and then `hub.read` in a loop. Device events become output entries (ANSI
-stripped from lines), `Panic` and `Exception` also become problems. Stop
-(Cmd-.) sets the session's cancel flag: cargo's process group is killed, the
-read loop detaches the hub session, and a flash in progress finishes first.
+and then `stream::follow`. Device events become `console::Entry`s
+(`Entry::of`: ANSI stripped from lines, `Flashed` a note), `Panic` and
+`Exception` also become problems. Stop (Cmd-.) sets the session's cancel
+flag: cargo's process group is killed, the read loop ends and drops its
+`Attachment`, and a flash in progress finishes first.
 A failure carries `recover::diagnose`'s message as a hint. The store holds
 one `Arc<Hub>` for every session and for board reset (`hub.reset`) and
 erase (`hub.borrow` around `espflash::erase_flash`, after stopping the
-sessions), so nothing in the app opens a port twice. `ProjectView` follows
-the output to the bottom while the user is within 48 px of it.
+sessions), so nothing in the app opens a port twice. Output is one
+component: a `Console` model per stream and a `views::output::OutputView`
+over it (level filter, Follow, Clear, the scrolled list), which follows the
+output to the bottom while Follow is on (it starts at `output.follow`) and
+the user is within 48 px of it. `ProjectView` and `BoardView` each keep one
+through `OutputView::reuse`.
+
+**The board page.** `BoardView` is an entity per board id, cached by the
+workspace like `ProjectView`; `Page::Board(None)` shows the first board and
+no board is `board::no_board`. The title is the rename control: a click or
+Rename swaps it for a `TextInput` holding the current name, Enter saves
+through `Store::name_board` (`config::name_board` on the background
+executor, exactly `espx boards name`), and the store writes the new name
+into `live.boards` at once, so the sidebar, status bar and palette show it
+before the next poll; `BadBoardName` and `NameTaken` come back as their
+message under the field, which says what to do. Escape is `CancelRename`
+in the `BoardRename` key context, deeper than the workspace's `Dismiss`.
+The Overview tab adds the lease holder (`hub.holder`) and the last boot
+(`hub.last_boot`), which `Live::read` takes from the store's hub on every
+poll, and the open projects bound to the board (click to open one).
+
+**The board monitor.** The Monitor tab, and the palette's "Open monitor on
+<board>" (`OpenMonitor`), call `Store::start_monitor`, which keeps one
+`monitor::BoardMonitor` per board for the app's lifetime. Its worker thread
+`hub.share`s the board without a reset and with no ELF, then
+`stream::follow`s it into its `Console`; it starts at the ring's end on a
+fresh session, at the last boot when it joined one, and at its own last
+cursor when it restarts on the session it left. Because runs share the same
+way, a monitor opened while a project runs on that board reads the run's
+session (no second open of the port, and the run's flash gives the session
+the project's ELF), and stopping either one leaves the other streaming; the
+port closes only when both have let go. Stop sets the cancel flag
+(`Watching::Stopping` until the worker ends; Start meanwhile restarts it
+then). Reset is the board's `ResetBoard`. The send line is a `TextInput`:
+Enter writes the line plus `\n` through `hub.write`, like `espx monitor
+--input`, and the console notes what was sent or why it was not.
 
 **Overlays.** The workspace owns at most one popover (the status bar's
 toolchain, board, agents and shortcuts items toggle `TogglePopover`), one
@@ -1091,8 +1148,8 @@ traffic-light padding whenever the sidebar is not on the left), its width
 and the status bar; the get-started guide's Hide writes
 `layout.get_started`; `RunSession` reads `output.max_lines` when it applies
 updates and takes `RunOptions` (`clear_on_run`, `boards.monitor_baud` for
-`hub.attach`) from the store; `ProjectView` follows output and shows
-timestamps per `output`; the store's poll lists ports with
+`hub.share`) from the store, and so does `BoardMonitor`; `OutputView` follows
+output and shows timestamps per `output`; the store's poll lists ports with
 `board::ports(boards.all_ports)` and skips the plug/unplug diff on the poll
 where that flag changed; the toasts check `notifications`;
 `ConfirmErase` erases at once when `boards.confirm_erase` is off;

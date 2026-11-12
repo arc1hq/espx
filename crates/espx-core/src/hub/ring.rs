@@ -150,6 +150,16 @@ impl Ring {
         self.changed.notify_all();
     }
 
+    pub fn last_boot(&self) -> Option<Sequenced> {
+        self.lock()
+            .events
+            .iter()
+            .rev()
+            .map(|(item, _)| item)
+            .find(|item| matches!(item.event, Event::Boot { .. }))
+            .cloned()
+    }
+
     pub fn end(&self) -> Cursor {
         Cursor(self.lock().next)
     }

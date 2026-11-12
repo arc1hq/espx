@@ -1,8 +1,15 @@
-use crate::session::{Entry, Note, Problem};
+use crate::console::{Console, Entry, Note};
+use crate::session::Problem;
 use crate::theme::MONO_FONT;
 use crate::ui::prelude::*;
-use crate::ui::{rems_from_px, Label, LabelSize, Tag};
+use crate::ui::{
+    rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, SegmentedControl,
+    Tag,
+};
 use espx_core::event::{Event, Frame, Level};
+use gpui::{Entity, ScrollHandle, Subscription};
+
+const STICK: f32 = 48.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelFilter {
@@ -35,7 +42,7 @@ pub fn visible(entry: &Entry, filter: LevelFilter) -> bool {
         },
         Entry::Note { note, .. } => match note {
             Note::Failure => Some(Level::Error),
-            Note::Build | Note::Flash | Note::Stop => None,
+            Note::Build | Note::Flash | Note::Sent | Note::Stop => None,
         },
     };
     filter.admits(severity)
@@ -202,6 +209,7 @@ pub fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> 
             let tag = match note {
                 Note::Build => Tag::neutral("build"),
                 Note::Flash => Tag::neutral("flash"),
+                Note::Sent => Tag::new("sent", Severity::Info),
                 Note::Stop => Tag::neutral("stopped"),
                 Note::Failure => Tag::new("failed", Severity::Error),
             };
@@ -312,4 +320,156 @@ pub fn problem(index: usize, problem: &Problem) -> AnyElement {
                 }),
         )
         .into_any_element()
+}
+
+pub struct OutputView {
+    console: Entity<Console>,
+    filter: LevelFilter,
+    follow: bool,
+    scroll: ScrollHandle,
+    seen: u64,
+    placeholder: SharedString,
+    _console_changes: Subscription,
+}
+
+impl OutputView {
+    pub fn new(
+        console: Entity<Console>,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<OutputView>,
+    ) -> OutputView {
+        let changes = cx.observe(&console, |_, _, cx| cx.notify());
+        OutputView {
+            console,
+            filter: LevelFilter::All,
+            follow: cx.settings().output.follow,
+            scroll: ScrollHandle::new(),
+            seen: 0,
+            placeholder: placeholder.into(),
+            _console_changes: changes,
+        }
+    }
+
+    pub fn reuse<V: 'static>(
+        slot: &mut Option<Entity<OutputView>>,
+        console: &Entity<Console>,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<V>,
+    ) -> Entity<OutputView> {
+        if let Some(view) = slot
+            .as_ref()
+            .filter(|view| view.read(cx).console == *console)
+        {
+            return view.clone();
+        }
+        let console = console.clone();
+        let placeholder = placeholder.into();
+        let view = cx.new(|cx| OutputView::new(console, placeholder, cx));
+        *slot = Some(view.clone());
+        view
+    }
+
+    fn set_filter(&mut self, filter: LevelFilter, cx: &mut Context<OutputView>) {
+        self.filter = filter;
+        cx.notify();
+    }
+
+    fn toggle_follow(&mut self, cx: &mut Context<OutputView>) {
+        self.follow = !self.follow;
+        if self.follow {
+            self.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    fn stick(&mut self, revision: u64) {
+        if revision == self.seen {
+            return;
+        }
+        let distance = self.scroll.max_offset().height + self.scroll.offset().y;
+        if self.follow && (self.seen == 0 || distance < px(STICK)) {
+            self.scroll.scroll_to_bottom();
+        }
+        self.seen = revision;
+    }
+
+    fn toolbar(&self, cx: &mut Context<OutputView>) -> Div {
+        let view = cx.entity().downgrade();
+        let levels = [
+            ("All", LevelFilter::All),
+            ("Warnings", LevelFilter::Warnings),
+            ("Errors", LevelFilter::Errors),
+        ]
+        .into_iter()
+        .fold(SegmentedControl::new("level"), |control, (label, value)| {
+            let view = view.clone();
+            control.option(label, self.filter == value, move |_, _, cx| {
+                view.update(cx, |view, cx| view.set_filter(value, cx)).ok();
+            })
+        });
+        let console = self.console.clone();
+        h_flex()
+            .flex_none()
+            .gap(px(8.))
+            .px(Spacing::Large.px())
+            .py(Spacing::XSmall.px())
+            .border_b_1()
+            .border_color(cx.theme().colors().border)
+            .child(levels)
+            .child(div().flex_1())
+            .child(
+                Button::new("follow-output", "Follow")
+                    .style(ButtonStyle::Subtle)
+                    .size(ButtonSize::Compact)
+                    .icon(IconName::ArrowDown)
+                    .toggle_state(self.follow)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.toggle_follow(cx))),
+            )
+            .child(
+                Button::new("clear-output", "Clear")
+                    .style(ButtonStyle::Subtle)
+                    .size(ButtonSize::Compact)
+                    .on_click(move |_, _, cx| console.update(cx, Console::clear)),
+            )
+    }
+}
+
+impl Render for OutputView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<OutputView>) -> impl IntoElement {
+        let console = self.console.read(cx);
+        let revision = console.revision();
+        let start = cx.settings().output.timestamps.then_some(console.started());
+        let filter = self.filter;
+        let entries: Vec<AnyElement> = console
+            .entries()
+            .iter()
+            .filter(|entry| visible(entry, filter))
+            .filter_map(|entry| self::entry(entry, start, cx))
+            .collect();
+        self.stick(revision);
+        let toolbar = self.toolbar(cx);
+        let placeholder = entries.is_empty().then(|| {
+            h_flex()
+                .flex_1()
+                .justify_center()
+                .pt(Spacing::XXLarge.px())
+                .child(
+                    Label::new(self.placeholder.clone())
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder),
+                )
+        });
+        v_flex().flex_1().min_h_0().child(toolbar).child(
+            div()
+                .id("stream")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .pt(Spacing::XSmall.px())
+                .pb(Spacing::Medium.px())
+                .children(placeholder)
+                .children(entries),
+        )
+    }
 }

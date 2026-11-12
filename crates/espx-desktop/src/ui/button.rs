@@ -286,6 +286,13 @@ impl Disableable for Button {
     }
 }
 
+impl Toggleable for Button {
+    fn toggle_state(mut self, selected: bool) -> Self {
+        self.base = self.base.toggle_state(selected);
+        self
+    }
+}
+
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let color = self.color.unwrap_or(match self.base.style {

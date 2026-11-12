@@ -1,0 +1,136 @@
+use crate::settings::ActiveSettings;
+use espx_core::backtrace::without_ansi;
+use espx_core::event::{now_ms, Event};
+use espx_core::hub::Sequenced;
+use gpui::Context;
+use std::collections::VecDeque;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    Build,
+    Flash,
+    Sent,
+    Stop,
+    Failure,
+}
+
+#[derive(Clone, Debug)]
+pub enum Entry {
+    Device {
+        ts: u64,
+        event: Event,
+    },
+    Note {
+        ts: u64,
+        note: Note,
+        text: String,
+        detail: Option<String>,
+    },
+}
+
+impl Entry {
+    pub fn note(note: Note, text: impl Into<String>, detail: Option<String>) -> Entry {
+        Entry::Note {
+            ts: now_ms(),
+            note,
+            text: text.into(),
+            detail,
+        }
+    }
+
+    pub fn of(item: Sequenced) -> Option<Entry> {
+        let Sequenced { ts, event, .. } = item;
+        match event {
+            Event::Bytes { .. } | Event::Flashing { .. } => None,
+            Event::Flashed { bytes, ms } => Some(Entry::Note {
+                ts,
+                note: Note::Flash,
+                text: "Flashed".to_string(),
+                detail: Some(format!(
+                    "{} in {:.1} s",
+                    kilobytes(bytes),
+                    ms as f64 / 1000.
+                )),
+            }),
+            Event::Line {
+                text,
+                level,
+                module,
+                location,
+            } => Some(Entry::Device {
+                ts,
+                event: Event::Line {
+                    text: without_ansi(&text),
+                    level,
+                    module,
+                    location,
+                },
+            }),
+            event => Some(Entry::Device { ts, event }),
+        }
+    }
+}
+
+pub struct Console {
+    entries: VecDeque<Entry>,
+    revision: u64,
+    started: u64,
+}
+
+impl Console {
+    pub fn new() -> Console {
+        Console {
+            entries: VecDeque::new(),
+            revision: 0,
+            started: now_ms(),
+        }
+    }
+
+    pub fn entries(&self) -> &VecDeque<Entry> {
+        &self.entries
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn started(&self) -> u64 {
+        self.started
+    }
+
+    pub fn extend(&mut self, entries: Vec<Entry>, cx: &mut Context<Console>) {
+        if entries.is_empty() {
+            return;
+        }
+        let limit = cx.settings().output.max_lines.max(1);
+        self.entries.extend(entries);
+        let excess = self.entries.len().saturating_sub(limit);
+        self.entries.drain(..excess);
+        self.revision += 1;
+        cx.notify();
+    }
+
+    pub fn push(&mut self, entry: Entry, cx: &mut Context<Console>) {
+        self.extend(vec![entry], cx);
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Console>) {
+        self.entries.clear();
+        self.started = now_ms();
+        self.revision += 1;
+        cx.notify();
+    }
+}
+
+pub fn kilobytes(bytes: u64) -> String {
+    let kib = bytes.div_ceil(1024);
+    if kib >= 1024 {
+        format!("{:.1} MB", kib as f64 / 1024.)
+    } else {
+        format!("{kib} KB")
+    }
+}
