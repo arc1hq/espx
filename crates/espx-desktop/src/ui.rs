@@ -5,16 +5,18 @@ mod label;
 mod layout;
 mod list;
 mod overlay;
+mod picker;
 
 pub use button::{
     Button, ButtonLike, ButtonSize, ButtonStyle, CopyField, IconButton, SegmentedControl,
 };
 pub use icon::{Assets, Icon, IconName, IconSize, Indicator};
 pub use input::{bind_keys as bind_input_keys, InputEvent, InputField, TextInput};
-pub use label::{Headline, HeadlineSize, KeyHint, Label, LabelSize, Tag};
+pub use label::{Headline, HeadlineSize, HighlightedLabel, KeyHint, Label, LabelSize, Tag};
 pub use layout::{Banner, Card, EmptyState, Page, ProgressBar, Section, StatusStrip, Tab, TabBar};
 pub use list::{Details, List, ListItem};
 pub use overlay::{Modal, Popover, Toast};
+pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
 
 use crate::theme::ActiveTheme;
 use gpui::{div, px, rems, App, ClickEvent, Div, Hsla, Pixels, Rems, Styled, Window};

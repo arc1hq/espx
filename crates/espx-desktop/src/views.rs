@@ -1,5 +1,6 @@
 mod agents;
 mod board;
+mod command_palette;
 mod gallery;
 mod home;
 mod output;
@@ -15,8 +16,10 @@ use crate::store::{Store, StoreEvent};
 use crate::theme::{self, UI_FONT};
 use crate::ui::prelude::*;
 use crate::ui::{Button, ButtonStyle, IconName, Label, LabelSize, Modal, Toast};
+use command_palette::CommandPalette;
 use gpui::{
-    actions, Action, Entity, FocusHandle, MouseButton, Subscription, Task, WindowControlArea,
+    actions, Action, DismissEvent, Entity, FocusHandle, Focusable, MouseButton, Subscription, Task,
+    WindowControlArea,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -26,10 +29,13 @@ const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 actions!(
     espx,
     [
+        Quit,
         ToggleSidebar,
         ToggleTheme,
+        ToggleCommandPalette,
         OpenFolder,
         CheckToolchain,
+        InstallToolchain,
         ShowGallery,
         RunProject,
         StopProject,
@@ -45,6 +51,15 @@ pub enum Page {
     Agents,
     Project(ProjectId),
     Gallery,
+}
+
+impl Page {
+    pub fn project(&self) -> Option<ProjectId> {
+        match self {
+            Page::Project(id) => Some(*id),
+            Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents | Page::Gallery => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +116,11 @@ enum Dialog {
     Erase { board: String, label: String },
 }
 
+struct PaletteLayer {
+    palette: Entity<CommandPalette>,
+    _dismissed: Subscription,
+}
+
 struct ToastItem {
     id: u64,
     message: SharedString,
@@ -114,6 +134,7 @@ pub struct Workspace {
     sidebar_open: bool,
     popover: Option<PopoverKind>,
     dialog: Option<Dialog>,
+    command_palette: Option<PaletteLayer>,
     toasts: Vec<ToastItem>,
     next_toast: u64,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
@@ -142,6 +163,7 @@ impl Workspace {
             sidebar_open: true,
             popover: None,
             dialog: None,
+            command_palette: None,
             toasts: Vec::new(),
             next_toast: 0,
             projects: HashMap::new(),
@@ -159,9 +181,37 @@ impl Workspace {
     }
 
     fn current_project(&self) -> Option<ProjectId> {
-        match self.page {
-            Page::Project(id) => Some(id),
-            Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents | Page::Gallery => None,
+        self.page.project()
+    }
+
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
+        if self.command_palette.is_some() {
+            self.close_command_palette(window, cx);
+            return;
+        }
+        let commands = command_palette::commands(self.store.read(cx), &self.page, cx);
+        let previous_focus = self.focus.clone();
+        let palette = cx.new(|cx| CommandPalette::new(commands, previous_focus, window, cx));
+        let dismissed = cx.subscribe_in(
+            &palette,
+            window,
+            |workspace, _, _: &DismissEvent, window, cx| {
+                workspace.close_command_palette(window, cx);
+            },
+        );
+        palette.focus_handle(cx).focus(window);
+        self.popover = None;
+        self.command_palette = Some(PaletteLayer {
+            palette,
+            _dismissed: dismissed,
+        });
+        cx.notify();
+    }
+
+    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
+        if self.command_palette.take().is_some() {
+            self.focus.focus(window);
+            cx.notify();
         }
     }
 
@@ -210,9 +260,13 @@ impl Workspace {
             .clone()
     }
 
-    fn gallery(&mut self, cx: &mut Context<Workspace>) -> Entity<gallery::GalleryView> {
+    fn gallery(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Entity<gallery::GalleryView> {
         self.gallery
-            .get_or_insert_with(|| cx.new(gallery::GalleryView::new))
+            .get_or_insert_with(|| cx.new(|cx| gallery::GalleryView::new(window, cx)))
             .clone()
     }
 
@@ -317,7 +371,7 @@ impl Workspace {
         )
     }
 
-    fn page(&mut self, cx: &mut Context<Workspace>) -> AnyElement {
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
         let store = self.store.clone();
         match self.page.clone() {
             Page::Home => home::HomePage::new(store).into_any_element(),
@@ -325,7 +379,7 @@ impl Workspace {
             Page::Board(id) => board::BoardPage::new(store, id).into_any_element(),
             Page::Agents => agents::AgentsPage::new(store).into_any_element(),
             Page::Project(id) => self.project_view(id, cx).into_any_element(),
-            Page::Gallery => self.gallery(cx).into_any_element(),
+            Page::Gallery => self.gallery(window, cx).into_any_element(),
         }
     }
 
@@ -402,6 +456,30 @@ impl Workspace {
         )
     }
 
+    fn palette_layer(&self, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+        let layer = self.command_palette.as_ref()?;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(px(48.))
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|workspace, _, window, cx| {
+                        workspace.close_command_palette(window, cx);
+                    }),
+                )
+                .child(layer.palette.clone())
+                .into_any_element(),
+        )
+    }
+
     fn toast_layer(&self) -> Option<AnyElement> {
         if self.toasts.is_empty() {
             return None;
@@ -457,11 +535,17 @@ impl Workspace {
                 .update(cx, |store, cx| store.reset_board(board, cx));
             cx.notify();
         }))
-        .on_action(cx.listener(|workspace, _: &Dismiss, _, cx| {
+        .on_action(cx.listener(|workspace, _: &Dismiss, window, cx| {
             workspace.popover = None;
             workspace.dialog = None;
+            workspace.close_command_palette(window, cx);
             cx.notify();
         }))
+        .on_action(
+            cx.listener(|workspace, _: &ToggleCommandPalette, window, cx| {
+                workspace.toggle_command_palette(window, cx);
+            }),
+        )
         .on_action(cx.listener(|workspace, _: &ToggleSidebar, _, cx| {
             workspace.sidebar_open = !workspace.sidebar_open;
             cx.notify();
@@ -477,17 +561,21 @@ impl Workspace {
         .on_action(cx.listener(|workspace, _: &CheckToolchain, _, cx| {
             workspace.store.update(cx, Store::check_toolchain);
         }))
+        .on_action(cx.listener(|workspace, _: &InstallToolchain, _, cx| {
+            workspace.store.update(cx, Store::install);
+        }))
     }
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let colors = theme.colors();
-        let page = self.page(cx);
+        let page = self.page(window, cx);
         let scrolls = self.scrolls();
         let popover = self.popover.map(|kind| self.popover_layer(kind, cx));
         let dialog = self.dialog_layer(cx);
+        let palette = self.palette_layer(cx);
         let root = div().track_focus(&self.focus).key_context("Workspace");
         Workspace::register_actions(root, cx)
             .relative()
@@ -553,6 +641,7 @@ impl Render for Workspace {
             .child(status_bar::StatusBar::new(self.store.clone(), self.popover))
             .children(popover)
             .children(dialog)
+            .children(palette)
             .children(self.toast_layer())
     }
 }
@@ -571,11 +660,12 @@ pub fn session_glyph(session: Option<&Entity<RunSession>>, cx: &App) -> Option<A
 
 pub fn shortcut_rows() -> Vec<(&'static str, &'static str)> {
     vec![
+        ("Search every command", "⇧⌘P"),
         ("Build, flash and watch", "⌘R"),
         ("Stop watching", "⌘."),
         ("Open a project folder", "⌘O"),
         ("Hide or show the sidebar", "⌘B"),
-        ("Light or dark mode", "⌘⇧D"),
+        ("Light or dark mode", "⇧⌘D"),
         ("Close a popover or dialog", "esc"),
     ]
 }

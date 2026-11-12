@@ -151,8 +151,11 @@ crates/espx-mcp/
 crates/espx-desktop/
   src/
     main.rs        the gpui Application: theme::init, app actions (Quit, ToggleTheme), key
-                   bindings (Cmd-Q, Cmd-O, Cmd-B, Cmd-Shift-D), menus (espx, File, View), one
-                   window with a transparent titlebar holding the views::Workspace
+                   bindings (Cmd-Q, Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-K and Cmd-Shift-P, Escape
+                   in the `Workspace` context), menus (espx, File, View), one window with a
+                   transparent titlebar holding the views::Workspace
+    fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
+                   word starts, runs and gaps, best alignment by dynamic programming), Match
     theme.rs       Theme (Appearance, ThemeColors, StatusColors), the Stone
                    light and dark palettes, the GlobalTheme and ActiveTheme (`cx.theme()`),
                    init, toggle and system_changed
@@ -160,7 +163,9 @@ crates/espx-desktop/
                    the theme), Spacing (the spacing scale), ClickHandler, the
                    Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
     ui/
-      label.rs     Label (LabelSize, ui or mono font), Headline (HeadlineSize), Tag, KeyHint
+      label.rs     Label (LabelSize, ui or mono font), HighlightedLabel (matched characters in
+                   bold accent), Headline (HeadlineSize), Tag, KeyHint (text, or for_action_in
+                   read from the keymap)
       icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
                    spinning), IconSize, Indicator
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width), Button (icon, key hint), IconButton,
@@ -172,6 +177,8 @@ crates/espx-desktop/
       input.rs     TextInput (an entity implementing EntityInputHandler: IME, selection, word
                    movement, clipboard; actions in the `TextInput` key context, bind_keys),
                    its TextLine element, InputField (border, icon, focus ring), InputEvent
+      picker.rs    Picker (an entity: query TextInput, scrolled match list, selection, actions
+                   in the `Picker` key context, bind_keys, DismissEvent) over a PickerDelegate
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log, read errors), Toolchain (doctor checks),
                    Setup, Opened and ProjectId, the setup step wording
@@ -184,9 +191,12 @@ crates/espx-desktop/
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with Run/Stop), the overlay layers
                    (popover, erase dialog, toasts), one ProjectView per open project, Page and
-                   PopoverKind, the actions, the navigate/dispatch/on_store handlers
+                   PopoverKind, the actions, the navigate/dispatch/on_store handlers, the
+                   command palette layer
     views/
       sidebar.rs   Sidebar: Home, projects, boards, agents
+      command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
+                   and commands(): what the app can do right now, each with its Action
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
                    agent, shortcuts, light/dark; the popover items toggle their popover
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents, shortcuts
@@ -200,7 +210,7 @@ crates/espx-desktop/
       project.rs   ProjectView (an entity: tab, level filter, scroll): the status strip and the
                    Output, Problems and Details tabs
       gallery.rs   GalleryView: every ui component and theme colour, with a live TextInput
-                   (View > Component Gallery)
+                   and a live chip Picker (View > Component Gallery)
 crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -243,7 +253,7 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → views → (store, ui) → (live, theme)   (gpui; over the core like the CLI)
+espx-desktop: main → views → (store, ui, fuzzy) → (live, theme)   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
@@ -963,6 +973,26 @@ dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
 stack of toasts that expire after 3.2 s (board plugged in or unplugged,
 reset and erase results, from `StoreEvent`). A click outside a popover or
 on the dialog's scrim, or Escape (`Dismiss`), closes them.
+
+**The command palette.** Cmd-Shift-P, Cmd-K and View > Command Palette
+dispatch `ToggleCommandPalette`. The workspace builds the list with
+`command_palette::commands(store, page, cx)`, so it holds only what applies
+now (Run and Stop need a project or a busy session, boards and projects
+come from the store, the page shown is left out), creates a
+`CommandPalette` entity and subscribes to its `DismissEvent` with
+`cx.subscribe_in`, which drops the palette and focuses the workspace again.
+The palette is Zed's shape: a `ui::Picker` entity owns the query
+`TextInput`, the `ScrollHandle` (`scroll_to_item` keeps the selection in
+view) and the `Picker` key context (up and down, Ctrl-P and Ctrl-N, Cmd-Up
+and Cmd-Down, Escape); Enter is the input's `InputEvent::Submitted`. A
+`PickerDelegate` owns the items: it ranks them with `fuzzy::rank`, renders
+each match (a `HighlightedLabel` and the key hint the keymap has for its
+action, `KeyHint::for_action_in` on the workspace's focus) and confirms by
+focusing the workspace, emitting `DismissEvent` and only then
+`window.dispatch_action`, so the workspace's handlers receive the action.
+Hover selects a row, a click runs it, and a click outside closes the
+palette. Escape is bound to `Dismiss` only in the `Workspace` context, so
+the deeper `Picker` binding wins inside the palette.
 
 **The design system.** Views build UI from `crate::ui` components, not raw
 `div`s with literal colours: `Label`/`Headline` for text (sizes in rems

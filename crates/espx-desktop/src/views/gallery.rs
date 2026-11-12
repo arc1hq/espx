@@ -1,22 +1,102 @@
+use crate::fuzzy;
 use crate::theme::ThemeColors;
 use crate::ui::prelude::*;
 use crate::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, EmptyState,
-    Headline, HeadlineSize, Icon, IconButton, IconName, IconSize, Indicator, KeyHint, Label,
-    LabelSize, List, ListItem, Page, Popover, ProgressBar, Section, SegmentedControl, StatusStrip,
-    Tab, TabBar, Tag, Toast,
+    Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize, Indicator,
+    KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover, ProgressBar,
+    Section, SegmentedControl, StatusStrip, Tab, TabBar, Tag, Toast,
 };
 use crate::ui::{InputEvent, InputField, TextInput};
+use espx_core::chips::{Chip, CHIPS};
 use gpui::{Entity, Hsla, Subscription};
+
+pub struct ChipPickerDelegate {
+    matches: Vec<fuzzy::Match>,
+    selected: usize,
+    picked: Option<&'static Chip>,
+}
+
+impl ChipPickerDelegate {
+    fn new() -> ChipPickerDelegate {
+        ChipPickerDelegate {
+            matches: Vec::new(),
+            selected: 0,
+            picked: None,
+        }
+    }
+
+    fn chip(&self, index: usize) -> Option<(&'static Chip, &fuzzy::Match)> {
+        let found = self.matches.get(index)?;
+        Some((CHIPS.get(found.candidate)?, found))
+    }
+}
+
+impl PickerDelegate for ChipPickerDelegate {
+    type ListItem = Div;
+
+    fn placeholder(&self) -> SharedString {
+        "Search chips".into()
+    }
+
+    fn no_matches(&self) -> SharedString {
+        "No chip matches".into()
+    }
+
+    fn match_count(&self) -> usize {
+        self.matches.len()
+    }
+
+    fn selected_index(&self) -> usize {
+        self.selected
+    }
+
+    fn set_selected_index(&mut self, index: usize) {
+        self.selected = index;
+    }
+
+    fn update_matches(&mut self, query: &str) {
+        self.matches = fuzzy::rank(query, CHIPS.iter().map(|chip| chip.name));
+        self.selected = 0;
+    }
+
+    fn confirm(&mut self, _window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        self.picked = self.chip(self.selected).map(|(chip, _)| chip);
+        cx.notify();
+    }
+
+    fn render_match(
+        &self,
+        index: usize,
+        _selected: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Picker<Self>>,
+    ) -> Option<Div> {
+        let (chip, found) = self.chip(index)?;
+        Some(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(Spacing::Large.px())
+                .child(
+                    HighlightedLabel::new(chip.name, found.positions.clone())
+                        .grow()
+                        .truncate(),
+                )
+                .child(Tag::neutral(chip.arch.label())),
+        )
+    }
+}
 
 pub struct GalleryView {
     input: Entity<TextInput>,
     submitted: Option<SharedString>,
+    picker: Entity<Picker<ChipPickerDelegate>>,
     _input_events: Subscription,
 }
 
 impl GalleryView {
-    pub fn new(cx: &mut Context<GalleryView>) -> GalleryView {
+    pub fn new(window: &mut Window, cx: &mut Context<GalleryView>) -> GalleryView {
         let input = cx.new(|cx| TextInput::new("Type, then press Enter", cx));
         let events = cx.subscribe(&input, |gallery, input, event: &InputEvent, cx| {
             if let InputEvent::Submitted(text) = event {
@@ -25,11 +105,38 @@ impl GalleryView {
             }
             cx.notify();
         });
+        let picker =
+            cx.new(|cx| Picker::new(ChipPickerDelegate::new(), window, cx).max_height(px(184.)));
         GalleryView {
             input,
             submitted: None,
+            picker,
             _input_events: events,
         }
+    }
+
+    fn picker_sample(&self, cx: &App) -> Div {
+        let border = cx.theme().colors().border;
+        let picked = self.picker.read(cx).delegate.picked;
+        v_flex()
+            .gap(Spacing::Small.px())
+            .child(
+                div()
+                    .w(px(360.))
+                    .border_1()
+                    .border_color(border)
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .child(self.picker.clone()),
+            )
+            .child(
+                Label::new(match picked {
+                    Some(chip) => format!("Picked {} ({})", chip.name, chip.rust_target),
+                    None => "Arrows or hover to select, Enter or click to pick".to_string(),
+                })
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+            )
     }
 
     fn input_sample(&self, cx: &App) -> Div {
@@ -293,6 +400,38 @@ fn overlay_samples() -> Div {
         .child(Toast::new("c6-devkit plugged in"))
 }
 
+fn list_sample() -> List {
+    List::new()
+        .child(ListItem::new("item-plain", "Plain item"))
+        .child(
+            ListItem::new("item-described", "With description")
+                .description("A muted second line.")
+                .end_slot(
+                    Icon::new(IconName::CircleCheck)
+                        .size(IconSize::Small)
+                        .color(Color::Success),
+                ),
+        )
+        .child(
+            ListItem::new("item-error", "Error description")
+                .description("Run `espx setup`.")
+                .description_color(Color::Error)
+                .title_suffix(
+                    Label::new("connected")
+                        .size(LabelSize::Small)
+                        .color(Color::Success),
+                ),
+        )
+        .child(
+            ListItem::new("item-below", "Clickable, with content below")
+                .below(CopyField::new(
+                    "gallery-copy",
+                    "espx mcp install --client claude-code",
+                ))
+                .on_click(|_, _, _| {}),
+        )
+}
+
 fn typography() -> Div {
     v_flex()
         .gap(px(8.))
@@ -316,6 +455,16 @@ fn typography() -> Div {
                 .color(Color::Placeholder),
         )
         .child(Label::new("Label disabled").color(Color::Disabled))
+        .child(HighlightedLabel::new(
+            "HighlightedLabel: Toggle dark mode",
+            vec![18, 19, 20, 25, 30],
+        ))
+        .child(
+            HighlightedLabel::new("/dev/cu.usbmodem101 · mono, muted", vec![8, 9, 10, 11])
+                .mono()
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+        )
         .child(
             Label::new("/dev/cu.usbmodem101 · mono")
                 .mono()
@@ -342,6 +491,8 @@ impl Render for GalleryView {
             .child(colors_section(cx))
             .child(Section::new("Text input").description("TextInput inside an InputField: IME, selection, word movement, clipboard."))
             .child(self.input_sample(cx))
+            .child(Section::new("Picker").description("Picker with a PickerDelegate: fuzzy matches, highlighted labels, arrows, Enter, hover and click."))
+            .child(self.picker_sample(cx))
             .child(Section::new("Typography"))
             .child(typography())
             .child(Section::new("Buttons"))
@@ -376,26 +527,7 @@ impl Render for GalleryView {
                 ),
             )
             .child(Section::new("List").description("List, ListItem, slots and descriptions."))
-            .child(
-                List::new()
-                    .child(ListItem::new("item-plain", "Plain item"))
-                    .child(
-                        ListItem::new("item-described", "With description")
-                            .description("A muted second line.")
-                            .end_slot(Icon::new(IconName::CircleCheck).size(IconSize::Small).color(Color::Success)),
-                    )
-                    .child(
-                        ListItem::new("item-error", "Error description")
-                            .description("Run `espx setup`.")
-                            .description_color(Color::Error)
-                            .title_suffix(Label::new("connected").size(LabelSize::Small).color(Color::Success)),
-                    )
-                    .child(
-                        ListItem::new("item-below", "Clickable, with content below")
-                            .below(CopyField::new("gallery-copy", "espx mcp install --client claude-code"))
-                            .on_click(|_, _, _| {}),
-                    ),
-            )
+            .child(list_sample())
             .child(Section::new("Details"))
             .child(
                 Details::new()

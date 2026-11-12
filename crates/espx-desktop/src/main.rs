@@ -1,3 +1,4 @@
+mod fuzzy;
 mod live;
 mod session;
 mod store;
@@ -6,16 +7,14 @@ mod ui;
 mod views;
 
 use gpui::{
-    actions, point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
+    point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
     TitlebarOptions, WindowBounds, WindowOptions,
 };
 use std::io::Write;
 use views::{
-    CheckToolchain, Dismiss, OpenFolder, RunProject, ShowGallery, StopProject, ToggleSidebar,
-    ToggleTheme, Workspace,
+    CheckToolchain, Dismiss, InstallToolchain, OpenFolder, Quit, RunProject, ShowGallery,
+    StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
 };
-
-actions!(espx, [Quit]);
 
 fn open(cx: &mut App) -> gpui::Result<()> {
     let bounds = Bounds::centered(None, size(px(1000.), px(680.)), cx);
@@ -41,6 +40,7 @@ fn main() {
         .run(|cx: &mut App| {
             theme::init(cx.window_appearance(), cx);
             ui::bind_input_keys(cx);
+            ui::bind_picker_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
             cx.bind_keys([
@@ -50,7 +50,9 @@ fn main() {
                 KeyBinding::new("cmd-o", OpenFolder, None),
                 KeyBinding::new("cmd-r", RunProject, None),
                 KeyBinding::new("cmd-.", StopProject, None),
-                KeyBinding::new("escape", Dismiss, None),
+                KeyBinding::new("cmd-k", ToggleCommandPalette, None),
+                KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
+                KeyBinding::new("escape", Dismiss, Some("Workspace")),
             ]);
             cx.set_menus(vec![
                 Menu {
@@ -64,10 +66,13 @@ fn main() {
                 Menu {
                     name: "View".into(),
                     items: vec![
+                        MenuItem::action("Command Palette", ToggleCommandPalette),
+                        MenuItem::separator(),
                         MenuItem::action("Toggle Sidebar", ToggleSidebar),
                         MenuItem::action("Toggle Dark Mode", ToggleTheme),
                         MenuItem::separator(),
                         MenuItem::action("Check Toolchain Again", CheckToolchain),
+                        MenuItem::action("Install Toolchain", InstallToolchain),
                         MenuItem::action("Component Gallery", ShowGallery),
                     ],
                 },
