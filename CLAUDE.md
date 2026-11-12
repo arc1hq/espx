@@ -1430,8 +1430,8 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   lines shaped for another width: the whole text clipped without an
   ellipsis, or nothing but `…`. Zed's own gpui has the fix. `Label` and
   `HighlightedLabel` therefore truncate through `ui::label`'s private
-  `TruncatedText` element: it reports the full text width for max-content,
-  none for min-content and at most the offered width otherwise, and
+  `TruncatedText` element: it reports no width for min-content and the full
+  text width otherwise, so flexbox shrinks it to the room there is, and
   shapes and truncates the line in `prepaint`, against its final bounds.
   Never call `truncate()` on a text container directly. Its container is
   not `min_w_0`: as a direct child of a `v_flex` such a container was laid

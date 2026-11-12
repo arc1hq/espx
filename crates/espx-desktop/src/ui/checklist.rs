@@ -64,12 +64,12 @@ impl ChecklistItem {
         match (self.state, self.current) {
             (StepState::Done, _) => disc().bg(cx.theme().status().success).child(
                 Icon::new(IconName::Check)
-                    .size(IconSize::XSmall)
+                    .size(IconSize::Small)
                     .color(Color::Inverse),
             ),
             (StepState::Busy, _) => disc().child(
                 Icon::new(IconName::Loader)
-                    .size(IconSize::Small)
+                    .size(IconSize::Large)
                     .color(Color::Accent)
                     .spinning(),
             ),

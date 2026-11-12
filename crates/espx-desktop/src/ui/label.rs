@@ -277,9 +277,8 @@ impl Element for TruncatedText {
         layout.min_size.width = px(0.).into();
         let layout_id = window.request_measured_layout(layout, move |known, available, _, _| {
             let fitted = known.width.unwrap_or(match available.width {
-                AvailableSpace::Definite(room) => width.min(room),
                 AvailableSpace::MinContent => px(0.),
-                AvailableSpace::MaxContent => width,
+                AvailableSpace::Definite(_) | AvailableSpace::MaxContent => width,
             });
             Size {
                 width: fitted,
