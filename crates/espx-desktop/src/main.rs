@@ -1,5 +1,7 @@
 mod live;
 mod session;
+mod settings;
+mod settings_ui;
 mod store;
 mod theme;
 mod ui;
@@ -9,6 +11,7 @@ use gpui::{
     actions, point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
     TitlebarOptions, WindowBounds, WindowOptions,
 };
+use settings_ui::OpenSettings;
 use std::io::Write;
 use views::{
     CheckToolchain, Dismiss, OpenFolder, RunProject, ShowGallery, StopProject, ToggleSidebar,
@@ -39,10 +42,22 @@ fn main() {
     Application::new()
         .with_assets(ui::Assets)
         .run(|cx: &mut App| {
+            settings::init(cx);
             theme::init(cx.window_appearance(), cx);
             ui::bind_input_keys(cx);
+            ui::bind_select_keys(cx);
+            settings_ui::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
+            cx.on_action(|_: &OpenSettings, cx| {
+                if let Err(error) = settings_ui::open(cx) {
+                    writeln!(
+                        std::io::stderr(),
+                        "error: could not open the settings window: {error}"
+                    )
+                    .ok();
+                }
+            });
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -55,7 +70,11 @@ fn main() {
             cx.set_menus(vec![
                 Menu {
                     name: "espx".into(),
-                    items: vec![MenuItem::action("Quit espx", Quit)],
+                    items: vec![
+                        MenuItem::action("Settings…", OpenSettings),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit espx", Quit),
+                    ],
                 },
                 Menu {
                     name: "File".into(),

@@ -88,7 +88,7 @@ impl Focusable for TextInput {
 impl TextInput {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<TextInput>) -> TextInput {
         TextInput {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             content: SharedString::default(),
             placeholder: placeholder.into(),
             selected: 0..0,
@@ -683,7 +683,7 @@ impl RenderOnce for InputField {
             .rounded(px(6.))
             .border_1()
             .border_color(if focused {
-                colors.text_accent.opacity(0.6)
+                colors.border_focused
             } else {
                 colors.border_strong
             })

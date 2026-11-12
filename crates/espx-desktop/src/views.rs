@@ -11,6 +11,7 @@ mod toolchain;
 
 use crate::live::ProjectId;
 use crate::session::RunSession;
+use crate::settings::{SettingsStore, SidebarPosition};
 use crate::store::{Store, StoreEvent};
 use crate::theme::{self, UI_FONT};
 use crate::ui::prelude::*;
@@ -19,9 +20,6 @@ use gpui::{
     actions, Action, Entity, FocusHandle, MouseButton, Subscription, Task, WindowControlArea,
 };
 use std::collections::HashMap;
-use std::time::Duration;
-
-const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 
 actions!(
     espx,
@@ -132,6 +130,7 @@ impl Workspace {
             cx.observe_window_appearance(window, |_, window, cx| {
                 theme::system_changed(window.appearance(), cx);
             }),
+            cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
         focus.focus(window);
@@ -168,8 +167,9 @@ impl Workspace {
     fn toast(&mut self, message: impl Into<SharedString>, cx: &mut Context<Workspace>) {
         self.next_toast += 1;
         let id = self.next_toast;
+        let lifetime = cx.settings().notifications.duration.lifetime();
         let expiry = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST_LIFETIME).await;
+            cx.background_executor().timer(lifetime).await;
             this.update(cx, |workspace, cx| {
                 workspace.toasts.retain(|toast| toast.id != id);
                 cx.notify();
@@ -184,6 +184,7 @@ impl Workspace {
     }
 
     fn handle_store_event(&mut self, event: &StoreEvent, cx: &mut Context<Workspace>) {
+        let notifications = cx.settings().notifications.clone();
         match event {
             StoreEvent::ProjectOpened(id) => self.navigate(Page::Project(*id), cx),
             StoreEvent::ProjectClosed(id) => {
@@ -192,9 +193,18 @@ impl Workspace {
                     self.navigate(Page::Home, cx);
                 }
             }
-            StoreEvent::BoardAttached(label) => self.toast(format!("{label} plugged in"), cx),
-            StoreEvent::BoardDetached(label) => self.toast(format!("{label} unplugged"), cx),
-            StoreEvent::Notify(message) => self.toast(message.clone(), cx),
+            StoreEvent::BoardAttached(label) if notifications.board_connections => {
+                self.toast(format!("{label} plugged in"), cx);
+            }
+            StoreEvent::BoardDetached(label) if notifications.board_connections => {
+                self.toast(format!("{label} unplugged"), cx);
+            }
+            StoreEvent::BoardTaskDone(message) if notifications.board_actions => {
+                self.toast(message.clone(), cx);
+            }
+            StoreEvent::BoardAttached(_)
+            | StoreEvent::BoardDetached(_)
+            | StoreEvent::BoardTaskDone(_) => {}
         }
     }
 
@@ -436,6 +446,15 @@ impl Workspace {
             cx.notify();
         }))
         .on_action(cx.listener(|workspace, action: &ConfirmErase, _, cx| {
+            if !cx.settings().boards.confirm_erase {
+                workspace.popover = None;
+                let board = action.board.clone();
+                workspace
+                    .store
+                    .update(cx, |store, cx| store.erase_board(board, cx));
+                cx.notify();
+                return;
+            }
             let label = workspace
                 .store
                 .read(cx)
@@ -481,7 +500,11 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = cx.settings().layout.clone();
+        window.set_rem_size(cx.settings().appearance.ui_font_size.rem_size());
+        let sidebar_left = self.sidebar_open && layout.sidebar == SidebarPosition::Left;
+        let sidebar_right = self.sidebar_open && layout.sidebar == SidebarPosition::Right;
         let theme = cx.theme().clone();
         let colors = theme.colors();
         let page = self.page(cx);
@@ -501,7 +524,7 @@ impl Render for Workspace {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.sidebar_open, |row| {
+                    .when(sidebar_left, |row| {
                         row.child(sidebar::Sidebar::new(self.store.clone(), self.page.clone()))
                     })
                     .child(
@@ -509,9 +532,9 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .bg(colors.surface)
-                            .when(self.sidebar_open, |panel| {
-                                panel.border_l_1().border_color(colors.border_chrome)
-                            })
+                            .border_color(colors.border_chrome)
+                            .when(sidebar_left, Styled::border_l_1)
+                            .when(sidebar_right, Styled::border_r_1)
                             .overflow_hidden()
                             .child(
                                 h_flex()
@@ -519,7 +542,7 @@ impl Render for Workspace {
                                     .flex_none()
                                     .gap(px(7.))
                                     .pr(Spacing::Medium.px())
-                                    .pl(px(if self.sidebar_open { 12. } else { 80. }))
+                                    .pl(px(if sidebar_left { 12. } else { 80. }))
                                     .border_b_1()
                                     .border_color(colors.border)
                                     .whitespace_nowrap()
@@ -548,9 +571,14 @@ impl Render for Workspace {
                                     panel.child(v_flex().flex_1().min_h_0().child(page))
                                 }
                             }),
-                    ),
+                    )
+                    .when(sidebar_right, |row| {
+                        row.child(sidebar::Sidebar::new(self.store.clone(), self.page.clone()))
+                    }),
             )
-            .child(status_bar::StatusBar::new(self.store.clone(), self.popover))
+            .when(layout.status_bar, |workspace| {
+                workspace.child(status_bar::StatusBar::new(self.store.clone(), self.popover))
+            })
             .children(popover)
             .children(dialog)
             .children(self.toast_layer())

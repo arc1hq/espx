@@ -65,10 +65,25 @@ impl RenderOnce for ToolchainPage {
             ),
         );
         let Some(toolchain) = &store.toolchain else {
+            let checking = store.checking_toolchain();
             return page.child(
-                div()
+                h_flex()
                     .mt(Spacing::XLarge.px())
-                    .child(Label::new("Checking what is installed…").color(Color::Muted)),
+                    .gap(Spacing::Large.px())
+                    .child(
+                        Label::new(if checking {
+                            "Checking what is installed…"
+                        } else {
+                            "The toolchain has not been checked yet."
+                        })
+                        .color(Color::Muted),
+                    )
+                    .when(!checking, |row| {
+                        row.child(
+                            Button::new("check-now", "Check now")
+                                .on_click(on_store(&handle, Store::check_toolchain)),
+                        )
+                    }),
             );
         };
         let action = match &store.setup {

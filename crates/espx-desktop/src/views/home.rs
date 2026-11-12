@@ -1,5 +1,6 @@
 use super::{dispatch, navigate, on_store, OpenFolder, Page};
 use crate::live::{self, Setup, Toolchain};
+use crate::settings;
 use crate::store::Store;
 use crate::ui::prelude::*;
 use crate::ui::{
@@ -120,10 +121,20 @@ fn toolchain_row(store: &Store, handle: &Entity<Store>) -> GuideRow {
                     .on_click(on_store(handle, Store::install)),
             )
         }
-        (Setup::Idle, None) => GuideRow::new(
+        (Setup::Idle, None) if store.checking_toolchain() => GuideRow::new(
             Step::Busy,
             "Checking the toolchain",
             "Looking for rustup, cargo and the pinned espflash tools.",
+        ),
+        (Setup::Idle, None) => GuideRow::new(
+            Step::Todo,
+            "Check the toolchain",
+            "espx looks for rustup, cargo and the pinned espflash tools.",
+        )
+        .action(
+            Button::new("check-now", "Check now")
+                .style(ButtonStyle::Filled)
+                .on_click(on_store(handle, Store::check_toolchain)),
         ),
         (Setup::Idle, Some(toolchain)) if toolchain.ready() => GuideRow::new(
             Step::Done,
@@ -312,7 +323,7 @@ impl RenderOnce for HomePage {
             !store.projects.is_empty(),
             !store.live.activity.is_empty(),
         ];
-        let show_guide = !store.guide_hidden && !done.iter().all(|finished| *finished);
+        let show_guide = cx.settings().layout.get_started && !done.iter().all(|finished| *finished);
         let border = cx.theme().colors().border;
         PageLayout::new()
             .child(Headline::new(if store.projects.is_empty() {
@@ -351,7 +362,15 @@ impl RenderOnce for HomePage {
                         .border_color(border)
                         .rounded(px(8.))
                         .overflow_hidden()
-                        .child(guide_header(done, on_store(&handle, Store::hide_guide), cx))
+                        .child(guide_header(
+                            done,
+                            |_, _, cx| {
+                                settings::update(cx, |settings| {
+                                    settings.layout.get_started = false;
+                                });
+                            },
+                            cx,
+                        ))
                         .children(
                             guide_rows(store, &handle)
                                 .into_iter()

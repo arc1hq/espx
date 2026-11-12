@@ -1,5 +1,6 @@
 use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
-use crate::session::{RunSession, HOLDER};
+use crate::session::{RunOptions, RunSession, HOLDER};
+use crate::settings::ActiveSettings;
 use espx_core::board::BoardId;
 use espx_core::doctor;
 use espx_core::espflash;
@@ -24,7 +25,7 @@ pub enum StoreEvent {
     ProjectClosed(ProjectId),
     BoardAttached(String),
     BoardDetached(String),
-    Notify(String),
+    BoardTaskDone(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,12 +45,11 @@ pub struct Store {
     pub setup: Setup,
     pub projects: Vec<Opened>,
     pub notice: Option<String>,
-    pub guide_hidden: bool,
     pub now: u64,
     pub board_tasks: HashMap<String, BoardTask>,
     hub: Arc<Hub>,
     sessions: HashMap<ProjectId, Running>,
-    polled: bool,
+    listed_all: Option<bool>,
     next_project: u64,
     _poll: Task<gpui::Result<()>>,
     checking: Option<Task<gpui::Result<()>>>,
@@ -64,8 +64,12 @@ impl EventEmitter<StoreEvent> for Store {}
 impl Store {
     pub fn new(cx: &mut Context<Store>) -> Store {
         let poll = cx.spawn(async move |this, cx| loop {
-            let live = cx.background_executor().spawn(async { Live::read() }).await;
-            this.update(cx, |store, cx| store.refresh(live, cx))?;
+            let all = this.read_with(cx, |_, cx| cx.settings().boards.all_ports)?;
+            let live = cx
+                .background_executor()
+                .spawn(async move { Live::read(all) })
+                .await;
+            this.update(cx, |store, cx| store.refresh(live, all, cx))?;
             cx.background_executor().timer(POLL).await;
         });
         let mut store = Store {
@@ -74,12 +78,11 @@ impl Store {
             setup: Setup::Idle,
             projects: Vec::new(),
             notice: None,
-            guide_hidden: false,
             now: now_ms(),
             board_tasks: HashMap::new(),
             hub: Arc::new(Hub::new()),
             sessions: HashMap::new(),
-            polled: false,
+            listed_all: None,
             next_project: 0,
             _poll: poll,
             checking: None,
@@ -88,12 +91,18 @@ impl Store {
             opening: None,
             board_work: HashMap::new(),
         };
-        store.check_toolchain(cx);
+        if cx.settings().toolchain.check_at_launch {
+            store.check_toolchain(cx);
+        }
         store
     }
 
     pub fn project(&self, id: ProjectId) -> Option<&Opened> {
         self.projects.iter().find(|opened| opened.id == id)
+    }
+
+    pub fn checking_toolchain(&self) -> bool {
+        self.toolchain.is_none() && self.checking.is_some()
     }
 
     pub fn check_toolchain(&mut self, cx: &mut Context<Store>) {
@@ -202,8 +211,13 @@ impl Store {
             }
         }
         let hub = Arc::clone(&self.hub);
+        let settings = cx.settings();
+        let options = RunOptions {
+            clear_output: settings.output.clear_on_run,
+            monitor_baud: settings.boards.monitor_baud,
+        };
         let session = self.session_for(id, cx);
-        session.update(cx, |session, cx| session.start(project, hub, cx));
+        session.update(cx, |session, cx| session.start(project, hub, options, cx));
     }
 
     pub fn stop(&mut self, id: ProjectId, cx: &mut Context<Store>) {
@@ -262,7 +276,7 @@ impl Store {
                     (BoardTask::Reset, Err(error)) => format!("Could not reset {label}: {error}"),
                     (BoardTask::Erase, Err(error)) => format!("Could not erase {label}: {error}"),
                 };
-                cx.emit(StoreEvent::Notify(message));
+                cx.emit(StoreEvent::BoardTaskDone(message));
                 cx.notify();
             })
         });
@@ -285,8 +299,8 @@ impl Store {
         session
     }
 
-    fn refresh(&mut self, live: Live, cx: &mut Context<Store>) {
-        if self.polled {
+    fn refresh(&mut self, live: Live, all: bool, cx: &mut Context<Store>) {
+        if self.listed_all == Some(all) {
             let before: HashSet<&str> = self
                 .live
                 .boards
@@ -310,7 +324,7 @@ impl Store {
                 cx.emit(StoreEvent::BoardDetached(board.label()));
             }
         }
-        self.polled = true;
+        self.listed_all = Some(all);
         self.live = live;
         self.now = now_ms();
         cx.notify();
@@ -326,11 +340,6 @@ impl Store {
 
     pub fn dismiss_notice(&mut self, cx: &mut Context<Store>) {
         self.notice = None;
-        cx.notify();
-    }
-
-    pub fn hide_guide(&mut self, cx: &mut Context<Store>) {
-        self.guide_hidden = true;
         cx.notify();
     }
 

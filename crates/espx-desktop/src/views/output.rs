@@ -62,20 +62,28 @@ fn level_label(level: Option<Level>) -> (&'static str, Color) {
     }
 }
 
-fn time(ts: u64, start: u64) -> Label {
-    Label::new(elapsed(ts, start))
-        .mono()
-        .size(LabelSize::XSmall)
-        .color(Color::Disabled)
+fn time(ts: u64, start: Option<u64>) -> Option<Label> {
+    Some(
+        Label::new(elapsed(ts, start?))
+            .mono()
+            .size(LabelSize::XSmall)
+            .color(Color::Disabled),
+    )
 }
 
-fn marker(ts: u64, start: u64, tag: Tag, text: String, detail: Option<String>) -> AnyElement {
+fn marker(
+    ts: u64,
+    start: Option<u64>,
+    tag: Tag,
+    text: String,
+    detail: Option<String>,
+) -> AnyElement {
     h_flex()
         .px(Spacing::Large.px())
         .py(Spacing::XXSmall.px())
         .my(Spacing::XXSmall.px())
         .gap(Spacing::Large.px())
-        .child(time(ts, start))
+        .children(time(ts, start))
         .child(tag)
         .child(
             Label::new(text)
@@ -149,7 +157,7 @@ fn crash(label: &'static str, message: String, frames: &[Frame], cx: &App) -> An
 
 fn line(
     ts: u64,
-    start: u64,
+    start: Option<u64>,
     text: &str,
     level: Option<Level>,
     location: Option<&str>,
@@ -162,7 +170,7 @@ fn line(
         .font_family(MONO_FONT)
         .text_size(rems_from_px(12.))
         .line_height(rems_from_px(20.))
-        .child(time(ts, start))
+        .children(time(ts, start))
         .child(
             div().w(px(42.)).flex_none().child(
                 Label::new(label)
@@ -183,7 +191,7 @@ fn line(
         .into_any_element()
 }
 
-pub fn entry(entry: &Entry, start: u64, cx: &App) -> Option<AnyElement> {
+pub fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> {
     Some(match entry {
         Entry::Note {
             ts,

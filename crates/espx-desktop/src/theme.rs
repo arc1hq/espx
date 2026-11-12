@@ -1,3 +1,4 @@
+use crate::settings::{self, ActiveSettings, SettingsStore, ThemeMode};
 use gpui::{point, px, rgba, App, BoxShadow, Global, Hsla, WindowAppearance};
 use std::sync::Arc;
 
@@ -26,12 +27,6 @@ impl Appearance {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ThemeMode {
-    System,
-    Fixed(Appearance),
-}
-
 #[derive(Clone, Debug)]
 pub struct ThemeColors {
     pub background: Hsla,
@@ -43,6 +38,7 @@ pub struct ThemeColors {
     pub border: Hsla,
     pub border_strong: Hsla,
     pub border_chrome: Hsla,
+    pub border_focused: Hsla,
     pub text: Hsla,
     pub text_muted: Hsla,
     pub text_placeholder: Hsla,
@@ -99,6 +95,7 @@ impl Theme {
                 border: color(0xebe9_e5ff),
                 border_strong: color(0xdad7_d1ff),
                 border_chrome: color(0x1f1e_1b21),
+                border_focused: color(0x4f5b_d599),
                 text: color(0x1f1e_1bff),
                 text_muted: color(0x5f5d_57ff),
                 text_placeholder: color(0x9a97_8fff),
@@ -136,6 +133,7 @@ impl Theme {
                 border: color(0x3333_38ff),
                 border_strong: color(0x4545_4cff),
                 border_chrome: color(0xffff_ff1f),
+                border_focused: color(0x8b93_ff99),
                 text: color(0xeded_f0ff),
                 text_muted: color(0xa3a3_adff),
                 text_placeholder: color(0x7575_7fff),
@@ -208,13 +206,32 @@ impl ActiveTheme for App {
     }
 }
 
+impl ThemeMode {
+    fn resolve(self, system: Appearance) -> Appearance {
+        match self {
+            ThemeMode::System => system,
+            ThemeMode::Light => Appearance::Light,
+            ThemeMode::Dark => Appearance::Dark,
+        }
+    }
+}
+
 pub fn init(system: WindowAppearance, cx: &mut App) {
     let system = Appearance::of(system);
+    let mode = cx.settings().appearance.theme;
     cx.set_global(GlobalTheme {
-        theme: Arc::new(Theme::of(system)),
-        mode: ThemeMode::System,
+        theme: Arc::new(Theme::of(mode.resolve(system))),
+        mode,
         system,
     });
+    cx.observe_global::<SettingsStore>(|cx| {
+        let mode = cx.settings().appearance.theme;
+        let global = cx.global::<GlobalTheme>();
+        if global.mode != mode {
+            apply(mode, global.system, cx);
+        }
+    })
+    .detach();
 }
 
 pub fn system_changed(window: WindowAppearance, cx: &mut App) {
@@ -230,20 +247,19 @@ pub fn system_changed(window: WindowAppearance, cx: &mut App) {
 pub fn toggle(cx: &mut App) {
     let global = cx.global::<GlobalTheme>();
     let next = global.theme.appearance.opposite();
-    let system = global.system;
-    let mode = if next == system {
+    let mode = if next == global.system {
         ThemeMode::System
     } else {
-        ThemeMode::Fixed(next)
+        match next {
+            Appearance::Light => ThemeMode::Light,
+            Appearance::Dark => ThemeMode::Dark,
+        }
     };
-    apply(mode, system, cx);
+    settings::update(cx, |settings| settings.appearance.theme = mode);
 }
 
 fn apply(mode: ThemeMode, system: Appearance, cx: &mut App) {
-    let appearance = match mode {
-        ThemeMode::System => system,
-        ThemeMode::Fixed(appearance) => appearance,
-    };
+    let appearance = mode.resolve(system);
     let changed = cx.global::<GlobalTheme>().theme.appearance != appearance;
     cx.set_global(GlobalTheme {
         theme: if changed {
