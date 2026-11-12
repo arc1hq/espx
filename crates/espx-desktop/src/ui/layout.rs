@@ -258,7 +258,7 @@ impl RenderOnce for Callout {
             .child(div().flex_none().pt(px(3.)).child(leading))
             .child(
                 v_flex()
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .gap(px(2.))
                     .child(Label::new(self.title).size(LabelSize::Small))

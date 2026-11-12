@@ -451,7 +451,7 @@ impl Render for NewProjectDialog {
                     h_flex()
                         .gap(Spacing::Medium.px())
                         .child(
-                            div().flex_1().min_w_0().child(
+                            div().w_full().min_w_0().child(
                                 InputField::new(&self.location)
                                     .icon(IconName::Folder)
                                     .invalid(self.location_error.is_some()),

@@ -147,7 +147,7 @@ impl RenderOnce for SwitchField {
             .child(
                 v_flex()
                     .id("label")
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .when(self.disabled, |label| label.opacity(0.45))
                     .when_some(handler, |label, handler| {

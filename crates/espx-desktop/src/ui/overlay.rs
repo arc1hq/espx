@@ -114,10 +114,15 @@ impl RenderOnce for Modal {
             .rounded(px(10.))
             .shadow(theme.elevated_shadow())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(Headline::new(self.title).size(HeadlineSize::Medium))
+            .child(
+                div()
+                    .flex_none()
+                    .child(Headline::new(self.title).size(HeadlineSize::Medium)),
+            )
             .when_some(self.description, |dialog, description| {
                 dialog.child(
                     div()
+                        .flex_none()
                         .mt(px(4.))
                         .child(Label::new(description).color(Color::Muted)),
                 )
@@ -126,7 +131,7 @@ impl RenderOnce for Modal {
                 dialog.child(
                     v_flex()
                         .id("modal-body")
-                        .flex_1()
+                        .flex_shrink()
                         .min_h_0()
                         .overflow_y_scroll()
                         .mt(Spacing::XLarge.px())
@@ -139,7 +144,7 @@ impl RenderOnce for Modal {
                     .flex_none()
                     .mt(Spacing::XLarge.px())
                     .gap(px(8.))
-                    .child(h_flex().flex_1().min_w_0().children(self.footer_start))
+                    .child(h_flex().w_full().min_w_0().children(self.footer_start))
                     .children(self.footer),
             );
         match self.placement {

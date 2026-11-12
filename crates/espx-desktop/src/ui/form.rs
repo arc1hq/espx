@@ -60,18 +60,20 @@ impl RenderOnce for FormField {
                         ),
                     )
                     .child(
-                        Label::new(error)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Error)
-                            .grow(),
+                        div().w_full().min_w_0().child(
+                            Label::new(error)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Error),
+                        ),
                     ),
             ),
             (None, Some(description)) => Some(
                 h_flex().child(
-                    Label::new(description)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted)
-                        .grow(),
+                    div().w_full().min_w_0().child(
+                        Label::new(description)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    ),
                 ),
             ),
             (None, None) => None,
