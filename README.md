@@ -9,7 +9,8 @@ the espx desktop app, and espx.dev in the browser. They share one core. This
 repository holds that core, the terminal tool and the start of the desktop
 app (`cargo run -p espx-desktop`: open a project and Run builds, flashes
 and shows the board's output and problems; plus the toolchain, attached
-boards with reset and erase, and agent activity, in light or dark mode, with a
+boards with reset, erase, an inline rename and a live serial monitor you can
+type into, and agent activity, in light or dark mode, with a
 settings window on Cmd-, saved to `~/.espx/desktop.toml`); espx.dev
 comes later. espx started as [esparc](https://github.com/arc1hq/esparc)
 1.3.0.

@@ -1,11 +1,13 @@
 mod reader;
 mod ring;
+mod share;
 
 #[cfg(test)]
 mod tests;
 
 pub use reader::{Decoding, RECONNECT};
 pub use ring::{Batch, Cursor, Filter, Limits, Ring, Sequenced, SessionId, LIMITS};
+pub use share::Attachment;
 
 use crate::board::{self, BoardId};
 use crate::cargo::{self, Project};
@@ -147,6 +149,7 @@ pub struct Hub {
     limits: Limits,
     slots: Mutex<HashMap<BoardId, Slot>>,
     attaching: Mutex<()>,
+    shares: Mutex<HashMap<SessionId, usize>>,
     leases: Leases,
     next: AtomicU64,
 }
@@ -183,6 +186,7 @@ impl Hub {
             limits,
             slots: Mutex::new(HashMap::new()),
             attaching: Mutex::new(()),
+            shares: Mutex::new(HashMap::new()),
             leases: Leases::default(),
             next: AtomicU64::new(1),
         }
@@ -270,13 +274,17 @@ impl Hub {
     }
 
     pub fn attach(&self, board: &BoardId, options: MonitorOptions) -> Result<SessionId, Error> {
+        self.open(board, options).map(|(session, _)| session)
+    }
+
+    fn open(&self, board: &BoardId, options: MonitorOptions) -> Result<(SessionId, bool), Error> {
         let _attaching = self
             .attaching
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let (id, port) = self.resolve(board)?;
         if let Some(open) = self.slots().get(&id).and_then(|slot| slot.open.as_ref()) {
-            return Ok(open.session);
+            return Ok((open.session, false));
         }
         let baud = monitor::baud_or_default(options.baud);
         let link = self.backend.open(&port.path, baud)?;
@@ -311,7 +319,7 @@ impl Hub {
                 thread: Some(thread),
             });
         }
-        Ok(session)
+        Ok((session, true))
     }
 
     fn session_ring(&self, session: SessionId) -> Result<Arc<Ring>, Error> {
@@ -472,6 +480,20 @@ impl Hub {
         if let Some(open) = open {
             open.close();
         }
+    }
+
+    pub fn holder(&self, board: &BoardId) -> Option<String> {
+        let id = self
+            .known(board)
+            .map_or_else(|| board.clone(), |(id, _)| id);
+        self.leases.holder(&id)
+    }
+
+    pub fn last_boot(&self, board: &BoardId) -> Option<Sequenced> {
+        let ring = self
+            .known(board)
+            .and_then(|(id, _)| self.slots().get(&id).map(|slot| Arc::clone(&slot.ring)))?;
+        ring.last_boot()
     }
 
     pub fn lease(&self, board: &BoardId, holder: &str) -> Result<(), Error> {

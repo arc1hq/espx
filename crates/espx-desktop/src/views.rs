@@ -24,6 +24,8 @@ use gpui::{
 };
 use std::collections::HashMap;
 
+pub use board::bind_keys as bind_board_keys;
+
 actions!(
     espx,
     [
@@ -93,6 +95,12 @@ pub struct ResetBoard {
     pub board: String,
 }
 
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct OpenMonitor {
+    pub board: String,
+}
+
 pub fn navigate(page: Page) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     dispatch(Navigate { page })
 }
@@ -137,6 +145,7 @@ pub struct Workspace {
     toasts: Vec<ToastItem>,
     next_toast: u64,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
+    boards: HashMap<String, Entity<board::BoardView>>,
     gallery: Option<Entity<gallery::GalleryView>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -167,6 +176,7 @@ impl Workspace {
             toasts: Vec::new(),
             next_toast: 0,
             projects: HashMap::new(),
+            boards: HashMap::new(),
             gallery: None,
             _subscriptions: subscriptions,
         }
@@ -268,6 +278,14 @@ impl Workspace {
         self.projects
             .entry(id)
             .or_insert_with(|| cx.new(|cx| project::ProjectView::new(store, id, cx)))
+            .clone()
+    }
+
+    fn board_view(&mut self, id: String, cx: &mut Context<Workspace>) -> Entity<board::BoardView> {
+        let store = self.store.clone();
+        self.boards
+            .entry(id.to_ascii_lowercase())
+            .or_insert_with(|| cx.new(|cx| board::BoardView::new(store, id, cx)))
             .clone()
     }
 
@@ -387,7 +405,19 @@ impl Workspace {
         match self.page.clone() {
             Page::Home => home::HomePage::new(store).into_any_element(),
             Page::Toolchain => toolchain::ToolchainPage::new(store).into_any_element(),
-            Page::Board(id) => board::BoardPage::new(store, id).into_any_element(),
+            Page::Board(id) => {
+                let shown = {
+                    let live = &store.read(cx).live;
+                    id.as_deref()
+                        .and_then(|id| live.board(id))
+                        .or_else(|| live.boards.first())
+                        .map(|board| board.id.clone())
+                };
+                match shown {
+                    Some(board) => self.board_view(board, cx).into_any_element(),
+                    None => board::no_board().into_any_element(),
+                }
+            }
             Page::Agents => agents::AgentsPage::new(store).into_any_element(),
             Page::Project(id) => self.project_view(id, cx).into_any_element(),
             Page::Gallery => self.gallery(window, cx).into_any_element(),
@@ -395,7 +425,7 @@ impl Workspace {
     }
 
     fn scrolls(&self) -> bool {
-        !matches!(self.page, Page::Project(_))
+        !matches!(self.page, Page::Project(_) | Page::Board(_))
     }
 
     fn popover_layer(&self, kind: PopoverKind, cx: &mut Context<Workspace>) -> AnyElement {
@@ -554,6 +584,12 @@ impl Workspace {
                 .store
                 .update(cx, |store, cx| store.reset_board(board, cx));
             cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, action: &OpenMonitor, _, cx| {
+            workspace.navigate(Page::Board(Some(action.board.clone())), cx);
+            workspace
+                .board_view(action.board.clone(), cx)
+                .update(cx, board::BoardView::show_monitor);
         }))
         .on_action(cx.listener(|workspace, _: &Dismiss, window, cx| {
             workspace.popover = None;

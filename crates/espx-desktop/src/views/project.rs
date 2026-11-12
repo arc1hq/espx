@@ -1,17 +1,14 @@
-use super::output::{self, LevelFilter};
+use super::output::{self, OutputView};
 use super::{dispatch, navigate, on_store, Page, RunProject};
-use crate::live::{Opened, ProjectId};
+use crate::live::{uptime, Opened, ProjectId};
 use crate::session::{Phase, RunSession};
 use crate::store::Store;
 use crate::ui::prelude::*;
 use crate::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Details, EmptyState, Icon, IconName, IconSize,
-    Indicator, Label, LabelSize, Page as PageLayout, Section, SegmentedControl, StatusStrip, Tab,
-    TabBar,
+    Indicator, Label, LabelSize, Page as PageLayout, Section, StatusStrip, Tab, TabBar,
 };
-use gpui::{Entity, ScrollHandle, Subscription};
-
-const STICK: f32 = 48.;
+use gpui::{Entity, Subscription};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProjectTab {
@@ -24,9 +21,7 @@ pub struct ProjectView {
     store: Entity<Store>,
     id: ProjectId,
     tab: ProjectTab,
-    filter: LevelFilter,
-    scroll: ScrollHandle,
-    seen: u64,
+    output: Option<Entity<OutputView>>,
     _store_changes: Subscription,
 }
 
@@ -37,9 +32,7 @@ impl ProjectView {
             store,
             id,
             tab: ProjectTab::Output,
-            filter: LevelFilter::All,
-            scroll: ScrollHandle::new(),
-            seen: 0,
+            output: None,
             _store_changes: changes,
         }
     }
@@ -47,19 +40,6 @@ impl ProjectView {
     fn select(&mut self, tab: ProjectTab, cx: &mut Context<ProjectView>) {
         self.tab = tab;
         cx.notify();
-    }
-
-    fn follow(&mut self, revision: u64, enabled: bool) {
-        if revision == self.seen {
-            return;
-        }
-        let offset = self.scroll.offset();
-        let max = self.scroll.max_offset();
-        let distance = max.height + offset.y;
-        if enabled && (self.seen == 0 || distance < px(STICK)) {
-            self.scroll.scroll_to_bottom();
-        }
-        self.seen = revision;
     }
 
     fn status(opened: &Opened, session: Option<&RunSession>, store: &Store) -> StatusStrip {
@@ -146,79 +126,21 @@ impl ProjectView {
     fn output(
         &mut self,
         session: Option<&Entity<RunSession>>,
-        cx: &Context<ProjectView>,
+        cx: &mut Context<ProjectView>,
     ) -> AnyElement {
-        let Some(handle) = session.cloned() else {
+        let Some(console) = session.map(|session| session.read(cx).console.clone()) else {
             return blank_output(cx);
         };
-        let session = handle.read(cx);
-        if session.output.is_empty() {
+        if console.read(cx).is_empty() {
             return blank_output(cx);
         }
-        let revision = session.revision;
-        let output_settings = &cx.settings().output;
-        let start = output_settings.timestamps.then_some(session.started);
-        let follow = output_settings.follow;
-        let filter = self.filter;
-        let entries: Vec<AnyElement> = session
-            .output
-            .iter()
-            .filter(|entry| output::visible(entry, filter))
-            .filter_map(|entry| output::entry(entry, start, cx))
-            .collect();
-        self.follow(revision, follow);
-        let border = cx.theme().colors().border;
-        let view = cx.entity().downgrade();
-        let control = [
-            ("All", LevelFilter::All),
-            ("Warnings", LevelFilter::Warnings),
-            ("Errors", LevelFilter::Errors),
-        ]
-        .into_iter()
-        .fold(SegmentedControl::new("level"), |control, (label, value)| {
-            let view = view.clone();
-            control.option(label, filter == value, move |_, _, cx| {
-                view.update(cx, |view, cx| {
-                    view.filter = value;
-                    cx.notify();
-                })
-                .ok();
-            })
-        });
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(px(8.))
-                    .px(Spacing::Large.px())
-                    .py(Spacing::XSmall.px())
-                    .border_b_1()
-                    .border_color(border)
-                    .child(control)
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("clear-output", "Clear")
-                            .style(ButtonStyle::Subtle)
-                            .size(ButtonSize::Compact)
-                            .on_click(move |_, _, cx| {
-                                handle.update(cx, RunSession::clear_output);
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("stream")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .pt(Spacing::XSmall.px())
-                    .pb(Spacing::Medium.px())
-                    .children(entries),
-            )
-            .into_any_element()
+        OutputView::reuse(
+            &mut self.output,
+            &console,
+            "Nothing matches this filter",
+            cx,
+        )
+        .into_any_element()
     }
 
     fn problems(session: Option<&RunSession>, cx: &App) -> AnyElement {
@@ -306,7 +228,6 @@ impl ProjectView {
 
 impl Render for ProjectView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cx: &Context<Self> = cx;
         let store_handle = self.store.clone();
         let store = store_handle.read(cx);
         let Some(opened) = store.project(self.id) else {
@@ -374,11 +295,6 @@ fn blank_output(cx: &App) -> AnyElement {
                 ),
         )
         .into_any_element()
-}
-
-fn uptime(ms: u64) -> String {
-    let seconds = ms / 1000;
-    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 fn board_line(opened: &Opened, store: &Store) -> String {

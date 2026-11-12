@@ -5,6 +5,7 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
+    ArrowDown,
     ArrowUpRight,
     Check,
     ChevronDown,
@@ -17,6 +18,7 @@ pub enum IconName {
     LightBulb,
     Loader,
     Moon,
+    Pencil,
     Play,
     Plus,
     Refresh,
@@ -33,7 +35,8 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 25] = [
+    pub const ALL: [IconName; 27] = [
+        IconName::ArrowDown,
         IconName::ArrowUpRight,
         IconName::Check,
         IconName::ChevronDown,
@@ -46,6 +49,7 @@ impl IconName {
         IconName::LightBulb,
         IconName::Loader,
         IconName::Moon,
+        IconName::Pencil,
         IconName::Play,
         IconName::Plus,
         IconName::Refresh,
@@ -63,6 +67,7 @@ impl IconName {
 
     pub fn path(self) -> &'static str {
         match self {
+            IconName::ArrowDown => "icons/arrow_down.svg",
             IconName::ArrowUpRight => "icons/arrow_up_right.svg",
             IconName::Check => "icons/check.svg",
             IconName::ChevronDown => "icons/chevron_down.svg",
@@ -75,6 +80,7 @@ impl IconName {
             IconName::LightBulb => "icons/light_bulb.svg",
             IconName::Loader => "icons/loader.svg",
             IconName::Moon => "icons/moon.svg",
+            IconName::Pencil => "icons/pencil.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
             IconName::Refresh => "icons/refresh.svg",
@@ -93,6 +99,7 @@ impl IconName {
 
     fn shape(self) -> &'static str {
         match self {
+            IconName::ArrowDown => r#"<path d="M8 2.75v10.5M3.75 9 8 13.25 12.25 9"/>"#,
             IconName::ArrowUpRight => r#"<path d="M5 11 11 5M6 5h5v5"/>"#,
             IconName::Check => r#"<path d="M3.5 8.5 6.6 11.4 12.5 5.2"/>"#,
             IconName::ChevronDown => r#"<path d="M4.5 6.25 8 9.75l3.5-3.5"/>"#,
@@ -116,6 +123,9 @@ impl IconName {
             }
             IconName::Moon => {
                 r#"<path d="M13.2 9.6A5.5 5.5 0 0 1 6.4 2.8a5.5 5.5 0 1 0 6.8 6.8z"/>"#
+            }
+            IconName::Pencil => {
+                r#"<path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5z"/><path d="M9.25 4.25l2.5 2.5"/>"#
             }
             IconName::Plus => r#"<path d="M8 3v10M3 8h10"/>"#,
             IconName::Sidebar => {

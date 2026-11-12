@@ -1,9 +1,12 @@
+mod console;
 mod fuzzy;
 mod live;
+mod monitor;
 mod session;
 mod settings;
 mod settings_ui;
 mod store;
+mod stream;
 mod theme;
 mod ui;
 mod views;
@@ -46,6 +49,7 @@ fn main() {
             ui::bind_picker_keys(cx);
             ui::bind_select_keys(cx);
             settings_ui::bind_keys(cx);
+            views::bind_board_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
             cx.on_action(|_: &OpenSettings, cx| {

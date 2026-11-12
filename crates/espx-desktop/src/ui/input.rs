@@ -112,6 +112,12 @@ impl TextInput {
         self.set_content(SharedString::default(), 0..0, cx);
     }
 
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<TextInput>) {
+        let text = text.into();
+        let all = 0..text.len();
+        self.set_content(text, all, cx);
+    }
+
     fn cursor(&self) -> usize {
         if self.reversed {
             self.selected.start

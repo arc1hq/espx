@@ -1,7 +1,7 @@
 use super::{
-    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, OpenFolder, OpenSettings, Page,
-    PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject, TogglePopover,
-    ToggleSidebar, ToggleTheme,
+    CheckToolchain, ConfirmErase, InstallToolchain, Navigate, OpenFolder, OpenMonitor,
+    OpenSettings, Page, PopoverKind, Quit, ResetBoard, RunProject, ShowGallery, StopProject,
+    TogglePopover, ToggleSidebar, ToggleTheme,
 };
 use crate::fuzzy;
 use crate::live::Setup;
@@ -78,32 +78,7 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
             ));
         }
     }
-    for board in &store.live.boards {
-        let target = Page::Board(Some(board.id.clone()));
-        if *page != target {
-            commands.push(Command::new(
-                format!("Go to board {}", board.label()),
-                Navigate { page: target },
-            ));
-        }
-    }
-    for board in &store.live.boards {
-        if !store.board_tasks.contains_key(&board.id) {
-            let label = board.label();
-            commands.push(Command::new(
-                format!("Reset {label}"),
-                ResetBoard {
-                    board: board.id.clone(),
-                },
-            ));
-            commands.push(Command::new(
-                format!("Erase flash on {label}…"),
-                ConfirmErase {
-                    board: board.id.clone(),
-                },
-            ));
-        }
-    }
+    board_commands(store, page, &mut commands);
     commands.push(Command::new("Open settings", OpenSettings));
     commands.push(Command::new("Toggle sidebar", ToggleSidebar));
     commands.push(Command::new("Toggle dark mode", ToggleTheme));
@@ -126,6 +101,43 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
     ));
     commands.push(Command::new("Quit espx", Quit));
     commands
+}
+
+fn board_commands(store: &Store, page: &Page, commands: &mut Vec<Command>) {
+    for board in &store.live.boards {
+        let target = Page::Board(Some(board.id.clone()));
+        if *page != target {
+            commands.push(Command::new(
+                format!("Go to board {}", board.label()),
+                Navigate { page: target },
+            ));
+        }
+    }
+    for board in &store.live.boards {
+        commands.push(Command::new(
+            format!("Open monitor on {}", board.label()),
+            OpenMonitor {
+                board: board.id.clone(),
+            },
+        ));
+    }
+    for board in &store.live.boards {
+        if !store.board_tasks.contains_key(&board.id) {
+            let label = board.label();
+            commands.push(Command::new(
+                format!("Reset {label}"),
+                ResetBoard {
+                    board: board.id.clone(),
+                },
+            ));
+            commands.push(Command::new(
+                format!("Erase flash on {label}…"),
+                ConfirmErase {
+                    board: board.id.clone(),
+                },
+            ));
+        }
+    }
 }
 
 pub struct CommandPalette {

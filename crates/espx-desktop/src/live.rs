@@ -1,23 +1,34 @@
 use espx_core::audit::{self, Entry};
-use espx_core::board;
+use espx_core::board::{self, BoardId};
 use espx_core::boards;
+use espx_core::boot::BootReason;
 use espx_core::cargo::Project;
 use espx_core::config::{self, AgentPolicy, Names, ProjectConfig};
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{Port, Usb};
+use espx_core::event::Event;
+use espx_core::hub::Hub;
 use espx_core::setup::Progress;
 use espx_core::Error;
 use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Boot {
+    pub reason: BootReason,
+    pub at: u64,
+}
 
 pub struct Board {
     pub id: String,
     pub port: Port,
     pub name: Option<String>,
     pub model: Option<&'static str>,
+    pub holder: Option<String>,
+    pub boot: Option<Boot>,
 }
 
 impl Board {
-    fn of(port: Port, names: &Names) -> Board {
+    fn of(port: Port, names: &Names, hub: &Hub) -> Board {
         let id = config::board_id(&port);
         let model = port
             .board_id
@@ -25,8 +36,18 @@ impl Board {
             .and_then(|known| boards::find(known).ok())
             .or_else(|| port.usb.as_ref().and_then(boards::identify))
             .map(|known| known.name);
+        let key = BoardId(id.clone());
+        let boot = hub.last_boot(&key).and_then(|item| match item.event {
+            Event::Boot { reason, .. } => Some(Boot {
+                reason,
+                at: item.ts,
+            }),
+            _ => None,
+        });
         Board {
             name: names.name_of(&id).map(str::to_string),
+            holder: hub.holder(&key),
+            boot,
             id,
             port,
             model,
@@ -64,7 +85,7 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn read(all: bool) -> Live {
+    pub fn read(all: bool, hub: &Hub) -> Live {
         let mut problems = Vec::new();
         let names = Names::load().unwrap_or_else(|error| {
             problems.push(error.to_string());
@@ -76,7 +97,7 @@ impl Live {
                 Vec::new()
             })
             .into_iter()
-            .map(|port| Board::of(port, &names))
+            .map(|port| Board::of(port, &names, hub))
             .collect();
         let activity = audit::read(Some(50)).unwrap_or_else(|error| {
             problems.push(error.to_string());
@@ -189,6 +210,11 @@ impl Opened {
             .chip
             .map_or_else(|| "unknown chip".to_string(), |chip| chip.id.to_string())
     }
+}
+
+pub fn uptime(ms: u64) -> String {
+    let seconds = ms / 1000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 pub fn ago(ts: u64, now: u64) -> String {
