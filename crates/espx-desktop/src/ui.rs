@@ -1,4 +1,5 @@
 mod button;
+mod checklist;
 mod form;
 mod icon;
 mod input;
@@ -14,6 +15,7 @@ mod toggle;
 pub use button::{
     Button, ButtonLike, ButtonSize, ButtonStyle, CopyField, IconButton, SegmentedControl,
 };
+pub use checklist::{Checklist, ChecklistItem, StepState};
 pub use form::FormField;
 pub use icon::{Assets, Icon, IconName, IconSize, Indicator};
 pub use input::{bind_keys as bind_input_keys, InputEvent, InputField, TextInput};

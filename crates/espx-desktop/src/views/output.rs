@@ -186,13 +186,15 @@ fn line(
                     .color(color),
             ),
         )
-        .child(div().flex_1().min_w_0().child(text.to_string()))
+        .child(div().w_full().min_w_0().child(text.to_string()))
         .when_some(location, |row, location| {
             row.child(
-                Label::new(location.to_string())
-                    .mono()
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
+                div().flex_none().child(
+                    Label::new(location.to_string())
+                        .mono()
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                ),
             )
         })
         .into_any_element()
@@ -307,7 +309,7 @@ pub fn problem(index: usize, problem: &Problem) -> AnyElement {
         .child(div().pt(px(1.)).child(tag))
         .child(
             v_flex()
-                .flex_1()
+                .w_full()
                 .min_w_0()
                 .child(Label::new(message))
                 .when_some(place, |column, place| {

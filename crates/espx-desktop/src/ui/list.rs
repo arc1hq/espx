@@ -113,7 +113,7 @@ impl RenderOnce for ListItem {
             })
             .child(
                 v_flex()
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .child(
                         h_flex()
@@ -169,7 +169,7 @@ impl RenderOnce for Details {
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .w_full()
                             .min_w_0()
                             .child(Label::new(value).mono().size(LabelSize::Small)),
                     )
@@ -242,7 +242,7 @@ impl RenderOnce for SettingRow {
             .gap(Spacing::XXLarge.px())
             .child(
                 v_flex()
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .gap(px(2.))
                     .child(Label::new(self.title))

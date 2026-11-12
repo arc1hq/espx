@@ -196,6 +196,10 @@ crates/espx-desktop/
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
                    Button (icon, key hint), IconButton (optionally focus-tracked), CopyField,
                    SegmentedControl
+      checklist.rs Checklist (title, "N of M", a ProgressBar, end slot) and ChecklistItem
+                   (StepState Done, Busy, Waiting or Todo; numbered by position; the first
+                   unfinished one is current and highlighted; done ones collapse to one
+                   muted line; actions sit under the description)
       toggle.rs    Switch: an on/off toggle, a tab stop that Space or Enter flips; SwitchField
                    (a switch with a title and description that toggle it too)
       menu.rs      the menu behind Select and DropdownMenu: MenuState (open, highlighted
@@ -265,7 +269,8 @@ crates/espx-desktop/
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
                    scrolled stream; reuse keeps one per console), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
-      home.rs      HomePage: the get-started guide, the project cards (last run state, a menu
+      home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
+                   project, agent), the project cards (last run state, a menu
                    to reveal or close the project) and the New project and Open folder cards
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
       board.rs     BoardView (an entity per board: Overview and Monitor tabs, the inline rename
@@ -1265,7 +1270,7 @@ outlined or subtle; `ButtonSize` large, default or compact), `List` and
 `ListItem`, `Details`, `Card`, `Banner` with a `Severity` (pages) and
 `Callout` (dialogs, no outer margin), `EmptyState`, `CopyField`,
 `Indicator`, `FormField`, `SwitchField`, `Select` and `DropdownMenu` (one
-menu implementation in `ui/menu.rs`), `Modal`. Components are builders: `new` takes what is
+menu implementation in `ui/menu.rs`), `Modal`, `Checklist`. Components are builders: `new` takes what is
 required, `#[must_use]` methods set the rest, shared behaviour comes from
 the `Clickable`, `Disableable` and `Toggleable` traits, and several
 booleans become an enum (`ButtonWidth`, `LabelFont`). Text and icon colours
@@ -1291,7 +1296,15 @@ groups clip instead of pushing the fixed icon buttons out of the window.
 A flex item's automatic minimum width is its content's, so any container
 that may hold non-wrapping text (`Label::truncate`, `CopyField`, a path)
 is `min_w_0`, and so is `ui::Page`; without it one long line widens the
-whole page past the window instead of truncating.
+whole page past the window instead of truncating. A column of text that
+may wrap beside a control (`ListItem`, `SettingRow`, `Banner`, `Callout`,
+`SwitchField`, `ChecklistItem`) is `w_full().min_w_0()` with the control
+in a `flex_none` sibling, the way Zed's settings rows are built, never
+`flex_1()`: with a zero flex basis the text is wrapped against a width
+measured before the row is laid out, and its lines run under the control.
+The Home guide keeps its descriptions short for the same reason
+(`Toolchain::missing_summary`: "Missing 2 RISC-V targets"); the full list
+is on the Toolchain page.
 
 **Text input.** `ui::TextInput` is the one text field. It implements
 `EntityInputHandler` and paints its line through `TextLine`, so IME

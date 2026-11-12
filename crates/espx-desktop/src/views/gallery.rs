@@ -9,8 +9,8 @@ use crate::ui::{
     Tag, Toast,
 };
 use crate::ui::{
-    Callout, DropdownMenu, FormField, InputEvent, InputField, MenuEntry, Modal, ModalSize,
-    SwitchField, TextInput,
+    Callout, Checklist, ChecklistItem, DropdownMenu, FormField, InputEvent, InputField, MenuEntry,
+    Modal, ModalSize, StepState, SwitchField, TextInput,
 };
 use espx_core::chips::{Chip, CHIPS};
 use gpui::{Entity, Hsla, Subscription};
@@ -626,6 +626,34 @@ fn list_sample() -> List {
         )
 }
 
+fn checklist_sample() -> Checklist {
+    Checklist::new("Get started")
+        .description("Done steps collapse; the first unfinished one is current.")
+        .end_slot(
+            Button::new("checklist-hide", "Hide")
+                .style(ButtonStyle::Subtle)
+                .size(ButtonSize::Compact)
+                .on_click(|_, _, _| {}),
+        )
+        .item(ChecklistItem::new("Done", StepState::Done).description("A muted, truncated line."))
+        .item(
+            ChecklistItem::new("Current", StepState::Todo)
+                .description("Highlighted, with an accent marker and its actions below.")
+                .action(
+                    Button::new("checklist-primary", "Primary")
+                        .style(ButtonStyle::Filled)
+                        .on_click(|_, _, _| {}),
+                )
+                .action(Button::new("checklist-secondary", "Secondary").on_click(|_, _, _| {})),
+        )
+        .item(ChecklistItem::new("Busy", StepState::Busy).description("Running in the background."))
+        .item(
+            ChecklistItem::new("Waiting", StepState::Waiting)
+                .description("Waits on something outside the app, such as a board."),
+        )
+        .item(ChecklistItem::new("Todo", StepState::Todo).description("Not started."))
+}
+
 fn banners() -> Div {
     v_flex()
         .child(Banner::new(
@@ -738,6 +766,8 @@ impl Render for GalleryView {
                     .child(Indicator::dot(Color::Error))
                     .child(Indicator::idle()),
             )
+            .child(Section::new("Checklist").description("Checklist and ChecklistItem: numbered steps with a progress bar."))
+            .child(checklist_sample())
             .child(Section::new("Banners"))
             .child(banners())
             .child(Section::new("Callouts").description("Callout: a bordered note without outer margins, for dialogs and panels."))

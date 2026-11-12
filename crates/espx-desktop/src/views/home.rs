@@ -5,8 +5,9 @@ use crate::settings;
 use crate::store::Store;
 use crate::ui::prelude::*;
 use crate::ui::{
-    Banner, Button, ButtonSize, ButtonStyle, Card, DropdownMenu, Headline, HeadlineSize, Icon,
-    IconName, IconSize, Indicator, Label, LabelSize, MenuEntry, Page as PageLayout, Section,
+    Banner, Button, ButtonSize, ButtonStyle, Card, Checklist, ChecklistItem, DropdownMenu,
+    Headline, Icon, IconName, IconSize, Indicator, Label, LabelSize, MenuEntry, Page as PageLayout,
+    Section, StepState,
 };
 use gpui::Entity;
 
@@ -21,260 +22,126 @@ impl HomePage {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Step {
-    Done,
-    Busy,
-    Waiting,
-    Todo,
-}
-
-struct GuideRow {
-    step: Step,
-    title: SharedString,
-    detail: SharedString,
-    actions: Vec<AnyElement>,
-}
-
-impl GuideRow {
-    fn new(
-        step: Step,
-        title: impl Into<SharedString>,
-        detail: impl Into<SharedString>,
-    ) -> GuideRow {
-        GuideRow {
-            step,
-            title: title.into(),
-            detail: detail.into(),
-            actions: Vec::new(),
-        }
-    }
-
-    fn action(mut self, action: impl IntoElement) -> GuideRow {
-        self.actions.push(action.into_any_element());
-        self
-    }
-
-    fn render(self, cx: &App) -> Div {
-        let colors = cx.theme().colors();
-        let ring = || {
-            div()
-                .size(px(14.))
-                .flex_none()
-                .rounded_full()
-                .border(px(1.5))
-        };
-        let marker = match self.step {
-            Step::Done => h_flex()
-                .size(px(14.))
-                .flex_none()
-                .justify_center()
-                .rounded_full()
-                .bg(cx.theme().status().success)
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(IconSize::XSmall)
-                        .color(Color::Inverse),
-                ),
-            Step::Busy => ring().border_color(colors.text),
-            Step::Waiting => ring().border_dashed().border_color(colors.text_placeholder),
-            Step::Todo => ring().border_color(colors.border_strong),
-        };
-        h_flex()
-            .gap(Spacing::Large.px())
-            .px(Spacing::Large.px())
-            .py(Spacing::Medium.px())
-            .border_t_1()
-            .border_color(colors.border)
-            .child(marker)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Label::new(self.title).weight(FontWeight::MEDIUM).color(
-                        if matches!(self.step, Step::Done) {
-                            Color::Muted
-                        } else {
-                            Color::Default
-                        },
-                    ))
-                    .child(
-                        Label::new(self.detail)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-            )
-            .child(h_flex().flex_none().gap(px(6.)).children(self.actions))
-    }
-}
-
-fn toolchain_row(store: &Store, handle: &Entity<Store>) -> GuideRow {
+fn toolchain_step(store: &Store, handle: &Entity<Store>) -> ChecklistItem {
     match (&store.setup, &store.toolchain) {
-        (Setup::Running(step), _) => GuideRow::new(
-            Step::Busy,
-            "Installing the toolchain",
-            format!("{step}. This runs in the background, keep going."),
-        ),
-        (Setup::Failed(error), _) => {
-            GuideRow::new(Step::Todo, "Toolchain setup failed", error.clone()).action(
+        (Setup::Running(step), _) => {
+            ChecklistItem::new("Installing the toolchain", StepState::Busy)
+                .description(format!("{step}. This runs in the background, keep going."))
+        }
+        (Setup::Failed(error), _) => ChecklistItem::new("Toolchain setup failed", StepState::Todo)
+            .description(error.clone())
+            .action(
                 Button::new("retry-setup", "Try again")
                     .style(ButtonStyle::Filled)
                     .on_click(on_store(handle, Store::install)),
             )
+            .action(Button::new("setup-details", "Details").on_click(navigate(Page::Toolchain))),
+        (Setup::Idle, None) if store.checking_toolchain() => {
+            ChecklistItem::new("Checking the toolchain", StepState::Busy)
+                .description("Looking for rustup, cargo and the pinned espflash tools.")
         }
-        (Setup::Idle, None) if store.checking_toolchain() => GuideRow::new(
-            Step::Busy,
-            "Checking the toolchain",
-            "Looking for rustup, cargo and the pinned espflash tools.",
-        ),
-        (Setup::Idle, None) => GuideRow::new(
-            Step::Todo,
-            "Check the toolchain",
-            "espx looks for rustup, cargo and the pinned espflash tools.",
-        )
-        .action(
-            Button::new("check-now", "Check now")
-                .style(ButtonStyle::Filled)
-                .on_click(on_store(handle, Store::check_toolchain)),
-        ),
-        (Setup::Idle, Some(toolchain)) if toolchain.ready() => GuideRow::new(
-            Step::Done,
-            "Toolchain installed",
-            "Pinned espflash, cargo-espflash and esp-generate in ~/.espx.",
-        ),
-        (Setup::Idle, Some(toolchain)) if !toolchain.has_rustup() => GuideRow::new(
-            Step::Todo,
-            "Install Rust",
-            "espx needs rustup. Install it, then check again.",
-        )
-        .action(
-            Button::new("check-again", "Check again")
-                .on_click(on_store(handle, Store::check_toolchain)),
-        )
-        .action(
-            Button::new("rustup", "Open rustup.rs")
-                .style(ButtonStyle::Filled)
-                .on_click(|_, _, cx| cx.open_url("https://rustup.rs")),
-        ),
-        (Setup::Idle, Some(toolchain)) => GuideRow::new(
-            Step::Todo,
-            "Install the toolchain",
-            format!(
-                "Missing {}. espx installs pinned versions into ~/.espx.",
-                toolchain
-                    .missing()
-                    .iter()
-                    .map(|check| check.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+        (Setup::Idle, None) => ChecklistItem::new("Check the toolchain", StepState::Todo)
+            .description("espx looks for rustup, cargo and the pinned espflash tools.")
+            .action(
+                Button::new("check-now", "Check now")
+                    .style(ButtonStyle::Filled)
+                    .on_click(on_store(handle, Store::check_toolchain)),
             ),
-        )
-        .action(
-            Button::new("install", "Install")
-                .style(ButtonStyle::Filled)
-                .on_click(on_store(handle, Store::install)),
-        ),
+        (Setup::Idle, Some(toolchain)) if toolchain.ready() => {
+            ChecklistItem::new("Toolchain installed", StepState::Done)
+                .description("Pinned tools in ~/.espx")
+        }
+        (Setup::Idle, Some(toolchain)) if !toolchain.has_rustup() => {
+            ChecklistItem::new("Install Rust", StepState::Todo)
+                .description("espx needs rustup. Install it, then check again.")
+                .action(
+                    Button::new("rustup", "Open rustup.rs")
+                        .style(ButtonStyle::Filled)
+                        .on_click(|_, _, cx| cx.open_url("https://rustup.rs")),
+                )
+                .action(
+                    Button::new("check-again", "Check again")
+                        .on_click(on_store(handle, Store::check_toolchain)),
+                )
+        }
+        (Setup::Idle, Some(toolchain)) => {
+            ChecklistItem::new("Install the toolchain", StepState::Todo)
+                .description(format!(
+                    "{}. espx installs pinned versions into ~/.espx.",
+                    toolchain.missing_summary()
+                ))
+                .action(
+                    Button::new("install", "Install")
+                        .style(ButtonStyle::Filled)
+                        .on_click(on_store(handle, Store::install)),
+                )
+                .action(
+                    Button::new("toolchain-details", "Details").on_click(navigate(Page::Toolchain)),
+                )
+        }
     }
 }
 
-fn guide_rows(store: &Store, handle: &Entity<Store>) -> Vec<GuideRow> {
-    let board = match store.live.boards.first() {
-        Some(board) => GuideRow::new(
-            Step::Done,
-            format!("{} connected", board.label()),
-            format!("{} on {}", board.interface(), board.port.path),
-        ),
-        None => GuideRow::new(
-            Step::Waiting,
-            "Plug in a board",
-            "Connect any ESP32 dev board over USB. espx picks it up on its own.",
-        ),
-    };
-    let project = match store.projects.first() {
-        Some(opened) => GuideRow::new(
-            Step::Done,
-            "Project open",
-            format!("{} is in your sidebar.", opened.project.name),
-        ),
-        None => GuideRow::new(
-            Step::Todo,
-            "Create or open a project",
-            "Start one from esp-generate's template, or open a folder that has a Cargo.toml.",
-        )
-        .action(
-            Button::new("guide-open", "Open folder")
-                .icon(IconName::Folder)
-                .on_click(dispatch(OpenFolder)),
-        )
-        .action(
-            Button::new("guide-new", "New project")
-                .style(ButtonStyle::Filled)
-                .icon(IconName::Plus)
-                .on_click(dispatch(NewProject)),
-        ),
-    };
-    let agent = match store.live.activity.last() {
-        Some(entry) => GuideRow::new(
-            Step::Done,
-            "Agent connected",
-            format!(
-                "Last call: {} ran {} {}.",
-                entry.client,
-                entry.tool,
-                live::ago(entry.ts, store.now)
-            ),
-        ),
-        None => GuideRow::new(
-            Step::Todo,
-            "Connect an AI agent",
-            "Optional. Lets Claude Code, Cursor or Codex build, flash and read logs.",
-        )
-        .action(Button::new("guide-agents", "Connect").on_click(navigate(Page::Agents))),
-    };
-    vec![toolchain_row(store, handle), board, project, agent]
+fn board_step(store: &Store) -> ChecklistItem {
+    match store.live.boards.first() {
+        Some(board) => ChecklistItem::new(format!("{} connected", board.label()), StepState::Done)
+            .description(format!("{} on {}", board.interface(), board.port.path)),
+        None => ChecklistItem::new("Plug in a board", StepState::Waiting)
+            .description("Connect an ESP32 dev board over USB. espx picks it up on its own."),
+    }
 }
 
-fn guide_header(
-    done: [bool; 4],
-    hide: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let colors = cx.theme().colors();
-    h_flex()
-        .justify_between()
-        .px(Spacing::Large.px())
-        .py(Spacing::Medium.px())
-        .gap(Spacing::Large.px())
-        .bg(colors.surface_subtle)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(Headline::new("Get started").size(HeadlineSize::Small))
-                .child(
-                    Label::new("Do these in any order. Nothing here is required to explore.")
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder),
-                )
-                .child(
-                    h_flex()
-                        .mt(Spacing::Small.px())
-                        .gap(px(3.))
-                        .children(done.map(|finished| {
-                            div().w(px(18.)).h(px(3.)).rounded(px(2.)).bg(if finished {
-                                colors.text
-                            } else {
-                                colors.border_strong
-                            })
-                        })),
-                ),
-        )
-        .child(
+fn project_step(store: &Store) -> ChecklistItem {
+    match store.projects.first() {
+        Some(opened) => ChecklistItem::new("Project open", StepState::Done)
+            .description(opened.project.name.clone()),
+        None => ChecklistItem::new("Create or open a project", StepState::Todo)
+            .description("Start from esp-generate's template, or open a folder with a Cargo.toml.")
+            .action(
+                Button::new("guide-new", "New project")
+                    .style(ButtonStyle::Filled)
+                    .icon(IconName::Plus)
+                    .on_click(dispatch(NewProject)),
+            )
+            .action(
+                Button::new("guide-open", "Open folder")
+                    .icon(IconName::Folder)
+                    .on_click(dispatch(OpenFolder)),
+            ),
+    }
+}
+
+fn agent_step(store: &Store) -> ChecklistItem {
+    match store.live.activity.last() {
+        Some(entry) => ChecklistItem::new("Agent connected", StepState::Done).description(format!(
+            "{} ran {} {}",
+            entry.client,
+            entry.tool,
+            live::ago(entry.ts, store.now)
+        )),
+        None => ChecklistItem::new("Connect an AI agent", StepState::Todo)
+            .description("Optional. Lets Claude Code, Cursor or Codex build, flash and read logs.")
+            .action(Button::new("guide-agents", "Connect").on_click(navigate(Page::Agents))),
+    }
+}
+
+fn guide(store: &Store, handle: &Entity<Store>) -> Checklist {
+    Checklist::new("Get started")
+        .description("A few steps to your first flash. Do them in any order.")
+        .end_slot(
             Button::new("hide-guide", "Hide")
                 .style(ButtonStyle::Subtle)
                 .size(ButtonSize::Compact)
-                .on_click(hide),
+                .on_click(|_, _, cx| {
+                    settings::update(cx, |settings| settings.layout.get_started = false);
+                }),
         )
+        .items([
+            toolchain_step(store, handle),
+            board_step(store),
+            project_step(store),
+            agent_step(store),
+        ])
 }
 
 fn run_state(session: &RunSession, now: u64) -> (AnyElement, String) {
@@ -414,14 +281,11 @@ impl RenderOnce for HomePage {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = self.store.clone();
         let store = self.store.read(cx);
-        let done = [
-            store.toolchain.as_ref().is_some_and(Toolchain::ready),
-            !store.live.boards.is_empty(),
-            !store.projects.is_empty(),
-            !store.live.activity.is_empty(),
-        ];
-        let show_guide = cx.settings().layout.get_started && !done.iter().all(|finished| *finished);
-        let border = cx.theme().colors().border;
+        let finished = store.toolchain.as_ref().is_some_and(Toolchain::ready)
+            && !store.live.boards.is_empty()
+            && !store.projects.is_empty()
+            && !store.live.activity.is_empty();
+        let show_guide = cx.settings().layout.get_started && !finished;
         PageLayout::new()
             .child(Headline::new(if store.projects.is_empty() {
                 "Welcome to espx"
@@ -452,28 +316,7 @@ impl RenderOnce for HomePage {
                     .map(|problem| Banner::new(Severity::Warning, problem.clone())),
             )
             .when(show_guide, |page| {
-                page.child(
-                    v_flex()
-                        .mt(Spacing::XLarge.px())
-                        .border_1()
-                        .border_color(border)
-                        .rounded(px(8.))
-                        .overflow_hidden()
-                        .child(guide_header(
-                            done,
-                            |_, _, cx| {
-                                settings::update(cx, |settings| {
-                                    settings.layout.get_started = false;
-                                });
-                            },
-                            cx,
-                        ))
-                        .children(
-                            guide_rows(store, &handle)
-                                .into_iter()
-                                .map(|row| row.render(cx)),
-                        ),
-                )
+                page.child(div().mt(Spacing::XLarge.px()).child(guide(store, &handle)))
             })
             .child(Section::new("Projects"))
             .child(

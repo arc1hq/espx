@@ -189,7 +189,7 @@ impl RenderOnce for Banner {
                     .color(self.severity.color()),
             )
             .child(
-                div().flex_1().min_w_0().child(
+                div().w_full().min_w_0().child(
                     Label::new(self.message)
                         .size(LabelSize::Small)
                         .color(Color::Muted),
@@ -540,7 +540,7 @@ impl RenderOnce for StatusStrip {
                     .children(self.leading)
                     .child(
                         h_flex()
-                            .flex_1()
+                            .w_full()
                             .min_w_0()
                             .gap(px(8.))
                             .child(Label::new(self.message).truncate())

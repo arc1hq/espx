@@ -3,6 +3,7 @@ use espx_core::board::{self, BoardId};
 use espx_core::boards;
 use espx_core::boot::BootReason;
 use espx_core::cargo::Project;
+use espx_core::chips;
 use espx_core::config::{self, AgentPolicy, Names, ProjectConfig};
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{Port, Usb};
@@ -157,6 +158,52 @@ impl Toolchain {
             .iter()
             .any(|check| check.name == "rustup" && check.status != Status::Missing)
     }
+
+    pub fn missing_summary(&self) -> String {
+        missing_summary(
+            &self
+                .missing()
+                .iter()
+                .map(|check| check.name.as_str())
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
+fn is_target(name: &str) -> bool {
+    chips::CHIPS.iter().any(|chip| chip.rust_target == name)
+}
+
+fn short_target(target: &str) -> &str {
+    target.split_once('-').map_or(target, |(arch, _)| arch)
+}
+
+fn sentence(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn missing_summary(names: &[&str]) -> String {
+    let (targets, tools): (Vec<&str>, Vec<&str>) =
+        names.iter().copied().partition(|name| is_target(name));
+    let mut parts = match tools.as_slice() {
+        [] => Vec::new(),
+        [_, _, _, ..] => vec![format!("{} tools", tools.len())],
+        few => few.iter().map(ToString::to_string).collect(),
+    };
+    match targets.as_slice() {
+        [] => {}
+        [target] => parts.push(format!("the {} target", short_target(target))),
+        _ => parts.push(format!("{} RISC-V targets", targets.len())),
+    }
+    if parts.is_empty() {
+        "Nothing missing".to_string()
+    } else {
+        format!("Missing {}", sentence(&parts))
+    }
 }
 
 pub enum Setup {
@@ -236,5 +283,54 @@ pub fn ago(ts: u64, now: u64) -> String {
         60..3600 => format!("{} min ago", seconds / 60),
         3600..86400 => format!("{} h ago", seconds / 3600),
         _ => format!("{} d ago", seconds / 86400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_summary;
+
+    #[test]
+    fn targets_are_counted_and_shortened() {
+        assert_eq!(
+            missing_summary(&[
+                "riscv32imac-unknown-none-elf",
+                "riscv32imc-unknown-none-elf"
+            ]),
+            "Missing 2 RISC-V targets"
+        );
+        assert_eq!(
+            missing_summary(&["riscv32imac-unknown-none-elf"]),
+            "Missing the riscv32imac target"
+        );
+    }
+
+    #[test]
+    fn a_few_tools_are_named_and_many_are_counted() {
+        assert_eq!(missing_summary(&["espflash"]), "Missing espflash");
+        assert_eq!(
+            missing_summary(&["espflash", "riscv32imc-unknown-none-elf"]),
+            "Missing espflash and the riscv32imc target"
+        );
+        assert_eq!(
+            missing_summary(&[
+                "espflash",
+                "cargo-espflash",
+                "esp-generate",
+                "rust-src",
+                "riscv32imac-unknown-none-elf",
+                "riscv32imc-unknown-none-elf",
+            ]),
+            "Missing 4 tools and 2 RISC-V targets"
+        );
+        assert_eq!(
+            missing_summary(&["espflash", "rust-src"]),
+            "Missing espflash and rust-src"
+        );
+    }
+
+    #[test]
+    fn nothing_missing_says_so() {
+        assert_eq!(missing_summary(&[]), "Nothing missing");
     }
 }

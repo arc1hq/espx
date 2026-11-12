@@ -196,7 +196,7 @@ pub fn agents(store: &Store, cx: &App) -> Popover {
                     .gap(px(10.))
                     .child(
                         v_flex()
-                            .flex_1()
+                            .w_full()
                             .min_w_0()
                             .child(
                                 Label::new(format!("{} · {}", entry.client, entry.tool))
