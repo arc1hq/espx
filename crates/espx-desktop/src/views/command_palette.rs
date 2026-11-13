@@ -1,8 +1,8 @@
 use super::{
     BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
-    GoForward, InstallToolchain, Navigate, NewProject, OpenFolder, OpenMonitor, OpenSettings, Page,
-    Quit, ReadBoardInfo, ResetBoard, RunProject, ShowKeyBindings, StopProject, ToggleSidebar,
-    ToggleTheme, Travel,
+    GoForward, InstallToolchain, InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor,
+    OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunProject, ShowKeyBindings, StopProject,
+    ToggleSidebar, ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -100,6 +100,9 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
                 commands.push(Command::new("Install toolchain", InstallToolchain));
             } else if !toolchain.outdated().is_empty() {
                 commands.push(Command::new("Update toolchain", InstallToolchain));
+            }
+            if toolchain.has_rustup() && !toolchain.has_xtensa() {
+                commands.push(Command::new("Install Xtensa toolchain", InstallXtensa));
             }
         }
         (Setup::Running(_), _) | (Setup::Idle | Setup::Failed(_), None) => {}

@@ -5,6 +5,7 @@ use crate::session::{Mode, Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
 use espx_core::board::BoardId;
 use espx_core::cargo::Project;
+use espx_core::chips::{self, Arch};
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
 use espx_core::context::{self, Context as ProjectContext};
 use espx_core::doctor;
@@ -274,6 +275,19 @@ impl Store {
     }
 
     pub fn install(&mut self, cx: &mut Context<Store>) {
+        self.set_up(None, cx);
+    }
+
+    pub fn install_xtensa(&mut self, cx: &mut Context<Store>) {
+        let xtensa: Vec<&str> = chips::CHIPS
+            .iter()
+            .filter(|chip| chip.arch == Arch::Xtensa)
+            .map(|chip| chip.id)
+            .collect();
+        self.set_up(Some(xtensa.join(",")), cx);
+    }
+
+    fn set_up(&mut self, chips: Option<String>, cx: &mut Context<Store>) {
         if matches!(self.setup, Setup::Running(_)) {
             return;
         }
@@ -281,7 +295,7 @@ impl Store {
         cx.notify();
         let (steps, received) = mpsc::channel::<String>();
         let work = cx.background_executor().spawn(async move {
-            setup::run(None, false, &mut |progress| {
+            setup::run(chips.as_deref(), false, &mut |progress| {
                 steps.send(live::step(&progress)).ok();
             })
             .map_err(|error| error.to_string())

@@ -1293,7 +1293,14 @@ last poll (at most the last MiB on the first read, starting over when the
 file shrinks), so a long `agent.log` costs nothing per second. `doctor::checks()` runs at start and on "Check again"; "Install"
 runs `setup::run(None, false, ..)` on the background executor and sends
 each step's wording over an `mpsc` channel that a foreground task drains;
-the channel disconnecting is what ends that task. Every spawned task returns
+the channel disconnecting is what ends that task. "Install Xtensa
+toolchain" (the Toolchain page's On demand section and the palette, offered
+while doctor finds no `esp` toolchain) is the same run with the Xtensa chips
+of `chips::CHIPS` as the chip list, `espx setup --chip
+esp32,esp32s2,esp32s3`, so espup installs the fork and the export file. The
+shell line (`espx setup --shell`) is not offered: the app gives cargo the
+`export-esp.sh` environment itself (`env::get`), and editing a shell rc file
+is a terminal user's choice. Every spawned task returns
 `gpui::Result<()>` and uses `?` on `WeakEntity::update`, so a task stops
 when its entity is gone instead of discarding the error. Projects come from
 the native folder picker (`cargo::Project::open`) or the new project dialog,

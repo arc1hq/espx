@@ -7,21 +7,26 @@ your board.
 espx is one product on three surfaces: the `espx` command in your terminal,
 the espx desktop app, and espx.dev in the browser. They share one core. This
 repository holds that core, the terminal tool and the start of the desktop
-app (`cargo run -p espx-desktop`: create a project from esp-generate's
-template on Cmd-N, bound to an attached board if you like, or open one, and Run builds, flashes and shows the board's
-output and problems, with Build, Flash and Clean beside it on their own;
-each project's crates, its matching esp-hal examples and the agent context
-to copy;
-open projects come back at the next launch; plus the
-toolchain, attached boards with their pins, espflash's board info, reset,
-erase, an inline rename and a live
-serial monitor you can type into, AI agent clients connected or disconnected
-in one click, what each project's agents may do, and their calls as they
-happen with one-click Allow for a denied one, and a prompt when a flash
-needs you to press BOOT or replug the board, in light or dark mode, with a settings
-window on Cmd-, saved to `~/.espx/desktop.toml`); espx.dev
-comes later. espx started as [esparc](https://github.com/arc1hq/esparc)
-1.3.0.
+app; espx.dev comes later. espx started as
+[esparc](https://github.com/arc1hq/esparc) 1.3.0.
+
+The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
+
+- projects: create one from esp-generate's template on Cmd-N, bound to an
+  attached board if you like, or open one; open projects come back at the
+  next launch
+- Run builds, flashes and shows the board's output and problems, with Build,
+  Flash and Clean beside it on their own
+- each project's crates, its matching esp-hal examples and the agent context
+  to copy
+- the toolchain, installed in one click, Xtensa's too
+- attached boards with their pins, espflash's board info, reset, erase, an
+  inline rename and a live serial monitor you can type into
+- AI agent clients connected or disconnected in one click, what each
+  project's agents may do, and their calls as they happen, with one-click
+  Allow for a denied one
+- a prompt when a flash needs you to press BOOT or replug the board
+- a settings window on Cmd-, saved to `~/.espx/desktop.toml`
 
 espx never reimplements the toolchain. It downloads `espflash`,
 `cargo-espflash` and `esp-generate` into a directory it owns, and drives

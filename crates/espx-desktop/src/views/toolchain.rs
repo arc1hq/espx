@@ -120,9 +120,24 @@ impl RenderOnce for ToolchainPage {
                     .map(|(index, check)| check_item(index, check)),
             ),
         )
-        .child(Section::new("On demand").description(
-            "Only for ESP32, ESP32-S2 and ESP32-S3. `espx setup --chip esp32s3` installs them.",
-        ))
+        .child(
+            Section::new("On demand")
+                .description(
+                    "Only for ESP32, ESP32-S2 and ESP32-S3, like `espx setup --chip esp32,esp32s2,esp32s3`: espup installs Espressif's Rust fork, a large download.",
+                )
+                .when(
+                    !toolchain.has_xtensa()
+                        && toolchain.has_rustup()
+                        && !matches!(store.setup, Setup::Running(_)),
+                    |section| {
+                        section.end_slot(
+                            Button::new("install-xtensa", "Install Xtensa toolchain")
+                                .size(ButtonSize::Compact)
+                                .on_click(on_store(&handle, Store::install_xtensa)),
+                        )
+                    },
+                ),
+        )
         .child(
             List::new().children(
                 optional

@@ -387,7 +387,7 @@ impl NewProjectDialog {
             Callout::new(
                 Severity::Warning,
                 format!(
-                    "The {} is an Xtensa chip and needs Espressif's Rust fork, the `esp` toolchain. Install it with `espx setup --chip {}` first.",
+                    "The {} is an Xtensa chip and needs Espressif's Rust fork, the `esp` toolchain. Install it first: Install Xtensa toolchain on the Toolchain page, or `espx setup --chip {}`.",
                     self.chip.name, self.chip.id
                 ),
             )
