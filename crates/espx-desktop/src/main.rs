@@ -103,8 +103,12 @@ fn main() {
             views::bind_new_project_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
-            cx.on_action(|_: &OpenSettings, cx| report(settings_ui::open(cx)));
-            cx.on_action(|_: &ShowKeyBindings, cx| report(settings_ui::open_key_bindings(cx)));
+            cx.on_action(|_: &OpenSettings, cx| {
+                cx.defer(|cx| report(settings_ui::open(cx)));
+            });
+            cx.on_action(|_: &ShowKeyBindings, cx| {
+                cx.defer(|cx| report(settings_ui::open_key_bindings(cx)));
+            });
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
