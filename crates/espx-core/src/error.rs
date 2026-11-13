@@ -161,6 +161,9 @@ pub enum Error {
     #[error("espx.toml does not let an agent {action} board {board}. A person can run the command, or allow it in the project's espx.toml with [agent] boards = [\"{board}\"]{}.", if *action == "reset" { String::new() } else { format!(" and {action} = true") })]
     PolicyDenied { action: &'static str, board: String },
 
+    #[error("{path} sets the agent policy as an inline table or with dotted keys, which espx cannot change in place. Move it into an `[agent]` section, or edit the file by hand.")]
+    PolicyNotEditable { path: String },
+
     #[error("{path} {problem}. Fix or move it, then try again.")]
     ClientConfig { path: String, problem: String },
 
@@ -229,6 +232,7 @@ pub enum ErrorCode {
     BadBoardName,
     NameTaken,
     PolicyDenied,
+    PolicyNotEditable,
     ClientConfig,
     ClientNotFound,
     ClientCommandFailed,
@@ -293,6 +297,7 @@ impl Error {
             Error::BadBoardName(..) => ErrorCode::BadBoardName,
             Error::NameTaken { .. } => ErrorCode::NameTaken,
             Error::PolicyDenied { .. } => ErrorCode::PolicyDenied,
+            Error::PolicyNotEditable { .. } => ErrorCode::PolicyNotEditable,
             Error::ClientConfig { .. } => ErrorCode::ClientConfig,
             Error::ClientNotFound { .. } => ErrorCode::ClientNotFound,
             Error::ClientCommandFailed { .. } => ErrorCode::ClientCommandFailed,

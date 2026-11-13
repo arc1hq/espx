@@ -103,7 +103,8 @@ crates/espx-core/
     deps.rs        Cargo.lock reader for the esp-hal crate family
     examples.rs    version-matched esp-hal examples from the release tag
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/, resolve_dir
-    config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy
+    config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
+                   set_agent and edit_agent (the [agent] table rewritten in place)
     audit.rs       the agent audit log: Entry, Outcome, Call, record, read
     clients.rs     MCP clients (Claude Code, Codex, Cursor, VS Code, Claude Desktop): Machine
                    (where their files and programs are), State (installed, espx's entry),
@@ -838,6 +839,20 @@ defaults to true, `erase` to false; `reset` (`Action::Reset`) needs only the
 board to be listed. `check(action, board_id)` returns
 `Error::PolicyDenied { action, board }`, whose message says which keys to
 set. Every flash, erase and reset an agent asks for goes through it.
+
+`config::set_agent(project_dir, &AgentConfig)` is how an interface changes
+the policy. People write comments in `espx.toml` and serializing it through
+the `toml` crate would drop them, so `edit_agent` is a line editor instead:
+inside the `[agent]` section it replaces the `boards`, `flash` and `erase`
+lines in place (keeping their indent and a trailing comment; a multi-line
+`boards` array becomes one line, and `boards: None` removes the line so the
+`[board] id` default applies again), inserts the missing ones after the
+section's last line, and appends an `[agent]` section when there is none.
+Every other line is left as it was. The result must parse to exactly the
+wanted policy with the rest of the file unchanged; otherwise (an inline
+`agent = {..}` table, dotted keys, quoted keys) it is
+`Error::PolicyNotEditable` and nothing is written. The file is staged as
+`espx.toml.new` and renamed.
 
 **The MCP server.** `espx mcp` is `espx_mcp::run()`: rmcp (the official
 Rust SDK) over stdio on a multi-threaded tokio runtime, the only place tokio

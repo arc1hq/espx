@@ -1581,6 +1581,7 @@
         "bad_board_name",
         "name_taken",
         "policy_denied",
+        "policy_not_editable",
         "client_config",
         "client_not_found",
         "client_command_failed",

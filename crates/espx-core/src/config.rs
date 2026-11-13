@@ -388,6 +388,216 @@ impl AgentPolicy {
     }
 }
 
+const AGENT_KEYS: [&str; 3] = ["boards", "flash", "erase"];
+
+pub fn set_agent(project_dir: &Path, agent: &AgentConfig) -> Result<ProjectConfig, Error> {
+    let path = ProjectConfig::path(project_dir);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(Error::Config {
+                path: path.display().to_string(),
+                message: e.to_string(),
+            })
+        }
+    };
+    let (edited, config) = edit_agent(&text, &path, agent)?;
+    let failed = |source| Error::WriteFailed {
+        path: path.display().to_string(),
+        source,
+    };
+    let staged = path.with_extension("toml.new");
+    std::fs::write(&staged, edited).map_err(failed)?;
+    std::fs::rename(&staged, &path).map_err(failed)?;
+    Ok(config)
+}
+
+pub fn edit_agent(
+    text: &str,
+    path: &Path,
+    agent: &AgentConfig,
+) -> Result<(String, ProjectConfig), Error> {
+    let before = ProjectConfig::parse(text, path)?;
+    let edited = with_agent(text, agent);
+    let not_editable = || Error::PolicyNotEditable {
+        path: path.display().to_string(),
+    };
+    let after = ProjectConfig::parse(&edited, path).map_err(|_| not_editable())?;
+    let wanted = ProjectConfig {
+        agent: Some(agent.clone()),
+        ..before
+    };
+    if after == wanted {
+        Ok((edited, after))
+    } else {
+        Err(not_editable())
+    }
+}
+
+fn agent_value(agent: &AgentConfig, key: &str) -> Option<String> {
+    match key {
+        "boards" => agent.boards.as_ref().map(|boards| {
+            toml::Value::Array(boards.iter().cloned().map(toml::Value::String).collect())
+                .to_string()
+        }),
+        "flash" => Some(agent.flash.to_string()),
+        "erase" => Some(agent.erase.to_string()),
+        _ => None,
+    }
+}
+
+fn with_agent(text: &str, agent: &AgentConfig) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(header) = lines.iter().position(|line| is_table_header(line, "agent")) else {
+        let mut out = text.trim_end().to_string();
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str("[agent]\n");
+        for key in AGENT_KEYS {
+            if let Some(value) = agent_value(agent, key) {
+                out.push_str(key);
+                out.push_str(" = ");
+                out.push_str(&value);
+                out.push('\n');
+            }
+        }
+        return out;
+    };
+    let end = lines[header + 1..]
+        .iter()
+        .position(|line| line.trim_start().starts_with('['))
+        .map_or(lines.len(), |offset| header + 1 + offset);
+    let mut out: Vec<String> = lines[..=header].iter().map(ToString::to_string).collect();
+    let mut written = Vec::new();
+    let mut insert_at = out.len();
+    let mut index = header + 1;
+    while index < end {
+        let line = lines[index];
+        if let Some(key) = key_of(line).filter(|key| AGENT_KEYS.contains(key)) {
+            let span = value_lines(&lines[index..end]);
+            if let Some(value) = agent_value(agent, key) {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                let comment = if span == 1 {
+                    trailing_comment(line).map_or(String::new(), |comment| format!(" {comment}"))
+                } else {
+                    String::new()
+                };
+                out.push(format!("{indent}{key} = {value}{comment}"));
+                insert_at = out.len();
+            }
+            written.push(key);
+            index += span;
+        } else {
+            out.push(line.to_string());
+            if !line.trim().is_empty() {
+                insert_at = out.len();
+            }
+            index += 1;
+        }
+    }
+    let missing: Vec<String> = AGENT_KEYS
+        .into_iter()
+        .filter(|key| !written.contains(key))
+        .filter_map(|key| agent_value(agent, key).map(|value| format!("{key} = {value}")))
+        .collect();
+    out.splice(insert_at..insert_at, missing);
+    out.extend(lines[end..].iter().map(ToString::to_string));
+    let mut joined = out.join("\n");
+    joined.push('\n');
+    joined
+}
+
+fn is_table_header(line: &str, name: &str) -> bool {
+    let line = line.trim();
+    let Some(inner) = line
+        .strip_prefix('[')
+        .filter(|inner| !inner.starts_with('['))
+    else {
+        return false;
+    };
+    let Some(close) = inner.find(']') else {
+        return false;
+    };
+    let rest = inner[close + 1..].trim_start();
+    inner[..close].trim() == name && (rest.is_empty() || rest.starts_with('#'))
+}
+
+fn key_of(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let length = line
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(line.len());
+    let (key, rest) = line.split_at(length);
+    (!key.is_empty() && rest.trim_start().starts_with('=')).then_some(key)
+}
+
+fn value_lines(lines: &[&str]) -> usize {
+    let mut depth = 0usize;
+    for (index, line) in lines.iter().enumerate() {
+        let value = if index == 0 {
+            line.split_once('=').map_or("", |(_, value)| value)
+        } else {
+            line
+        };
+        for (_, c) in code_chars(value) {
+            match c {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if depth == 0 {
+            return index + 1;
+        }
+    }
+    lines.len().max(1)
+}
+
+fn trailing_comment(line: &str) -> Option<&str> {
+    let (_, value) = line.split_once('=')?;
+    let start = line.len() - value.len();
+    let mut chars = code_chars(value);
+    chars
+        .find(|(_, c)| *c == '#')
+        .map(|(offset, _)| &line[start + offset..])
+}
+
+fn code_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut comment = false;
+    text.char_indices().filter(move |(_, c)| {
+        if comment {
+            return false;
+        }
+        match quote {
+            Some(open) => {
+                if escaped {
+                    escaped = false;
+                } else if *c == '\\' && open == '"' {
+                    escaped = true;
+                } else if *c == open {
+                    quote = None;
+                }
+                false
+            }
+            None => match c {
+                '"' | '\'' => {
+                    quote = Some(*c);
+                    false
+                }
+                '#' => {
+                    comment = true;
+                    true
+                }
+                _ => true,
+            },
+        }
+    })
+}
+
 fn read<T: DeserializeOwned + Default>(path: &Path) -> Result<T, Error> {
     match std::fs::read_to_string(path) {
         Ok(text) => parse(&text, path),
@@ -483,6 +693,69 @@ mod tests {
     fn a_missing_file_is_the_defaults() {
         let dir = std::env::temp_dir().join(format!("espx-config-{}", std::process::id()));
         assert_eq!(ProjectConfig::load(&dir).unwrap(), ProjectConfig::default());
+    }
+
+    fn policy(boards: Option<&[&str]>, flash: bool, erase: bool) -> AgentConfig {
+        AgentConfig {
+            boards: boards.map(|boards| boards.iter().map(ToString::to_string).collect()),
+            erase,
+            flash,
+        }
+    }
+
+    fn edited(text: &str, agent: &AgentConfig) -> String {
+        edit_agent(text, Path::new("espx.toml"), agent).unwrap().0
+    }
+
+    #[test]
+    fn an_agent_section_is_added_after_the_rest() {
+        let text = "# bound by espx new\n[board]\nid = \"58:8C:81:53:AD:2C\" # the C6\n";
+        assert_eq!(
+            edited(text, &policy(Some(&["bench"]), true, false)),
+            "# bound by espx new\n[board]\nid = \"58:8C:81:53:AD:2C\" # the C6\n\n[agent]\nboards = [\"bench\"]\nflash = true\nerase = false\n"
+        );
+        assert_eq!(
+            edited("", &policy(None, false, true)),
+            "[agent]\nflash = false\nerase = true\n"
+        );
+    }
+
+    #[test]
+    fn agent_keys_are_replaced_in_place_and_comments_kept() {
+        let text = "[agent] # who may touch the board\n# the bench board only\nboards = [\n  \"bench\", # left\n  \"desk\",\n]\n  flash = true   # builds are fine\n\n[board]\nid = \"bench\"\n";
+        assert_eq!(
+            edited(text, &policy(Some(&["desk"]), false, true)),
+            "[agent] # who may touch the board\n# the bench board only\nboards = [\"desk\"]\n  flash = false # builds are fine\nerase = true\n\n[board]\nid = \"bench\"\n"
+        );
+    }
+
+    #[test]
+    fn no_board_list_removes_the_line_so_the_binding_applies() {
+        let text = "[agent]\nboards = [\"bench\"]\nerase = true\n";
+        assert_eq!(
+            edited(text, &policy(None, true, false)),
+            "[agent]\nerase = false\nflash = true\n"
+        );
+    }
+
+    #[test]
+    fn an_inline_agent_table_is_not_edited() {
+        let text = "agent = { flash = false }\n";
+        let error = edit_agent(text, Path::new("espx.toml"), &policy(None, true, false));
+        assert!(matches!(error, Err(Error::PolicyNotEditable { .. })));
+    }
+
+    #[test]
+    fn a_hash_inside_a_string_is_not_a_comment() {
+        assert_eq!(
+            trailing_comment("boards = [\"a#b\"] # note"),
+            Some("# note")
+        );
+        assert_eq!(trailing_comment("boards = [\"a#b\"]"), None);
+        assert_eq!(
+            value_lines(&["boards = [\"]\", # [", "\"x\"]", "flash = true"]),
+            2
+        );
     }
 
     #[test]
