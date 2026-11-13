@@ -416,6 +416,12 @@ impl Toolchain {
             .any(|check| check.name == "esp toolchain" && check.status != Status::Missing)
     }
 
+    pub fn xtensa_missing(&self) -> bool {
+        self.checks
+            .iter()
+            .any(|check| check.optional && check.status == Status::Missing)
+    }
+
     pub fn has_rustup(&self) -> bool {
         self.checks
             .iter()

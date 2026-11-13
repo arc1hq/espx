@@ -1321,7 +1321,8 @@ runs `setup::run(None, false, ..)` on the background executor and sends
 each step's wording over an `mpsc` channel that a foreground task drains;
 the channel disconnecting is what ends that task. "Install Xtensa
 toolchain" (the Toolchain page's On demand section and the palette, offered
-while doctor finds no `esp` toolchain) is the same run with the Xtensa chips
+while any of doctor's optional Xtensa rows, espup, the `esp` toolchain or
+the export file, is missing, the same test `setup` makes) is the same run with the Xtensa chips
 of `chips::CHIPS` as the chip list, `espx setup --chip
 esp32,esp32s2,esp32s3`, so espup installs the fork and the export file. The
 shell line (`espx setup --shell`) is not offered: the app gives cargo the

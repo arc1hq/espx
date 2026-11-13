@@ -101,7 +101,7 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
             } else if !toolchain.outdated().is_empty() {
                 commands.push(Command::new("Update toolchain", InstallToolchain));
             }
-            if toolchain.has_rustup() && !toolchain.has_xtensa() {
+            if toolchain.has_rustup() && toolchain.xtensa_missing() {
                 commands.push(Command::new("Install Xtensa toolchain", InstallXtensa));
             }
         }
