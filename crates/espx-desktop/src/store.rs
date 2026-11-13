@@ -3,8 +3,9 @@ use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::session::{Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
+use espx_core::audit::Tail;
 use espx_core::board::BoardId;
-use espx_core::config::{self, Named};
+use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
 use espx_core::doctor;
 use espx_core::espflash;
 use espx_core::event::now_ms;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
+const ACTIVITY: usize = 200;
 const CLOCK_MS: u64 = 10_000;
 const PROGRESS: Duration = Duration::from_millis(120);
 
@@ -32,6 +34,13 @@ pub enum StoreEvent {
     BoardAttached(String),
     BoardDetached(String),
     BoardTaskDone(String),
+    PolicyChanged(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyEdit {
+    Saving,
+    Failed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +68,8 @@ pub struct Store {
     pub now: u64,
     pub board_tasks: HashMap<String, BoardTask>,
     pub connections: Entity<Connections>,
+    pub policy_edits: HashMap<PathBuf, PolicyEdit>,
+    policy_work: HashMap<PathBuf, Task<gpui::Result<()>>>,
     hub: Arc<Hub>,
     server: Option<Server>,
     sessions: HashMap<ProjectId, Running>,
@@ -88,15 +99,22 @@ impl Store {
         let hub = Arc::new(Hub::new());
         let poll = cx.spawn({
             let hub = Arc::clone(&hub);
-            async move |this, cx| loop {
-                let all = this.read_with(cx, |_, cx| cx.settings().boards.all_ports)?;
-                let hub = Arc::clone(&hub);
-                let live = cx
-                    .background_executor()
-                    .spawn(async move { Live::read(all, &hub) })
-                    .await;
-                this.update(cx, |store, cx| store.refresh(live, all, cx))?;
-                cx.background_executor().timer(POLL).await;
+            async move |this, cx| {
+                let mut log = Tail::new(ACTIVITY);
+                loop {
+                    let all = this.read_with(cx, |_, cx| cx.settings().boards.all_ports)?;
+                    let hub = Arc::clone(&hub);
+                    let (live, read) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let live = Live::read(all, &hub, &mut log);
+                            (live, log)
+                        })
+                        .await;
+                    log = read;
+                    this.update(cx, |store, cx| store.refresh(live, all, cx))?;
+                    cx.background_executor().timer(POLL).await;
+                }
             }
         });
         let connections = cx.new(Connections::new);
@@ -110,6 +128,8 @@ impl Store {
             now: now_ms(),
             board_tasks: HashMap::new(),
             connections,
+            policy_edits: HashMap::new(),
+            policy_work: HashMap::new(),
             server: serve(&hub),
             hub,
             sessions: HashMap::new(),
@@ -416,6 +436,103 @@ impl Store {
         for board in &mut self.live.boards {
             if board.id.eq_ignore_ascii_case(&named.id) {
                 board.name = Some(named.name.clone());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn set_agent(&mut self, id: ProjectId, agent: AgentConfig, cx: &mut Context<Store>) {
+        let Some(dir) = self.project(id).map(|opened| opened.project.dir.clone()) else {
+            return;
+        };
+        let target = dir.clone();
+        self.edit_policy(dir, None, cx, move || config::set_agent(&target, &agent));
+    }
+
+    pub fn allow_agent(
+        &mut self,
+        dir: PathBuf,
+        action: Action,
+        board: String,
+        cx: &mut Context<Store>,
+    ) {
+        let label = self
+            .live
+            .board(&board)
+            .map_or_else(|| board.clone(), live::Board::label);
+        let project = dir.file_name().map_or_else(
+            || dir.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let done = format!("Agents may now {} {label} in {project}", action.as_str());
+        let target = dir.clone();
+        self.edit_policy(dir, Some(done), cx, move || {
+            config::allow_agent(&target, action, &board)
+        });
+    }
+
+    pub fn dismiss_policy_error(&mut self, dir: &Path, cx: &mut Context<Store>) {
+        if matches!(self.policy_edits.get(dir), Some(PolicyEdit::Failed(_))) {
+            self.policy_edits.remove(dir);
+            cx.notify();
+        }
+    }
+
+    fn edit_policy(
+        &mut self,
+        dir: PathBuf,
+        done: Option<String>,
+        cx: &mut Context<Store>,
+        work: impl FnOnce() -> Result<ProjectConfig, Error> + Send + 'static,
+    ) {
+        if self.policy_edits.get(&dir) == Some(&PolicyEdit::Saving) {
+            return;
+        }
+        self.policy_edits.insert(dir.clone(), PolicyEdit::Saving);
+        cx.notify();
+        let written = cx.background_executor().spawn(async move {
+            let config = work()?;
+            let policy = Names::load().map(|names| AgentPolicy::new(&config, &names));
+            Ok::<_, Error>((config, policy))
+        });
+        let key = dir.clone();
+        let finished = cx.spawn(async move |this, cx| {
+            let result = written.await;
+            this.update(cx, |store, cx| store.policy_written(&dir, result, done, cx))
+        });
+        self.policy_work.insert(key, finished);
+    }
+
+    fn policy_written(
+        &mut self,
+        dir: &Path,
+        result: Result<(ProjectConfig, Result<AgentPolicy, Error>), Error>,
+        done: Option<String>,
+        cx: &mut Context<Store>,
+    ) {
+        self.policy_work.remove(dir);
+        match result {
+            Ok((config, policy)) => {
+                self.policy_edits.remove(dir);
+                let policy = policy.map_err(|error| error.to_string());
+                for opened in self
+                    .projects
+                    .iter_mut()
+                    .filter(|opened| opened.project.dir == dir)
+                {
+                    opened.reload(config.clone(), policy.clone());
+                }
+                if let Some(message) = done {
+                    cx.emit(StoreEvent::PolicyChanged(message));
+                }
+            }
+            Err(error) => {
+                let message = format!("espx.toml was not changed. {error}");
+                if done.is_some() {
+                    cx.emit(StoreEvent::PolicyChanged(message.clone()));
+                }
+                self.policy_edits
+                    .insert(dir.to_path_buf(), PolicyEdit::Failed(message));
             }
         }
         cx.notify();

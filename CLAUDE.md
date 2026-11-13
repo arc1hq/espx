@@ -107,7 +107,8 @@ crates/espx-core/
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
                    set_agent and edit_agent (the [agent] table rewritten in place),
                    AgentConfig::allowing and allow_agent (the change that lets a denied call through)
-    audit.rs       the agent audit log: Entry, Outcome, Call, record, read
+    audit.rs       the agent audit log: Entry (and its arguments as text), Outcome, Call, record,
+                   read, Tail (reads only what was appended since the last poll)
     clients.rs     MCP clients (Claude Code, Codex, Cursor, VS Code, Claude Desktop): Machine
                    (where their files and programs are), State (installed, espx's entry),
                    connect/disconnect as a Change (command or file), apply, the espx binary
@@ -263,9 +264,10 @@ crates/espx-desktop/
                    missing, which the Agents page explains with the install command, or
                    another error); ConnectionsEvent (the toast)
     live.rs        what the window shows, read from the core: Live (attached boards with names
-                   and catalog model, the agent log and its Activity rows, newest first and
-                   formatted on the poll's thread, read errors), Toolchain (doctor checks),
-                   Setup, Opened and ProjectId, the setup step wording
+                   and catalog model, the agent log's tail and its calls grouped by client,
+                   ClientActivity and Activity rows formatted on the poll's thread, Allow for a
+                   denied call, read errors), Toolchain (doctor checks), Setup, Opened (its
+                   config and policy, reload) and ProjectId, the setup step wording
     session.rs     RunSession: one project's run (Phase, Problem, its Console): a worker thread
                    resolves the board, builds, shares the board's hub session, flashes and
                    reads its events; stream::pump drains the worker's channel into the entity
@@ -286,12 +288,14 @@ crates/espx-desktop/
                    their RunSessions, the recent projects (DesktopState, restored at launch),
                    the board monitors, the one shared Hub and its Server (hub.sock), board
                    reset, erase and naming
-                   (config::name_board), the Connections entity; StoreEvent, BoardTask
+                   (config::name_board), the Connections entity, agent policy edits
+                   (set_agent, allow_agent, PolicyEdit per project folder); StoreEvent,
+                   BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Run/Stop
                    and the search field; a double click on it zooms the window), its History,
                    the overlay layers (the popover handed to the status bar and its backdrop,
-                   erase dialog, toasts), one ProjectView per open
+                   erase and allow dialogs, toasts), one ProjectView per open
                    project, Page, Travel and PopoverKind, the actions, the
                    navigate/dispatch/on_store handlers, the command palette layer and the new
                    project layer
@@ -331,9 +335,11 @@ crates/espx-desktop/
                    agents may do, reset and erase, the live monitor
       agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or Copy command)
                    in the action column, what Connect would change or the line to copy behind a
-                   Disclosure, what the last change ran or wrote, each open project's agent
-                   policy, the agent.log activity (the newest ten, Show more for the rest), all
-                   on one ListItem::ACTION_COLUMN grid; connection_tag and connection_action
+                   Disclosure, what the last change ran or wrote, each open project's
+                   permissions (a list of rows: Boards select, Flash and Erase switches), the
+                   agent.log activity per client (the newest five each, Show more, an Allow
+                   button on a denied call), all on one ListItem::ACTION_COLUMN grid;
+                   connection_tag and connection_action
       project.rs   ProjectView (an entity: tab, its OutputView): the status strip and the
                    Output, Problems and Details tabs
   examples/
@@ -1246,9 +1252,12 @@ lists each app action with every binding the keymap has for it
 settings window's focus is not on the workspace's dispatch path.
 
 The store reads `live::Live` on the background executor every second
-(`board::ports(false)`, `config::Names::load`, `audit::read(Some(50))`), so
-a board plugged in shows up within a second without `board::watch`'s
-thread. `doctor::checks()` runs at start and on "Check again"; "Install"
+(`board::ports(false)`, `config::Names::load`, and an `audit::Tail` of the
+newest 200 agent calls that the poll task owns and hands to each read), so
+a board plugged in or an agent's call shows up within a second without
+`board::watch`'s thread. The tail reads only the bytes appended since the
+last poll (at most the last MiB on the first read, starting over when the
+file shrinks), so a long `agent.log` costs nothing per second. `doctor::checks()` runs at start and on "Check again"; "Install"
 runs `setup::run(None, false, ..)` on the background executor and sends
 each step's wording over an `mpsc` channel that a foreground task drains;
 the channel disconnecting is what ends that task. Every spawned task returns
@@ -1268,8 +1277,32 @@ for installed, unconnected clients) run `connect` or `disconnect` and
 `apply` on the background executor, one at a time per client; the toast and
 the client's row then name the command run or the file changed, and a
 rescan follows. A client that is not installed gets the line to copy (its
-CLI command, or `espx mcp install --client <c>`). The page also lists each
-open project's `AgentPolicy`.
+CLI command, or `espx mcp install --client <c>`).
+
+**Agent permissions.** The Agents page shows each open project's policy as
+its own bordered list under a header (name, chip, the espx.toml path): one
+row per permission with its control in the action column, Boards (a
+`Select`: the project's bound board, which is `boards` absent, no boards,
+or each attached or listed board toggled in and out of an explicit list),
+Flash and Erase (switches). A new permission is a new row. Each change is
+the project's `config::AgentConfig` with one field changed, written by
+`Store::set_agent` through `config::set_agent` on the background executor;
+the store keeps a `PolicyEdit` per project folder (`Saving` disables the
+controls, `Failed` is a banner under the list with the core's message, which
+says what to do, and a Dismiss) and on success puts the returned config and
+a fresh `AgentPolicy` into every `Opened` for that folder.
+
+**Agent activity.** `Live` groups the tail's calls by client, the client
+with the newest call first, each call newest first with its tool, board
+label, arguments (`audit::Entry::arguments`, paths shortened), outcome, how
+long ago and how long it took, all formatted on the poll's thread, so the
+page only lays them out; it re-renders only when `Live` changed or the 10 s
+clock ticks. A denied call whose entry names its `project`, `board` and
+`denied` action carries an `Allow`: the row offers "Allow <action> on
+<board>…", which raises a confirmation dialog (`AllowAgent`) naming the
+file and the change, and `Store::allow_agent` applies `config::allow_agent`
+and toasts the result. When the project is open and its policy already
+allows the call, the row says "allowed now" instead.
 
 **Running a project.** Run (the crumb bar, Cmd-R, Project > Run) calls
 `Store::run`, which stops every other session and starts the project's

@@ -1,10 +1,10 @@
-use espx_core::audit::{self, Entry, Outcome};
+use espx_core::audit::{Entry, Outcome, Tail};
 use espx_core::board::{self, BoardId};
 use espx_core::boards;
 use espx_core::boot::BootReason;
 use espx_core::cargo::Project;
 use espx_core::chips;
-use espx_core::config::{self, AgentPolicy, Names, ProjectConfig};
+use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Names, ProjectConfig};
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{Port, Usb};
 use espx_core::event::{self, Event};
@@ -13,7 +13,8 @@ use espx_core::paths;
 use espx_core::setup::Progress;
 use espx_core::Error;
 use gpui::SharedString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Boot {
@@ -87,45 +88,126 @@ impl Board {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Allow {
+    pub project: PathBuf,
+    pub action: Action,
+    pub board: String,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Activity {
-    pub title: SharedString,
+    pub ts: u64,
+    pub tool: SharedString,
+    pub board: Option<SharedString>,
+    pub args: Option<SharedString>,
     pub detail: Option<SharedString>,
     pub outcome: Outcome,
-    pub ago: SharedString,
+    pub when: SharedString,
+    pub allow: Option<Allow>,
+}
+
+pub fn arguments(entry: &Entry) -> Option<String> {
+    let parts: Vec<String> = entry
+        .arguments()
+        .into_iter()
+        .map(|(key, value)| {
+            let value = if value.starts_with('/') {
+                abbreviate(Path::new(&value))
+            } else {
+                value
+            };
+            if key.is_empty() {
+                value
+            } else {
+                format!("{key} {value}")
+            }
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+pub fn took(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.1} s", Duration::from_millis(ms).as_secs_f32())
+    }
 }
 
 impl Activity {
-    fn of(entry: &Entry, now: u64) -> Activity {
+    fn of(entry: &Entry, now: u64, label: &dyn Fn(&str) -> String) -> Activity {
         let detail = match &entry.outcome {
-            Outcome::Ok => entry.board.as_ref().map(|board| format!("on {board}")),
+            Outcome::Ok => None,
             Outcome::Denied(report) | Outcome::Failed(report) => Some(report.message.clone()),
         };
+        let allow = match (&entry.outcome, entry.denied, &entry.project, &entry.board) {
+            (Outcome::Denied(_), Some(action), Some(project), Some(board)) => Some(Allow {
+                project: PathBuf::from(project),
+                action,
+                board: board.clone(),
+            }),
+            _ => None,
+        };
         Activity {
-            title: format!("{} · {}", entry.client, entry.tool).into(),
+            ts: entry.ts,
+            tool: entry.tool.clone().into(),
+            board: entry.board.as_deref().map(|board| label(board).into()),
+            args: arguments(entry).map(SharedString::from),
             detail: detail.map(SharedString::from),
             outcome: entry.outcome.clone(),
-            ago: ago(entry.ts, now).into(),
+            when: format!("{} · {}", ago(entry.ts, now), took(entry.ms)).into(),
+            allow,
         }
     }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct ClientActivity {
+    pub client: SharedString,
+    pub calls: Vec<Activity>,
+    pub last: SharedString,
+}
+
+pub fn by_client(
+    entries: &[Entry],
+    now: u64,
+    label: &dyn Fn(&str) -> String,
+) -> Vec<ClientActivity> {
+    let mut clients: Vec<ClientActivity> = Vec::new();
+    for entry in entries.iter().rev() {
+        let call = Activity::of(entry, now, label);
+        match clients
+            .iter_mut()
+            .find(|known| known.client == entry.client.as_str())
+        {
+            Some(known) => known.calls.push(call),
+            None => clients.push(ClientActivity {
+                client: entry.client.clone().into(),
+                last: ago(entry.ts, now).into(),
+                calls: vec![call],
+            }),
+        }
+    }
+    clients
 }
 
 #[derive(Default, PartialEq)]
 pub struct Live {
     pub boards: Vec<Board>,
     pub activity: Vec<Entry>,
-    pub recent: Vec<Activity>,
+    pub clients: Vec<ClientActivity>,
     pub problems: Vec<String>,
 }
 
 impl Live {
-    pub fn read(all: bool, hub: &Hub) -> Live {
+    pub fn read(all: bool, hub: &Hub, log: &mut Tail) -> Live {
         let mut problems = Vec::new();
         let names = Names::load().unwrap_or_else(|error| {
             problems.push(error.to_string());
             Names::default()
         });
-        let boards = board::ports(all)
+        let boards: Vec<Board> = board::ports(all)
             .unwrap_or_else(|error| {
                 problems.push(error.to_string());
                 Vec::new()
@@ -133,20 +215,23 @@ impl Live {
             .into_iter()
             .map(|port| Board::of(port, &names, hub))
             .collect();
-        let activity = audit::read(Some(50)).unwrap_or_else(|error| {
+        if let Err(error) = log.poll() {
             problems.push(error.to_string());
-            Vec::new()
-        });
-        let now = event::now_ms();
-        let recent = activity
-            .iter()
-            .rev()
-            .map(|entry| Activity::of(entry, now))
-            .collect();
+        }
+        let activity: Vec<Entry> = log.entries().iter().cloned().collect();
+        let label = |id: &str| {
+            boards
+                .iter()
+                .find(|board| board.id.eq_ignore_ascii_case(id))
+                .map(Board::label)
+                .or_else(|| names.name_of(id).map(str::to_string))
+                .unwrap_or_else(|| id.to_string())
+        };
+        let clients = by_client(&activity, event::now_ms(), &label);
         Live {
             boards,
             activity,
-            recent,
+            clients,
             problems,
         }
     }
@@ -292,6 +377,15 @@ impl Opened {
             policy: AgentPolicy::load(Some(dir)).map_err(|error| error.to_string()),
             project,
         })
+    }
+
+    pub fn reload(&mut self, config: ProjectConfig, policy: Result<AgentPolicy, String>) {
+        self.config = Ok(config);
+        self.policy = policy;
+    }
+
+    pub fn agent(&self) -> Option<AgentConfig> {
+        self.config.as_ref().ok().map(ProjectConfig::agent_config)
     }
 
     pub fn bound(&self) -> Option<&str> {

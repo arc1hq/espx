@@ -12,11 +12,12 @@ mod toolchain;
 
 use crate::connections::ConnectionsEvent;
 use crate::history::History;
-use crate::live::ProjectId;
+use crate::live::{Allow, ProjectId};
 use crate::session::RunSession;
 use crate::store::{Store, StoreEvent};
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
+use espx_core::config::{self, Action as AgentAction};
 use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEBAR_WIDTH};
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
@@ -163,6 +164,13 @@ pub struct DisconnectClient {
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = espx, no_json)]
+pub struct AllowAgent {
+    pub allow: Allow,
+    pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
 pub struct OpenMonitor {
     pub board: String,
 }
@@ -189,6 +197,7 @@ pub fn on_store(
 
 enum Dialog {
     Erase { board: String, label: String },
+    Allow { allow: Allow, label: String },
 }
 
 struct PaletteLayer {
@@ -408,6 +417,7 @@ impl Workspace {
             StoreEvent::BoardTaskDone(message) if notifications.board_actions => {
                 self.toast(message.clone(), cx);
             }
+            StoreEvent::PolicyChanged(message) => self.toast(message.clone(), cx),
             StoreEvent::BoardAttached(_)
             | StoreEvent::BoardDetached(_)
             | StoreEvent::BoardTaskDone(_) => {}
@@ -657,19 +667,69 @@ impl Workspace {
     }
 
     fn dialog_layer(&self, cx: &mut Context<Workspace>) -> Option<AnyElement> {
-        let Dialog::Erase { board, label } = self.dialog.as_ref()?;
-        let board = board.clone();
-        let store = self.store.clone();
+        let dialog = self.dialog.as_ref()?;
         let close = cx.listener(|workspace, _: &ClickEvent, _, cx| {
             workspace.dialog = None;
             cx.notify();
         });
         let dismiss = cx.entity().downgrade();
-        Some(
-            Modal::new(format!("Erase all flash on {label}?"))
-                .description(
-                    "This removes the firmware and anything it stored. The board runs nothing until you flash it again.",
+        let modal = match dialog {
+            Dialog::Erase { board, label } => {
+                let board = board.clone();
+                let store = self.store.clone();
+                Modal::new(format!("Erase all flash on {label}?"))
+                    .description(
+                        "This removes the firmware and anything it stored. The board runs nothing until you flash it again.",
+                    )
+                    .action(Button::new("erase-cancel", "Cancel").on_click(close))
+                    .action(
+                        Button::new("erase-confirm", "Erase flash")
+                            .style(ButtonStyle::Destructive)
+                            .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                                workspace.dialog = None;
+                                let board = board.clone();
+                                store.update(cx, |store, cx| store.erase_board(board, cx));
+                                cx.notify();
+                            })),
+                    )
+            }
+            Dialog::Allow { allow, label } => {
+                let project = allow.project.file_name().map_or_else(
+                    || allow.project.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                let what = match allow.action {
+                    AgentAction::Flash => "turns on flash",
+                    AgentAction::Erase => "turns on erase",
+                    AgentAction::Reset => "changes nothing else",
+                };
+                let allow = allow.clone();
+                let store = self.store.clone();
+                Modal::new(format!(
+                    "Let agents {} {label} in {project}?",
+                    allow.action.as_str()
+                ))
+                .description(format!(
+                    "This edits [agent] in {}: it adds the board to the allowed boards if it is not listed and {what}. Every agent working in {project} gets the same permission; the rest of the file stays as it is.",
+                    crate::live::abbreviate(&config::ProjectConfig::path(&allow.project)),
+                ))
+                .action(Button::new("allow-cancel", "Cancel").on_click(close))
+                .action(
+                    Button::new("allow-confirm", format!("Allow {}", allow.action.as_str()))
+                        .style(ButtonStyle::Filled)
+                        .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                            workspace.dialog = None;
+                            let allow = allow.clone();
+                            store.update(cx, |store, cx| {
+                                store.allow_agent(allow.project, allow.action, allow.board, cx);
+                            });
+                            cx.notify();
+                        })),
                 )
+            }
+        };
+        Some(
+            modal
                 .on_dismiss(move |_, cx| {
                     dismiss
                         .update(cx, |workspace, cx| {
@@ -678,17 +738,6 @@ impl Workspace {
                         })
                         .ok();
                 })
-                .action(Button::new("erase-cancel", "Cancel").on_click(close))
-                .action(
-                    Button::new("erase-confirm", "Erase flash")
-                        .style(ButtonStyle::Destructive)
-                        .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
-                            workspace.dialog = None;
-                            let board = board.clone();
-                            store.update(cx, |store, cx| store.erase_board(board, cx));
-                            cx.notify();
-                        })),
-                )
                 .into_any_element(),
         )
     }
@@ -817,19 +866,8 @@ impl Workspace {
         settings::update(cx, |settings| settings.layout.sidebar_width = width);
     }
 
-    fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
-        div.on_action(cx.listener(|workspace, action: &Navigate, _, cx| {
-            workspace.navigate(action.page.clone(), cx);
-        }))
-        .on_action(cx.listener(|workspace, action: &TogglePopover, _, cx| {
-            workspace.popover = if workspace.popover == Some(action.kind) {
-                None
-            } else {
-                Some(action.kind)
-            };
-            cx.notify();
-        }))
-        .on_action(cx.listener(|workspace, action: &ConfirmErase, _, cx| {
+    fn register_board_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
+        div.on_action(cx.listener(|workspace, action: &ConfirmErase, _, cx| {
             if !cx.settings().boards.confirm_erase {
                 workspace.popover = None;
                 let board = action.board.clone();
@@ -852,6 +890,14 @@ impl Workspace {
             });
             cx.notify();
         }))
+        .on_action(cx.listener(|workspace, action: &AllowAgent, _, cx| {
+            workspace.popover = None;
+            workspace.dialog = Some(Dialog::Allow {
+                allow: action.allow.clone(),
+                label: action.board.clone(),
+            });
+            cx.notify();
+        }))
         .on_action(cx.listener(|workspace, action: &ResetBoard, _, cx| {
             workspace.popover = None;
             let board = action.board.clone();
@@ -860,60 +906,75 @@ impl Workspace {
                 .update(cx, |store, cx| store.reset_board(board, cx));
             cx.notify();
         }))
-        .on_action(cx.listener(|workspace, action: &ConnectClient, _, cx| {
-            let client = action.client;
-            let connections = workspace.store.read(cx).connections.clone();
-            connections.update(cx, |connections, cx| connections.connect(client, cx));
-        }))
-        .on_action(cx.listener(|workspace, action: &DisconnectClient, _, cx| {
-            let client = action.client;
-            let connections = workspace.store.read(cx).connections.clone();
-            connections.update(cx, |connections, cx| connections.disconnect(client, cx));
-        }))
-        .on_action(cx.listener(|workspace, action: &RenameBoard, window, cx| {
-            workspace.navigate(Page::Board(Some(action.board.clone())), cx);
-            workspace
-                .board_view(action.board.clone(), cx)
-                .update(cx, |view, cx| view.start_rename(window, cx));
-        }))
-        .on_action(cx.listener(|workspace, action: &OpenMonitor, _, cx| {
-            workspace.navigate(Page::Board(Some(action.board.clone())), cx);
-            workspace
-                .board_view(action.board.clone(), cx)
-                .update(cx, board::BoardView::show_monitor);
-        }))
-        .on_action(cx.listener(|workspace, _: &Dismiss, window, cx| {
-            workspace.popover = None;
-            workspace.dialog = None;
-            workspace.close_command_palette(window, cx);
-            workspace.close_new_project(window, cx);
-            cx.notify();
-        }))
-        .on_action(
-            cx.listener(|workspace, _: &ToggleCommandPalette, window, cx| {
-                workspace.toggle_command_palette(window, cx);
-            }),
-        )
-        .on_action(cx.listener(|workspace, _: &ToggleSidebar, _, cx| {
-            workspace.sidebar_open = !workspace.sidebar_open;
-            cx.notify();
-        }))
-        .on_action(cx.listener(|workspace, _: &GoBack, _, cx| workspace.go_back(cx)))
-        .on_action(cx.listener(|workspace, _: &GoForward, _, cx| workspace.go_forward(cx)))
-        .on_action(cx.listener(|workspace, _: &RunProject, _, cx| workspace.run_current(cx)))
-        .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
-        .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
-            workspace.store.update(cx, Store::open_folder);
-        }))
-        .on_action(cx.listener(|workspace, _: &NewProject, window, cx| {
-            workspace.open_new_project(window, cx);
-        }))
-        .on_action(cx.listener(|workspace, _: &CheckToolchain, _, cx| {
-            workspace.store.update(cx, Store::check_toolchain);
-        }))
-        .on_action(cx.listener(|workspace, _: &InstallToolchain, _, cx| {
-            workspace.store.update(cx, Store::install);
-        }))
+    }
+
+    fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
+        Workspace::register_board_actions(div, cx)
+            .on_action(cx.listener(|workspace, action: &Navigate, _, cx| {
+                workspace.navigate(action.page.clone(), cx);
+            }))
+            .on_action(cx.listener(|workspace, action: &TogglePopover, _, cx| {
+                workspace.popover = if workspace.popover == Some(action.kind) {
+                    None
+                } else {
+                    Some(action.kind)
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|workspace, action: &ConnectClient, _, cx| {
+                let client = action.client;
+                let connections = workspace.store.read(cx).connections.clone();
+                connections.update(cx, |connections, cx| connections.connect(client, cx));
+            }))
+            .on_action(cx.listener(|workspace, action: &DisconnectClient, _, cx| {
+                let client = action.client;
+                let connections = workspace.store.read(cx).connections.clone();
+                connections.update(cx, |connections, cx| connections.disconnect(client, cx));
+            }))
+            .on_action(cx.listener(|workspace, action: &RenameBoard, window, cx| {
+                workspace.navigate(Page::Board(Some(action.board.clone())), cx);
+                workspace
+                    .board_view(action.board.clone(), cx)
+                    .update(cx, |view, cx| view.start_rename(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, action: &OpenMonitor, _, cx| {
+                workspace.navigate(Page::Board(Some(action.board.clone())), cx);
+                workspace
+                    .board_view(action.board.clone(), cx)
+                    .update(cx, board::BoardView::show_monitor);
+            }))
+            .on_action(cx.listener(|workspace, _: &Dismiss, window, cx| {
+                workspace.popover = None;
+                workspace.dialog = None;
+                workspace.close_command_palette(window, cx);
+                workspace.close_new_project(window, cx);
+                cx.notify();
+            }))
+            .on_action(
+                cx.listener(|workspace, _: &ToggleCommandPalette, window, cx| {
+                    workspace.toggle_command_palette(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &ToggleSidebar, _, cx| {
+                workspace.sidebar_open = !workspace.sidebar_open;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|workspace, _: &GoBack, _, cx| workspace.go_back(cx)))
+            .on_action(cx.listener(|workspace, _: &GoForward, _, cx| workspace.go_forward(cx)))
+            .on_action(cx.listener(|workspace, _: &RunProject, _, cx| workspace.run_current(cx)))
+            .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
+            .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
+                workspace.store.update(cx, Store::open_folder);
+            }))
+            .on_action(cx.listener(|workspace, _: &NewProject, window, cx| {
+                workspace.open_new_project(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &CheckToolchain, _, cx| {
+                workspace.store.update(cx, Store::check_toolchain);
+            }))
+            .on_action(cx.listener(|workspace, _: &InstallToolchain, _, cx| {
+                workspace.store.update(cx, Store::install);
+            }))
     }
 }
 

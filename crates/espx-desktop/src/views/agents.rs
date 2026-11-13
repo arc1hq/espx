@@ -1,19 +1,19 @@
-use super::{dispatch, ConnectClient, DisconnectClient};
+use super::{dispatch, AllowAgent, ConnectClient, DisconnectClient};
 use crate::connections::{Applied, Connection, Connections, EspxProblem, Work};
-use crate::live::{self, Activity, Opened};
-use crate::store::Store;
+use crate::live::{self, Activity, Allow, ClientActivity, Opened, ProjectId};
+use crate::store::{PolicyEdit, Store};
 use espx_core::audit::Outcome;
 use espx_core::clients::{Change, Server};
-use espx_core::config::AgentPolicy;
+use espx_core::config::{AgentConfig, AgentPolicy, ProjectConfig};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, CopyField, Disclosure, Headline, Label, LabelSize,
-    List, ListItem, Page, Section, Tag,
+    List, ListItem, Page, Section, Select, Switch, Tag,
 };
 use gpui::{ClipboardItem, Entity, Pixels};
 use std::path::Path;
 
-const ACTIVITY_SHOWN: usize = 10;
+const CALLS_SHOWN: usize = 5;
 
 fn end_column() -> Pixels {
     px(ListItem::ACTION_COLUMN)
@@ -182,37 +182,287 @@ fn client_item(index: usize, connection: &Connection, connections: &Connections)
         .end_width(end_column())
 }
 
-fn permission(action: &'static str, allowed: bool) -> Tag {
-    if allowed {
-        Tag::new(action, Severity::Success)
+fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+struct Candidate {
+    id: String,
+    label: String,
+}
+
+fn candidates(policy: &AgentPolicy, store: &Store) -> Vec<Candidate> {
+    let mut candidates: Vec<Candidate> = store
+        .live
+        .boards
+        .iter()
+        .map(|board| Candidate {
+            id: board.id.clone(),
+            label: board.label(),
+        })
+        .collect();
+    for id in &policy.boards {
+        if !candidates.iter().any(|known| same(&known.id, id)) {
+            candidates.push(Candidate {
+                id: id.clone(),
+                label: format!("{id} (not plugged in)"),
+            });
+        }
+    }
+    candidates
+}
+
+fn board_label(id: &str, store: &Store) -> String {
+    store
+        .live
+        .board(id)
+        .map_or_else(|| id.to_string(), live::Board::label)
+}
+
+fn listed_as(entry: &str, id: &str, store: &Store) -> bool {
+    same(entry, id)
+        || store
+            .live
+            .board(id)
+            .and_then(|board| board.name.as_deref())
+            .is_some_and(|name| name == entry)
+}
+
+fn toggled(agent: &AgentConfig, policy: &AgentPolicy, id: &str, store: &Store) -> AgentConfig {
+    let mut boards = agent
+        .boards
+        .clone()
+        .unwrap_or_else(|| policy.boards.clone());
+    if policy.boards.iter().any(|known| same(known, id)) {
+        boards.retain(|entry| !listed_as(entry, id, store));
     } else {
-        Tag::neutral(format!("no {action}"))
+        boards.push(id.to_string());
+    }
+    AgentConfig {
+        boards: Some(boards),
+        ..agent.clone()
     }
 }
 
-fn policy_item(index: usize, opened: &Opened, store: &Store) -> ListItem {
-    let item =
-        ListItem::new(("policy", index), opened.project.name.clone()).end_width(end_column());
-    match &opened.policy {
-        Err(error) => item.description(error.clone()).description_color(Color::Error),
-        Ok(AgentPolicy { boards, .. }) if boards.is_empty() => item
-            .description("Agents can build and read logs, but cannot flash, erase or reset a board. Bind one with `[board] id` or list it under `[agent] boards` in espx.toml.")
-            .end_slot(Tag::neutral("no boards")),
-        Ok(policy) => {
-            let boards: Vec<String> = policy
-                .boards
-                .iter()
-                .map(|id| store.live.board(id).map_or_else(|| id.clone(), live::Board::label))
-                .collect();
-            item.description(format!("On {}", boards.join(", "))).end_slot(
-                h_flex()
-                    .gap(Spacing::XSmall.px())
-                    .child(permission("flash", policy.flash))
-                    .child(permission("erase", policy.erase))
-                    .child(permission("reset", true)),
+fn boards_summary(
+    opened: &Opened,
+    agent: &AgentConfig,
+    policy: &AgentPolicy,
+    store: &Store,
+) -> String {
+    let labels: Vec<String> = policy
+        .boards
+        .iter()
+        .map(|id| board_label(id, store))
+        .collect();
+    match (&agent.boards, opened.bound()) {
+        (None, Some(bound)) => format!("Bound board: {}", board_label(bound, store)),
+        (None, None) => "None: no board is bound".to_string(),
+        (Some(_), _) if labels.is_empty() => "No boards".to_string(),
+        (Some(_), _) => labels.join(", "),
+    }
+}
+
+fn boards_select(
+    index: usize,
+    opened: &Opened,
+    agent: &AgentConfig,
+    policy: &AgentPolicy,
+    entity: &Entity<Store>,
+    store: &Store,
+) -> Select {
+    let id = opened.id;
+    let write = |agent: AgentConfig| {
+        let entity = entity.clone();
+        move |_: &mut Window, cx: &mut App| {
+            let agent = agent.clone();
+            entity.update(cx, |store, cx| store.set_agent(id, agent, cx));
+        }
+    };
+    let bound = opened.bound().map_or_else(
+        || "The project's bound board (none yet)".to_string(),
+        |bound| format!("The project's bound board ({})", board_label(bound, store)),
+    );
+    let mut select = Select::new(
+        ("agent-boards", index),
+        boards_summary(opened, agent, policy, store),
+    )
+    .full_width()
+    .option(
+        bound,
+        agent.boards.is_none(),
+        write(AgentConfig {
+            boards: None,
+            ..agent.clone()
+        }),
+    )
+    .option(
+        "No boards",
+        agent.boards.as_ref().is_some_and(Vec::is_empty),
+        write(AgentConfig {
+            boards: Some(Vec::new()),
+            ..agent.clone()
+        }),
+    );
+    for candidate in candidates(policy, store) {
+        let listed = agent
+            .boards
+            .as_ref()
+            .is_some_and(|_| policy.boards.iter().any(|known| same(known, &candidate.id)));
+        select = select.option(
+            candidate.label,
+            listed,
+            write(toggled(agent, policy, &candidate.id, store)),
+        );
+    }
+    select
+}
+
+fn policy_switch(
+    id: (&'static str, usize),
+    on: bool,
+    saving: bool,
+    change: impl Fn(bool) -> AgentConfig + 'static,
+    project: ProjectId,
+    entity: &Entity<Store>,
+) -> Switch {
+    let entity = entity.clone();
+    Switch::new(id, on)
+        .disabled(saving)
+        .on_toggle(move |on, _, cx| {
+            let agent = change(on);
+            entity.update(cx, |store, cx| store.set_agent(project, agent, cx));
+        })
+}
+
+fn permission_row(
+    id: (&'static str, usize),
+    title: &'static str,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> ListItem {
+    ListItem::new(id, title)
+        .description(description)
+        .end_slot(h_flex().w_full().justify_end().child(control))
+        .end_width(end_column())
+}
+
+fn policy_header(opened: &Opened, saving: bool) -> Div {
+    h_flex()
+        .gap(Spacing::Small.px())
+        .child(Label::new(opened.project.name.clone()).weight(FontWeight::MEDIUM))
+        .child(Tag::neutral(opened.chip()))
+        .child(
+            div().flex_1().min_w_0().child(
+                Label::new(live::abbreviate(&ProjectConfig::path(&opened.project.dir)))
+                    .mono()
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder)
+                    .truncate(),
+            ),
+        )
+        .when(saving, |header| {
+            header.child(Tag::new("saving…", Severity::Info))
+        })
+}
+
+fn policy_rows(
+    index: usize,
+    opened: &Opened,
+    saving: bool,
+    entity: &Entity<Store>,
+    store: &Store,
+) -> List {
+    let (Ok(policy), Some(agent)) = (&opened.policy, opened.agent()) else {
+        let error = match &opened.policy {
+            Err(error) => error.clone(),
+            Ok(_) => "espx.toml cannot be read.".to_string(),
+        };
+        return List::new().child(
+            ListItem::new(("policy-error", index), "espx.toml cannot be read")
+                .description(format!(
+                    "{error} Agents may touch no board until it parses."
+                ))
+                .description_color(Color::Error),
+        );
+    };
+    let reach = if policy.boards.is_empty() {
+        "None chosen: agents can build and read logs, but not flash, erase or reset."
+    } else {
+        "The boards agents may touch. Reset is always allowed on them."
+    };
+    let project = opened.id;
+    let flash_agent = agent.clone();
+    let erase_agent = agent.clone();
+    List::new()
+        .child(permission_row(
+            ("agent-boards-row", index),
+            "Boards",
+            reach,
+            boards_select(index, opened, &agent, policy, entity, store).disabled(saving),
+        ))
+        .child(permission_row(
+            ("agent-flash-row", index),
+            "Flash",
+            "Build and write firmware to those boards.",
+            policy_switch(
+                ("agent-flash", index),
+                agent.flash,
+                saving,
+                move |flash| AgentConfig {
+                    flash,
+                    ..flash_agent.clone()
+                },
+                project,
+                entity,
+            ),
+        ))
+        .child(permission_row(
+            ("agent-erase-row", index),
+            "Erase",
+            "Wipe all flash on those boards, firmware and stored data.",
+            policy_switch(
+                ("agent-erase", index),
+                agent.erase,
+                saving,
+                move |erase| AgentConfig {
+                    erase,
+                    ..erase_agent.clone()
+                },
+                project,
+                entity,
+            ),
+        ))
+}
+
+fn policy_group(index: usize, opened: &Opened, entity: &Entity<Store>, store: &Store) -> Div {
+    let edit = store.policy_edits.get(&opened.project.dir);
+    let saving = edit == Some(&PolicyEdit::Saving);
+    let failure = match edit {
+        Some(PolicyEdit::Failed(message)) => {
+            let dir = opened.project.dir.clone();
+            let entity = entity.clone();
+            Some(
+                Banner::new(Severity::Error, message.clone())
+                    .title("Could not change the agent policy")
+                    .end_slot(
+                        Button::new(("policy-dismiss", index), "Dismiss")
+                            .style(ButtonStyle::Subtle)
+                            .size(ButtonSize::Compact)
+                            .on_click(move |_, _, cx| {
+                                let dir = dir.clone();
+                                entity.update(cx, |store, cx| store.dismiss_policy_error(&dir, cx));
+                            }),
+                    ),
             )
         }
-    }
+        Some(PolicyEdit::Saving) | None => None,
+    };
+    v_flex()
+        .gap(Spacing::Small.px())
+        .child(policy_header(opened, saving))
+        .child(policy_rows(index, opened, saving, entity, store))
+        .children(failure)
 }
 
 fn outcome_tag(outcome: &Outcome) -> Tag {
@@ -223,59 +473,131 @@ fn outcome_tag(outcome: &Outcome) -> Tag {
     }
 }
 
-fn activity_item(index: usize, activity: &Activity) -> ListItem {
-    let item = ListItem::new(("activity", index), activity.title.clone());
-    let item = match (&activity.outcome, &activity.detail) {
-        (Outcome::Ok, Some(detail)) => item.title_suffix(
-            Label::new(detail.clone())
+fn allowed_now(allow: &Allow, store: &Store) -> bool {
+    store
+        .projects
+        .iter()
+        .find(|opened| opened.project.dir == allow.project)
+        .and_then(|opened| opened.policy.as_ref().ok())
+        .is_some_and(|policy| policy.allows(allow.action, &allow.board))
+}
+
+fn allow_row(id: (SharedString, usize), call: &Activity, store: &Store) -> Option<AnyElement> {
+    let allow = call.allow.as_ref()?;
+    if allowed_now(allow, store) {
+        return Some(Tag::new("allowed now", Severity::Success).into_any_element());
+    }
+    let board = call
+        .board
+        .clone()
+        .unwrap_or_else(|| allow.board.clone().into());
+    let saving = store.policy_edits.get(&allow.project) == Some(&PolicyEdit::Saving);
+    Some(
+        Button::new(id, format!("Allow {} on {board}…", allow.action.as_str()))
+            .size(ButtonSize::Compact)
+            .disabled(saving)
+            .on_click(dispatch(AllowAgent {
+                allow: allow.clone(),
+                board: board.to_string(),
+            }))
+            .into_any_element(),
+    )
+}
+
+fn call_item(client: &SharedString, index: usize, call: &Activity, store: &Store) -> ListItem {
+    let id = || (client.clone(), index);
+    let mut below = Vec::new();
+    if call.detail.is_some() {
+        below.extend(call.args.clone().map(|args| {
+            Label::new(args)
                 .size(LabelSize::Small)
-                .color(Color::Placeholder)
-                .grow()
-                .truncate(),
-        ),
-        (Outcome::Denied(_) | Outcome::Failed(_), Some(detail)) => item.description(detail.clone()),
-        (_, None) => item,
+                .color(Color::Muted)
+                .truncate()
+                .into_any_element()
+        }));
+    }
+    below.extend(allow_row(
+        (format!("allow-{client}").into(), index),
+        call,
+        store,
+    ));
+    let item =
+        ListItem::new(id(), call.tool.clone()).when_some(call.board.clone(), |item, board| {
+            item.title_suffix(
+                Label::new(format!("on {board}"))
+                    .size(LabelSize::Small)
+                    .color(Color::Placeholder)
+                    .grow()
+                    .truncate(),
+            )
+        });
+    let item = match (&call.detail, &call.args) {
+        (Some(detail), _) => {
+            item.description(detail.clone())
+                .description_color(match call.outcome {
+                    Outcome::Denied(_) => Color::Error,
+                    Outcome::Ok | Outcome::Failed(_) => Color::Muted,
+                })
+        }
+        (None, Some(args)) => item.description(args.clone()),
+        (None, None) => item,
     };
-    item.end_slot(
-        h_flex()
+    item.when(!below.is_empty(), |item| {
+        item.below(
+            v_flex()
+                .items_start()
+                .gap(Spacing::Small.px())
+                .children(below),
+        )
+    })
+    .end_slot(
+        v_flex()
             .w_full()
-            .justify_between()
-            .gap(Spacing::Medium.px())
+            .items_end()
+            .gap(px(2.))
+            .child(outcome_tag(&call.outcome))
             .child(
-                Label::new(activity.ago.clone())
+                Label::new(call.when.clone())
                     .size(LabelSize::XSmall)
                     .color(Color::Placeholder),
-            )
-            .child(outcome_tag(&activity.outcome)),
+            ),
     )
     .end_width(end_column())
 }
 
-fn activity(recent: &[Activity], all: Entity<bool>, cx: &App) -> AnyElement {
-    if recent.is_empty() {
-        return Label::new(
-            "Nothing yet. When an agent flashes or reads a board, it shows up here.",
-        )
-        .color(Color::Placeholder)
-        .into_any_element();
-    }
+fn client_calls(group: &ClientActivity, all: Entity<bool>, store: &Store, cx: &App) -> Div {
+    let total = group.calls.len();
     let shown = if *all.read(cx) {
-        recent.len()
+        total
     } else {
-        ACTIVITY_SHOWN.min(recent.len())
+        CALLS_SHOWN.min(total)
     };
-    let hidden = recent.len() - shown;
+    let hidden = total - shown;
+    let count = match total {
+        1 => "1 call".to_string(),
+        count => format!("{count} calls"),
+    };
     v_flex()
-        .gap(Spacing::Medium.px())
+        .gap(Spacing::Small.px())
+        .child(
+            h_flex()
+                .gap(Spacing::Small.px())
+                .child(Label::new(group.client.clone()).weight(FontWeight::MEDIUM))
+                .child(
+                    Label::new(format!("{count} · last {}", group.last))
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder),
+                ),
+        )
         .child(
             List::new().children(
-                recent[..shown]
+                group.calls[..shown]
                     .iter()
                     .enumerate()
-                    .map(|(index, activity)| activity_item(index, activity)),
+                    .map(|(index, call)| call_item(&group.client, index, call, store)),
             ),
         )
-        .when(recent.len() > ACTIVITY_SHOWN, |column| {
+        .when(total > CALLS_SHOWN, |column| {
             let label = if hidden > 0 {
                 format!("Show {hidden} more")
             } else {
@@ -283,18 +605,41 @@ fn activity(recent: &[Activity], all: Entity<bool>, cx: &App) -> AnyElement {
             };
             column.child(
                 h_flex().child(
-                    Button::new("activity-toggle", label)
-                        .style(ButtonStyle::Subtle)
-                        .size(ButtonSize::Compact)
-                        .on_click(move |_, _, cx| {
-                            all.update(cx, |all, cx| {
-                                *all = !*all;
-                                cx.notify();
-                            });
-                        }),
+                    Button::new(
+                        ElementId::Name(format!("activity-toggle-{}", group.client).into()),
+                        label,
+                    )
+                    .style(ButtonStyle::Subtle)
+                    .size(ButtonSize::Compact)
+                    .on_click(move |_, _, cx| {
+                        all.update(cx, |all, cx| {
+                            *all = !*all;
+                            cx.notify();
+                        });
+                    }),
                 ),
             )
         })
+}
+
+fn activity(store: &Store, expanded: Vec<Entity<bool>>, cx: &App) -> AnyElement {
+    if store.live.clients.is_empty() {
+        return Label::new(
+            "Nothing yet. Calls show up here as agents make them: builds, flashes, logs read.",
+        )
+        .color(Color::Placeholder)
+        .into_any_element();
+    }
+    v_flex()
+        .gap(Spacing::XLarge.px())
+        .children(
+            store
+                .live
+                .clients
+                .iter()
+                .zip(expanded)
+                .map(|(group, all)| client_calls(group, all, store, cx)),
+        )
         .into_any_element()
 }
 
@@ -321,7 +666,21 @@ fn espx_banner(problem: &EspxProblem, connections: &Entity<Connections>) -> Bann
 
 impl RenderOnce for AgentsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let all = window.use_keyed_state("agents-activity-all", cx, |_, _| false);
+        let clients: Vec<SharedString> = self
+            .store
+            .read(cx)
+            .live
+            .clients
+            .iter()
+            .map(|group| group.client.clone())
+            .collect();
+        let expanded: Vec<Entity<bool>> = clients
+            .into_iter()
+            .map(|client| {
+                let key = ElementId::Name(format!("activity-all-{client}").into());
+                window.use_keyed_state(key, cx, |_, _| false)
+            })
+            .collect();
         let store = self.store.read(cx);
         let connections = store.connections.read(cx);
         let missing_espx = match &connections.espx {
@@ -344,17 +703,18 @@ impl RenderOnce for AgentsPage {
                 .into_any_element()
         };
         let policies = if store.projects.is_empty() {
-            Label::new("Open a project to see what its agents may do.")
+            Label::new("Open a project to choose what its agents may do.")
                 .color(Color::Placeholder)
                 .into_any_element()
         } else {
-            List::new()
+            v_flex()
+                .gap(Spacing::XLarge.px())
                 .children(
                     store
                         .projects
                         .iter()
                         .enumerate()
-                        .map(|(index, opened)| policy_item(index, opened, store)),
+                        .map(|(index, opened)| policy_group(index, opened, &self.store, store)),
                 )
                 .into_any_element()
         };
@@ -372,7 +732,7 @@ impl RenderOnce for AgentsPage {
             ))
             .child(clients)
             .child(Section::new("Project permissions").description(
-                "What agents may do to boards, from `[agent]` in each open project's espx.toml.",
+                "What agents may do to boards, kept in `[agent]` of each open project's espx.toml. Changes are written there at once; other lines and comments stay as they were.",
             ))
             .child(policies)
             .child(
@@ -383,6 +743,6 @@ impl RenderOnce for AgentsPage {
                         .color(Color::Placeholder),
                 ),
             )
-            .child(activity(&store.live.recent, all, cx))
+            .child(activity(store, expanded, cx))
     }
 }
