@@ -15,7 +15,7 @@ use espx_core::hub::{
     Sequenced, Server, SessionId,
 };
 use espx_core::paths::{self, resolve_dir};
-use espx_core::recover::{self, RETRY_BAUD};
+use espx_core::recover::{self, Flashed};
 use espx_core::scaffold::{self, NewProject};
 use espx_core::setup::{self, Progress};
 use espx_core::size::Size;
@@ -164,10 +164,16 @@ pub fn key(target: &BoardTarget) -> BoardId {
     BoardId(target.id.clone())
 }
 
+#[derive(Default)]
+pub struct Involved {
+    pub board: Option<String>,
+    pub project: Option<PathBuf>,
+}
+
 pub struct Call {
     pub shared: Arc<Shared>,
     pub client: String,
-    pub board: Option<String>,
+    pub involved: Involved,
 }
 
 impl Call {
@@ -198,7 +204,8 @@ impl Call {
             },
             None => config::resolve_board(dir, port)?,
         };
-        self.board = Some(target.id.clone());
+        self.involved.board = Some(target.id.clone());
+        self.involved.project = dir.map(Path::to_path_buf);
         Ok(target)
     }
 
@@ -784,12 +791,6 @@ fn tail(lines: &[String], count: usize) -> Vec<String> {
     lines[lines.len().saturating_sub(count)..].to_vec()
 }
 
-struct Flashed {
-    result: Result<(), Error>,
-    lines: Vec<String>,
-    retried: bool,
-}
-
 fn flash_with_retry(
     call: &Call,
     job: &Job,
@@ -798,47 +799,39 @@ fn flash_with_retry(
     baud: Option<u32>,
     extra: &[String],
 ) -> Flashed {
-    let mut lines = Vec::new();
-    let attempt = |baud: Option<u32>, lines: &mut Vec<String>| {
-        call.hub(board.as_str()).flash(
-            board,
-            project,
-            FlashOptions {
-                baud,
-                extra: extra.to_vec(),
-                holder: Some(call.holder()),
-            },
-            &mut |line| cargo_line(job, lines, line.to_string()),
-        )
-    };
-    let mut result = attempt(baud, &mut lines);
-    let mut retried = baud == Some(RETRY_BAUD);
-    if matches!(&result, Err(e) if !matches!(e, Error::Interrupted))
-        && recover::connection_failed(&lines)
-        && !retried
-        && !job.is_cancelled()
-    {
-        job.line("espx: the bootloader did not answer; retrying at 115200 baud");
-        lines.clear();
-        result = attempt(Some(RETRY_BAUD), &mut lines);
-        retried = true;
-    }
-    Flashed {
-        result,
-        lines,
-        retried,
-    }
+    recover::flash_with_retry(
+        baud,
+        || {
+            if job.is_cancelled() {
+                return false;
+            }
+            job.line("espx: the bootloader did not answer; retrying at 115200 baud");
+            true
+        },
+        |baud, lines| {
+            call.hub(board.as_str()).flash(
+                board,
+                project,
+                FlashOptions {
+                    baud,
+                    extra: extra.to_vec(),
+                    holder: Some(call.holder()),
+                },
+                &mut |line| cargo_line(job, lines, line.to_string()),
+            )
+        },
+    )
 }
 
-fn flash_failure(error: Error, flashed: &Flashed) -> Result<Reply, Error> {
+fn flash_failure(error: &Error, flashed: &Flashed) -> Result<Reply, Error> {
     if matches!(error, Error::Interrupted) {
-        return Err(error);
+        return Err(Error::Interrupted);
     }
-    let mut reply = Reply::from_error(&error)
+    let mut reply = Reply::from_error(error)
         .with("tail", json!(tail(&flashed.lines, 30)))
         .with("retried", json!(flashed.retried))
         .with_body(tail(&flashed.lines, 30).join("\n"));
-    if let Some(needs) = recover::diagnose(&error, &flashed.lines, flashed.retried) {
+    if let Some(needs) = flashed.needs_human() {
         reply.summary = format!("Flashing failed and needs a person: {}", needs.message);
         reply = reply.with("needs_human", value(&needs));
     }
@@ -897,9 +890,8 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     let board = key(&target);
     let session = call.shared.session_for(board.as_str()).map(|(id, _)| id);
     let from = session.and_then(|session| call.hub(board.as_str()).end(session).ok());
-    let mut flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
-    let result = std::mem::replace(&mut flashed.result, Ok(()));
-    if let Err(error) = result {
+    let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
+    if let Err(error) = &flashed.result {
         return flash_failure(error, &flashed);
     }
     let boot = session
@@ -1359,9 +1351,8 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
         },
     )?;
     let from = call.hub(board.as_str()).end(session)?;
-    let mut flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
-    let result = std::mem::replace(&mut flashed.result, Ok(()));
-    if let Err(error) = result {
+    let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
+    if let Err(error) = &flashed.result {
         return flash_failure(error, &flashed);
     }
     job.progress("flashed; watching the boot log", None);

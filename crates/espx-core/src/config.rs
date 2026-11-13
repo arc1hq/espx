@@ -44,6 +44,48 @@ fn allowed() -> bool {
     true
 }
 
+impl Default for AgentConfig {
+    fn default() -> AgentConfig {
+        AgentConfig {
+            boards: None,
+            erase: false,
+            flash: true,
+        }
+    }
+}
+
+impl AgentConfig {
+    #[must_use]
+    pub fn allowing(
+        &self,
+        project: &ProjectConfig,
+        names: &Names,
+        action: Action,
+        board: &str,
+    ) -> AgentConfig {
+        let mut agent = self.clone();
+        let current = ProjectConfig {
+            agent: Some(self.clone()),
+            ..project.clone()
+        };
+        let policy = AgentPolicy::new(&current, names);
+        if !policy.boards.iter().any(|known| same(known, board)) {
+            let mut boards = agent
+                .boards
+                .clone()
+                .unwrap_or_else(|| project.board_id().map(str::to_string).into_iter().collect());
+            boards.push(board.to_string());
+            agent.boards = Some(boards);
+        }
+        match action {
+            Action::Flash => agent.flash = true,
+            Action::Erase => agent.erase = true,
+            Action::Reset => {}
+        }
+        agent
+    }
+}
+
 impl ProjectConfig {
     pub fn path(dir: &Path) -> PathBuf {
         dir.join(PROJECT_FILE)
@@ -76,6 +118,10 @@ impl ProjectConfig {
 
     pub fn baud(&self) -> Option<u32> {
         self.board.as_ref().and_then(|board| board.baud)
+    }
+
+    pub fn agent_config(&self) -> AgentConfig {
+        self.agent.clone().unwrap_or_default()
     }
 
     pub fn text(&self) -> String {
@@ -326,6 +372,12 @@ pub enum Action {
 }
 
 impl Action {
+    pub fn named(name: &str) -> Option<Action> {
+        [Action::Flash, Action::Erase, Action::Reset]
+            .into_iter()
+            .find(|action| action.as_str() == name)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Flash => "flash",
@@ -411,6 +463,18 @@ pub fn set_agent(project_dir: &Path, agent: &AgentConfig) -> Result<ProjectConfi
     std::fs::write(&staged, edited).map_err(failed)?;
     std::fs::rename(&staged, &path).map_err(failed)?;
     Ok(config)
+}
+
+pub fn allow_agent(
+    project_dir: &Path,
+    action: Action,
+    board: &str,
+) -> Result<ProjectConfig, Error> {
+    let project = ProjectConfig::load(project_dir)?;
+    let agent = project
+        .agent_config()
+        .allowing(&project, &Names::load()?, action, board);
+    set_agent(project_dir, &agent)
 }
 
 pub fn edit_agent(
@@ -701,6 +765,26 @@ mod tests {
             erase,
             flash,
         }
+    }
+
+    #[test]
+    fn allowing_a_denied_call_adds_the_board_and_turns_the_action_on() {
+        let bound = ProjectConfig::bound_to(C6);
+        let none = Names::default();
+        let other = "AA:BB";
+        let agent = AgentConfig::default().allowing(&bound, &none, Action::Flash, other);
+        assert_eq!(agent, policy(Some(&[C6, other]), true, false));
+        let agent = AgentConfig::default().allowing(&bound, &none, Action::Erase, C6);
+        assert_eq!(agent, policy(None, true, true));
+        let closed = policy(Some(&[]), false, false);
+        let agent = closed.allowing(&ProjectConfig::default(), &none, Action::Flash, other);
+        assert_eq!(agent, policy(Some(&[other]), true, false));
+        let named = names("[names]\n\"58:8c:81:53:ad:2c\" = \"bench\"\n");
+        let listed = policy(Some(&["bench"]), true, false);
+        let agent = listed.allowing(&ProjectConfig::default(), &named, Action::Reset, C6);
+        assert_eq!(agent, listed);
+        assert_eq!(Action::named("erase"), Some(Action::Erase));
+        assert_eq!(Action::named("monitor"), None);
     }
 
     fn edited(text: &str, agent: &AgentConfig) -> String {

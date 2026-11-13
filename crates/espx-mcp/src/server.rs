@@ -3,7 +3,7 @@ use crate::jobs::{self, Job, Progress, Waited, DEFAULT_WAIT};
 use crate::params;
 use crate::reply::Reply;
 use crate::resources;
-use crate::tools::{self, Call, Shared};
+use crate::tools::{self, Call, Involved, Shared};
 use espx_core::audit;
 use espx_core::error::Error;
 use espx_core::update;
@@ -52,7 +52,7 @@ impl Espx {
         client: String,
         context: &RequestContext<RoleServer>,
         work: impl FnOnce(&mut Call, &AtomicBool) -> Result<Reply, Error> + Send + 'static,
-    ) -> (Result<Reply, Error>, Option<String>) {
+    ) -> (Result<Reply, Error>, Involved) {
         let shared = Arc::clone(&self.shared);
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
@@ -60,16 +60,16 @@ impl Espx {
             let mut call = Call {
                 shared,
                 client,
-                board: None,
+                involved: Involved::default(),
             };
             let result = work(&mut call, &flag);
-            (result, call.board)
+            (result, call.involved)
         });
         tokio::select! {
-            joined = task => joined.unwrap_or_else(|e| (Err(Error::CommandFailed(e.to_string())), None)),
+            joined = task => joined.unwrap_or_else(|e| (Err(Error::CommandFailed(e.to_string())), Involved::default())),
             () = context.ct.cancelled() => {
                 cancel.store(true, Ordering::SeqCst);
-                (Err(Error::Interrupted), None)
+                (Err(Error::Interrupted), Involved::default())
             }
         }
     }
@@ -86,10 +86,10 @@ impl Espx {
             let mut call = Call {
                 shared,
                 client,
-                board: None,
+                involved: Involved::default(),
             };
             let result = work(&mut call, job);
-            record(audit, call.board, &result);
+            record(audit, call.involved, &result);
             result
         })
     }
@@ -229,16 +229,16 @@ impl Espx {
             let outcome = match &result {
                 Ok(reply) | Err(reply) => Ok(reply.clone()),
             };
-            record(audit, None, &outcome);
+            record(audit, Involved::default(), &outcome);
             return result;
         }
         let tool = name.to_string();
-        let (result, board) = self
+        let (result, involved) = self
             .direct(client, context, move |call, cancel| {
                 run_direct(&tool, &args, call, cancel)
             })
             .await;
-        record(audit, board, &result);
+        record(audit, involved, &result);
         result.map_err(Reply::from)
     }
 }
@@ -287,9 +287,19 @@ fn parse<T: DeserializeOwned>(tool: &str, args: &Value) -> Result<T, Reply> {
     serde_json::from_value(args.clone()).map_err(|e| Reply::invalid(tool, e))
 }
 
-fn record(mut call: audit::Call, board: Option<String>, result: &Result<Reply, Error>) {
-    if let Some(board) = board {
+fn record(mut call: audit::Call, involved: Involved, result: &Result<Reply, Error>) {
+    if let Some(board) = involved.board {
         call.board(&board);
+    }
+    if let Some(project) = involved.project {
+        call.project(&project);
+    }
+    let needs = match result {
+        Ok(reply) => reply.data.get("needs_human").cloned(),
+        Err(_) => None,
+    };
+    if let Some(needs) = needs.and_then(|needs| serde_json::from_value(needs).ok()) {
+        call.needs_human(needs);
     }
     let entry = match result {
         Ok(reply) if reply.error => {

@@ -105,13 +105,15 @@ crates/espx-core/
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
                    hub.sock, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
-                   set_agent and edit_agent (the [agent] table rewritten in place)
+                   set_agent and edit_agent (the [agent] table rewritten in place),
+                   AgentConfig::allowing and allow_agent (the change that lets a denied call through)
     audit.rs       the agent audit log: Entry, Outcome, Call, record, read
     clients.rs     MCP clients (Claude Code, Codex, Cursor, VS Code, Claude Desktop): Machine
                    (where their files and programs are), State (installed, espx's entry),
                    connect/disconnect as a Change (command or file), apply, the espx binary
     context.rs     Context (project, chip, board, bound board, crates, features, examples, attached), gather, markdown
-    recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD
+    recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD,
+                   flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose)
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
     fetch.rs       curl + sha256 + tar + rename, shared by update and tools
@@ -955,6 +957,14 @@ wanted policy with the rest of the file unchanged; otherwise (an inline
 `Error::PolicyNotEditable` and nothing is written. The file is staged as
 `espx.toml.new` and renamed.
 
+`AgentConfig::allowing(project, names, action, board)` is the smallest
+change that lets a denied call through: the board is added to `boards` (the
+explicit list, or the `[board] id` default made explicit) unless the policy
+already lists it, and `flash` or `erase` is turned on for those actions;
+`reset` needs only the board. `config::allow_agent(project_dir, action,
+board)` loads the file, applies it and writes it through `set_agent`.
+`Action::named` reads the action back from `Error::PolicyDenied`'s string.
+
 **The MCP server.** `espx mcp` is `espx_mcp::run()`: rmcp (the official
 Rust SDK) over stdio on a multi-threaded tokio runtime, the only place tokio
 is allowed. `server.rs` implements `ServerHandler` by hand (no `#[tool]`
@@ -1047,7 +1057,14 @@ cursor, so `monitor_read` with no `since`/`cursor` returns only what is new.
 `recover::RETRY_BAUD`; if that fails too, or the board is not on the bus at
 all (`BoardNotAttached`, no port, `Serial port not found`), the result
 carries `needs_human: {action: download_mode | replug, message}` from
-`recover::diagnose`. Nothing else asks for a person.
+`recover::diagnose`. Nothing else asks for a person. The retry is
+`recover::flash_with_retry(baud, before_retry, attempt)`, which the MCP
+server and the desktop app's Run share: `attempt` flashes at the baud it is
+given and collects espflash's lines, `before_retry` may refuse the second
+try (a cancelled job), and `Flashed::needs_human` is the diagnosis
+(`None` on success or `Interrupted`). The MCP server also writes it into the
+call's audit entry, which is how the desktop app learns that an agent's
+flash needs a person.
 
 **AGENTS.md and context.** `scaffold::create` writes `AGENTS.md` after
 `README.md` and `espx.toml`: `context::markdown` of `context::gather`, which
@@ -1094,9 +1111,14 @@ espx -- <exe> mcp` or `codex mcp add ..` line and never runs it, and writes
 a JSON client's file through `clients::apply` unless `--print`.
 
 **The audit log.** `audit::record(&Entry)` appends one JSON line to
-`~/.espx/agent.log`: `{ts, client, tool, args, board?, outcome, detail?,
-ms}`, `outcome` being `ok`, `denied` (a `PolicyDenied`) or `failed`, with the
-`ErrorReport` as `detail`. `audit::Call::start(client, tool, args)` stamps
+`~/.espx/agent.log`: `{ts, client, tool, args, board?, project?, outcome,
+detail?, denied?, needs_human?, ms}`, `outcome` being `ok`, `denied` (a
+`PolicyDenied`) or `failed`, with the `ErrorReport` as `detail`. `board` and
+`project` are what `Call::target` resolved (the board id and the project
+directory whose policy was checked), `denied` is the refused
+`config::Action` (from `Error::PolicyDenied`, so the entry says what to allow
+without parsing the message), and `needs_human` is a failed flash's
+`recover::NeedsHuman`, copied from the reply. `audit::Call::start(client, tool, args)` stamps
 and times a call and `finish(&result)` makes the entry. Each line is one
 `write_all` on an `O_APPEND` file, so concurrent writers interleave whole
 lines. `audit::read(tail)` skips lines that do not parse (a torn write) and

@@ -82,7 +82,7 @@ pub fn read(shared: &Arc<Shared>, uri: &str) -> Result<ResourceContents, Error> 
     let call = Call {
         shared: Arc::clone(shared),
         client: "resource".to_string(),
-        board: None,
+        involved: tools::Involved::default(),
     };
     let (text, mime) = if path == "boards" {
         (

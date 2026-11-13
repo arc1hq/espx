@@ -302,11 +302,12 @@ Every tool call an agent makes is appended to `~/.espx/agent.log`, one JSON
 object per line:
 
 ```json
-{"ts":1762862645123,"client":"claude-code","tool":"flash","args":{"dir":"/work/blinky"},"board":"58:8C:81:53:AD:2C","outcome":"ok","ms":8400}
+{"ts":1762862645123,"client":"claude-code","tool":"flash","args":{"dir":"/work/blinky"},"board":"58:8C:81:53:AD:2C","project":"/work/blinky","outcome":"ok","ms":8400}
 ```
 
 `outcome` is `ok`, `denied` or `failed`, the last two with the error as
-`detail`. `espx log` prints it, `--tail N` the last N entries, `--json` as one
+`detail`. A denied call also names the refused action (`"denied":"erase"`),
+and a flash that needs a person carries `needs_human`. `espx log` prints it, `--tail N` the last N entries, `--json` as one
 JSON document.
 
 ## AI agents over MCP

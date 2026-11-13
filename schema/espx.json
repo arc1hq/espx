@@ -2891,6 +2891,32 @@
             "null"
           ]
         },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "denied": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "needs_human": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsHuman"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ms": {
           "type": "integer",
           "format": "uint64",

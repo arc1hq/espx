@@ -47,6 +47,45 @@ impl NeedsHuman {
     }
 }
 
+pub struct Flashed {
+    pub result: Result<(), Error>,
+    pub lines: Vec<String>,
+    pub retried: bool,
+}
+
+impl Flashed {
+    pub fn needs_human(&self) -> Option<NeedsHuman> {
+        match &self.result {
+            Ok(()) | Err(Error::Interrupted) => None,
+            Err(error) => diagnose(error, &self.lines, self.retried),
+        }
+    }
+}
+
+pub fn flash_with_retry(
+    baud: Option<u32>,
+    before_retry: impl FnOnce() -> bool,
+    mut attempt: impl FnMut(Option<u32>, &mut Vec<String>) -> Result<(), Error>,
+) -> Flashed {
+    let mut lines = Vec::new();
+    let mut result = attempt(baud, &mut lines);
+    let mut retried = baud == Some(RETRY_BAUD);
+    if matches!(&result, Err(error) if !matches!(error, Error::Interrupted))
+        && connection_failed(&lines)
+        && !retried
+        && before_retry()
+    {
+        lines.clear();
+        result = attempt(Some(RETRY_BAUD), &mut lines);
+        retried = true;
+    }
+    Flashed {
+        result,
+        lines,
+        retried,
+    }
+}
+
 fn mentions(lines: &[String], markers: &[&str]) -> bool {
     lines
         .iter()
@@ -99,6 +138,44 @@ mod tests {
             serde_json::to_value(&needs).unwrap()["action"],
             "download_mode"
         );
+    }
+
+    #[test]
+    fn a_silent_bootloader_is_tried_once_more_at_the_retry_baud() {
+        let silent = "  × Error while connecting to device";
+        let mut bauds = Vec::new();
+        let flashed = flash_with_retry(
+            Some(921_600),
+            || true,
+            |baud, lines| {
+                bauds.push(baud);
+                lines.push(silent.to_string());
+                Err(Error::CommandFailed("x".into()))
+            },
+        );
+        assert_eq!(bauds, [Some(921_600), Some(RETRY_BAUD)]);
+        assert!(flashed.retried);
+        assert_eq!(
+            flashed.needs_human().map(|needs| needs.action),
+            Some(HumanAction::DownloadMode)
+        );
+        let mut tries = 0;
+        let flashed = flash_with_retry(
+            None,
+            || false,
+            |_, lines| {
+                tries += 1;
+                lines.push(silent.to_string());
+                Err(Error::CommandFailed("x".into()))
+            },
+        );
+        assert_eq!(tries, 1);
+        assert_eq!(flashed.needs_human(), None);
+        let flashed = flash_with_retry(None, || true, |_, _| Err(Error::Interrupted));
+        assert!(!flashed.retried);
+        assert_eq!(flashed.needs_human(), None);
+        let flashed = flash_with_retry(None, || true, |_, _| Ok(()));
+        assert!(flashed.result.is_ok() && flashed.needs_human().is_none());
     }
 
     #[test]

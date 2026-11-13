@@ -542,7 +542,10 @@ fn cancelling_the_call_cancels_the_job_and_policy_guards_the_board() {
         denied["structuredContent"]["error"]["code"], "policy_denied",
         "{denied}"
     );
-    assert!(server.audit().contains("\"outcome\":\"denied\""));
+    let audit = server.audit();
+    assert!(audit.contains("\"outcome\":\"denied\""), "{audit}");
+    assert!(audit.contains("\"denied\":\"flash\""), "{audit}");
+    assert!(audit.contains("\"project\":"), "{audit}");
 }
 
 #[test]

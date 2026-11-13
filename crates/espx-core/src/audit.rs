@@ -1,6 +1,8 @@
+use crate::config::Action;
 use crate::error::{Error, ErrorReport};
 use crate::event::now_ms;
 use crate::paths;
+use crate::recover::NeedsHuman;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,8 +21,14 @@ pub struct Entry {
     pub args: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     #[serde(flatten)]
     pub outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub denied: Option<Action>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_human: Option<NeedsHuman>,
     pub ms: u64,
 }
 
@@ -57,6 +65,8 @@ pub struct Call {
     tool: String,
     args: Value,
     board: Option<String>,
+    project: Option<String>,
+    needs_human: Option<NeedsHuman>,
 }
 
 impl Call {
@@ -68,6 +78,8 @@ impl Call {
             tool: tool.to_string(),
             args,
             board: None,
+            project: None,
+            needs_human: None,
         }
     }
 
@@ -75,14 +87,29 @@ impl Call {
         self.board = Some(board.to_string());
     }
 
+    pub fn project(&mut self, dir: &Path) {
+        self.project = Some(dir.display().to_string());
+    }
+
+    pub fn needs_human(&mut self, needs: NeedsHuman) {
+        self.needs_human = Some(needs);
+    }
+
     pub fn finish<T>(self, result: &Result<T, Error>) -> Entry {
+        let denied = match result {
+            Err(Error::PolicyDenied { action, .. }) => Action::named(action),
+            Ok(_) | Err(_) => None,
+        };
         Entry {
             ts: self.ts,
             client: self.client,
             tool: self.tool,
             args: self.args,
             board: self.board,
+            project: self.project,
             outcome: Outcome::of(result),
+            denied,
+            needs_human: self.needs_human,
             ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
         }
     }
@@ -144,7 +171,10 @@ mod tests {
             tool: tool.to_string(),
             args: json!({"dir": "/p"}),
             board: Some("58:8C:81:53:AD:2C".to_string()),
+            project: None,
             outcome,
+            denied: None,
+            needs_human: None,
             ms: 1200,
         }
     }
@@ -178,6 +208,28 @@ mod tests {
         assert_eq!(entry.outcome, Outcome::Ok);
         assert_eq!(entry.board.as_deref(), Some("/dev/cu.usbmodem2101"));
         assert!(entry.ts > 0);
+    }
+
+    #[test]
+    fn a_call_keeps_its_project_the_denied_action_and_what_a_person_must_do() {
+        let mut call = Call::start("claude-code", "erase", json!({}));
+        call.project(Path::new("/p"));
+        let denied = call.finish::<()>(&Err(Error::PolicyDenied {
+            action: "erase",
+            board: "58:8C".to_string(),
+        }));
+        assert_eq!(denied.denied, Some(Action::Erase));
+        assert_eq!(denied.project.as_deref(), Some("/p"));
+        let mut call = Call::start("claude-code", "flash", json!({}));
+        call.needs_human(NeedsHuman::new(crate::recover::HumanAction::DownloadMode));
+        let entry = call.finish::<()>(&Err(Error::CommandFailed("x".into())));
+        let line = serde_json::to_value(&entry).unwrap();
+        assert_eq!(line["needs_human"]["action"], "download_mode");
+        assert!(line.get("denied").is_none());
+        assert_eq!(
+            parse(&serde_json::to_string(&entry).unwrap(), None),
+            [entry]
+        );
     }
 
     #[test]
