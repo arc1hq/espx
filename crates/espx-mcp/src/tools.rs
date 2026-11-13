@@ -823,11 +823,12 @@ fn flash_with_retry(
     )
 }
 
-fn flash_failure(error: &Error, flashed: &Flashed) -> Result<Reply, Error> {
+fn flash_failure(error: &Error, flashed: &Flashed, port: &str) -> Result<Reply, Error> {
     if matches!(error, Error::Interrupted) {
         return Err(Error::Interrupted);
     }
-    let mut reply = Reply::from_error(error)
+    let busy = recover::busy_port(&flashed.lines, port);
+    let mut reply = Reply::from_error(busy.as_ref().unwrap_or(error))
         .with("tail", json!(tail(&flashed.lines, 30)))
         .with("retried", json!(flashed.retried))
         .with_body(tail(&flashed.lines, 30).join("\n"));
@@ -892,7 +893,7 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     let from = session.and_then(|session| call.hub(board.as_str()).end(session).ok());
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     if let Err(error) = &flashed.result {
-        return flash_failure(error, &flashed);
+        return flash_failure(error, &flashed, &target.port);
     }
     let boot = session
         .zip(from)
@@ -1353,7 +1354,7 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
     let from = call.hub(board.as_str()).end(session)?;
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     if let Err(error) = &flashed.result {
-        return flash_failure(error, &flashed);
+        return flash_failure(error, &flashed, &target.port);
     }
     job.progress("flashed; watching the boot log", None);
     let wait = Duration::from_secs(args.timeout_s.unwrap_or(if script.expect.is_empty() {

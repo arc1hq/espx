@@ -371,7 +371,8 @@ tests/
                    recording-c6-{swreset,watchdog,panicreset,exception}.jsonl are the
                    boot-reason and exception captures, the last two with their ELFs
                    (panicreset-c6.elf, exception-c6.elf), recorded from /private/tmp/espx-b/sig;
-                   cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams
+                   cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams;
+                   flash-busy-c6.txt is espflash on a port another program held
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```
@@ -1070,7 +1071,14 @@ cursor, so `monitor_read` with no `since`/`cursor` returns only what is new.
 `recover::RETRY_BAUD`; if that fails too, or the board is not on the bus at
 all (`BoardNotAttached`, no port, `Serial port not found`), the result
 carries `needs_human: {action: download_mode | replug, message}` from
-`recover::diagnose`. Nothing else asks for a person. The retry is
+`recover::diagnose`. Nothing else asks for a person. A port another
+program holds open is neither: espflash then prints `Failed to open serial
+port` and `Error while connecting to device` above `Device or resource busy`
+(`tests/fixtures/flash-busy-c6.txt`), so `recover::port_busy` keeps that
+output from counting as a silent bootloader (no retry) or a missing board
+(no replug), and the MCP server reports it as `recover::busy_port`'s
+`BoardUnreachable` naming the port, the same message the desktop's Run
+shows when it cannot attach. The retry is
 `recover::flash_with_retry(baud, before_retry, attempt)`, which the MCP
 server and the desktop app's Run share: `attempt` flashes at the baud it is
 given and collects espflash's lines, `before_retry` may refuse the second
@@ -1876,6 +1884,17 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 - `espx monitor` on a defmt board without `--dir` pointing at the project
   prints the boot log and then raw frame bytes after a `warning`: without the
   release binary there is nothing to decode with. Pass `--dir`.
+- Never pass espflash `--before no-reset` (or `no-reset-no-sync`) to a C6 on
+  native USB that is running firmware: the firmware does not read the USB
+  serial port, the sync bytes cannot drain, and on macOS the process hangs
+  in the tty close (`ps` shows `E` or `U`, `kill -9` does nothing), with every
+  later open of the port hanging behind it. It clears when the chip reads
+  the port again: a person pressing BOOT and RESET, a replug, or the
+  download-mode DTR/RTS sequence sent as CDC `SET_CONTROL_LINE_STATE`
+  requests straight to the USB device (IOKit's `IOUSBHostDevice`, which
+  needs no open of the tty), after which the ROM bootloader drains it. So
+  there is no honest way to make this board's bootloader fail to answer from
+  the host; the `download_mode` path is tested by code.
 - On the C6 the native USB port survives a software reset and espflash's
   hard reset after flashing (measured: no `detached`), but vanishes in deep
   sleep and comes back on wake, possibly under another path on other hosts.

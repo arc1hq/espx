@@ -1,0 +1,6 @@
+[2026-11-13T07:11:00Z INFO ] Serial port: '/dev/cu.usbmodem2101'
+[2026-11-13T07:11:00Z INFO ] Connecting...
+Error:   × Failed to open serial port /dev/cu.usbmodem2101
+  ├─▶ Error while connecting to device
+  ╰─▶ Device or resource busy
+

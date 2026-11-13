@@ -20,6 +20,8 @@ const GONE: &[&str] = &[
     "espflash::no_serial",
 ];
 
+const BUSY: &[&str] = &["Device or resource busy", "Resource busy"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HumanAction {
@@ -92,8 +94,21 @@ fn mentions(lines: &[String], markers: &[&str]) -> bool {
         .any(|line| markers.iter().any(|marker| line.contains(marker)))
 }
 
+pub fn port_busy(lines: &[String]) -> bool {
+    mentions(lines, BUSY)
+}
+
+pub fn busy_port(lines: &[String], port: &str) -> Option<Error> {
+    BUSY.iter()
+        .find(|marker| mentions(lines, &[marker]))
+        .map(|marker| Error::BoardUnreachable {
+            port: Some(port.to_string()),
+            detail: (*marker).to_string(),
+        })
+}
+
 pub fn connection_failed(lines: &[String]) -> bool {
-    mentions(lines, NO_SYNC)
+    mentions(lines, NO_SYNC) && !port_busy(lines)
 }
 
 pub fn board_missing(error: &Error, lines: &[String]) -> bool {
@@ -101,11 +116,13 @@ pub fn board_missing(error: &Error, lines: &[String]) -> bool {
         Error::PortRequired { ports } => ports.is_empty(),
         Error::BoardNotAttached(_) => true,
         Error::BoardUnreachable { detail, .. } => {
-            detail.contains("not found")
-                || detail.contains("No such file")
-                || mentions(std::slice::from_ref(detail), GONE)
+            let detail = std::slice::from_ref(detail);
+            !port_busy(detail)
+                && (detail[0].contains("not found")
+                    || detail[0].contains("No such file")
+                    || mentions(detail, GONE))
         }
-        _ => mentions(lines, GONE),
+        _ => mentions(lines, GONE) && !port_busy(lines),
     }
 }
 
@@ -176,6 +193,36 @@ mod tests {
         assert_eq!(flashed.needs_human(), None);
         let flashed = flash_with_retry(None, || true, |_, _| Ok(()));
         assert!(flashed.result.is_ok() && flashed.needs_human().is_none());
+    }
+
+    #[test]
+    fn a_port_another_program_holds_is_neither_retried_nor_a_replug() {
+        let output = lines(include_str!("../../../tests/fixtures/flash-busy-c6.txt"));
+        assert!(port_busy(&output));
+        assert!(!connection_failed(&output));
+        let error = Error::CommandFailed("cargo espflash flash failed (exit code 1)".into());
+        assert_eq!(diagnose(&error, &output, false), None);
+        let mut tries = 0;
+        let flashed = flash_with_retry(
+            None,
+            || true,
+            |_, seen| {
+                tries += 1;
+                seen.extend(output.iter().cloned());
+                Err(Error::CommandFailed("x".into()))
+            },
+        );
+        assert_eq!(tries, 1);
+        assert_eq!(flashed.needs_human(), None);
+        let busy = Error::BoardUnreachable {
+            port: Some("/dev/cu.usbmodem2101".into()),
+            detail: "Device or resource busy".into(),
+        };
+        assert_eq!(diagnose(&busy, &[], false), None);
+        let explained = busy_port(&output, "/dev/cu.usbmodem2101").unwrap();
+        assert_eq!(explained.code(), crate::error::ErrorCode::BoardUnreachable);
+        assert!(explained.to_string().contains("Device or resource busy"));
+        assert!(busy_port(&lines("  × Error while connecting to device"), "/dev/x").is_none());
     }
 
     #[test]

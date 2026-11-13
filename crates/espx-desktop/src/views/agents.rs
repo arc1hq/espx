@@ -5,6 +5,7 @@ use crate::store::{PolicyEdit, Store};
 use espx_core::audit::Outcome;
 use espx_core::clients::{Change, Server};
 use espx_core::config::{AgentConfig, AgentPolicy, ProjectConfig};
+use espx_core::paths;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, CopyField, Disclosure, Headline, Label, LabelSize,
@@ -734,7 +735,7 @@ impl RenderOnce for AgentsPage {
             .child(policies)
             .child(
                 Section::new("Activity").end_slot(
-                    Label::new("~/.espx/agent.log")
+                    Label::new(live::abbreviate(&paths::agent_log()))
                         .mono()
                         .size(LabelSize::XSmall)
                         .color(Color::Placeholder),
