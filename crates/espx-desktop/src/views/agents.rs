@@ -475,10 +475,7 @@ fn outcome_tag(outcome: &Outcome) -> Tag {
 
 fn allowed_now(allow: &Allow, store: &Store) -> bool {
     store
-        .projects
-        .iter()
-        .find(|opened| opened.project.dir == allow.project)
-        .and_then(|opened| opened.policy.as_ref().ok())
+        .policy_of(&allow.project)
         .is_some_and(|policy| policy.allows(allow.action, &allow.board))
 }
 

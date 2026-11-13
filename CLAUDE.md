@@ -266,9 +266,11 @@ crates/espx-desktop/
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log's tail and its calls grouped by client,
                    ClientActivity and Activity rows formatted on the poll's thread, Allow for a
-                   denied call, read errors), Need and Asker (a flash that needs a person) and
+                   denied call, each watched folder's Reading, read errors), Readers (the
+                   poll's Tail and Policies: espx.toml read again only when its modification
+                   time changes), Need and Asker (a flash that needs a person) and
                    agent_needs (the rule that reads them from the log), Toolchain (doctor checks), Setup, Opened (its
-                   config and policy, reload) and ProjectId, the setup step wording
+                   config, policy and the file's stamp, reload) and ProjectId, the setup step wording
     session.rs     RunSession: one project's run (Phase, Problem, its Console, the board it
                    resolved, what it needs from a person): a worker thread resolves the board,
                    builds, shares the board's hub session, flashes (recover::flash_with_retry)
@@ -1296,6 +1298,16 @@ controls, `Failed` is a banner under the list with the core's message, which
 says what to do, and a Dismiss) and on success puts the returned config and
 a fresh `AgentPolicy` into every `Opened` for that folder.
 
+A hand edit of `espx.toml` shows within a second. The poll owns a
+`live::Policies` cache next to the audit `Tail`: for every open project, and
+every folder a denied call in the tail names, it stats `espx.toml` and reads
+it again only when the modification time changed (a missing file is the
+defaults), then builds the `AgentPolicy` with the names it loaded anyway.
+`Store::refresh` hands a reading to an `Opened` only when its stamp is newer
+than the one the `Opened` holds and no edit of that folder is saving, so a
+poll that read the file just before the app wrote it cannot undo the write;
+a write records the stamp of the file it wrote.
+
 **Agent activity.** `Live` groups the tail's calls by client, the client
 with the newest call first, each call newest first with its tool, board
 label, arguments (`audit::Entry::arguments`, paths shortened), outcome, how
@@ -1305,8 +1317,9 @@ clock ticks. A denied call whose entry names its `project`, `board` and
 `denied` action carries an `Allow`: the row offers "Allow <action> on
 <board>…", which raises a confirmation dialog (`AllowAgent`) naming the
 file and the change, and `Store::allow_agent` applies `config::allow_agent`
-and toasts the result. When the project is open and its policy already
-allows the call, the row says "allowed now" instead.
+and toasts the result. When the project's policy (the open project's, else
+the poll's reading of that folder) already allows the call, the row says
+"allowed now" instead.
 
 **Needs you.** A flash that only a person can rescue (`recover::NeedsHuman`:
 `download_mode` or `replug`) shows as a warning banner under the crumb bar,

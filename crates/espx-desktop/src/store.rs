@@ -1,9 +1,8 @@
 use crate::connections::Connections;
-use crate::live::{self, Asker, Live, Need, Opened, ProjectId, Setup, Toolchain};
+use crate::live::{self, Asker, Live, Need, Opened, ProjectId, Readers, Reading, Setup, Toolchain};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::session::{Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
-use espx_core::audit::Tail;
 use espx_core::board::BoardId;
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
 use espx_core::doctor;
@@ -106,18 +105,25 @@ impl Store {
         let poll = cx.spawn({
             let hub = Arc::clone(&hub);
             async move |this, cx| {
-                let mut log = Tail::new(ACTIVITY);
+                let mut readers = Readers::new(ACTIVITY);
                 loop {
-                    let all = this.read_with(cx, |_, cx| cx.settings().boards.all_ports)?;
+                    let (all, projects) = this.read_with(cx, |store, cx| {
+                        let projects: Vec<PathBuf> = store
+                            .projects
+                            .iter()
+                            .map(|opened| opened.project.dir.clone())
+                            .collect();
+                        (cx.settings().boards.all_ports, projects)
+                    })?;
                     let hub = Arc::clone(&hub);
                     let (live, read) = cx
                         .background_executor()
                         .spawn(async move {
-                            let live = Live::read(all, &hub, &mut log);
-                            (live, log)
+                            let live = Live::read(all, &hub, &mut readers, &projects);
+                            (live, readers)
                         })
                         .await;
-                    log = read;
+                    readers = read;
                     this.update(cx, |store, cx| store.refresh(live, all, cx))?;
                     cx.background_executor().timer(POLL).await;
                 }
@@ -499,10 +505,17 @@ impl Store {
         }
         self.policy_edits.insert(dir.clone(), PolicyEdit::Saving);
         cx.notify();
+        let stamped = dir.clone();
         let written = cx.background_executor().spawn(async move {
             let config = work()?;
-            let policy = Names::load().map(|names| AgentPolicy::new(&config, &names));
-            Ok::<_, Error>((config, policy))
+            let policy = Names::load()
+                .map(|names| AgentPolicy::new(&config, &names))
+                .map_err(|error| error.to_string());
+            Ok::<_, Error>(Reading {
+                stamp: live::stamp(&stamped),
+                config: Ok(config),
+                policy,
+            })
         });
         let key = dir.clone();
         let finished = cx.spawn(async move |this, cx| {
@@ -515,21 +528,20 @@ impl Store {
     fn policy_written(
         &mut self,
         dir: &Path,
-        result: Result<(ProjectConfig, Result<AgentPolicy, Error>), Error>,
+        result: Result<Reading, Error>,
         done: Option<String>,
         cx: &mut Context<Store>,
     ) {
         self.policy_work.remove(dir);
         match result {
-            Ok((config, policy)) => {
+            Ok(written) => {
                 self.policy_edits.remove(dir);
-                let policy = policy.map_err(|error| error.to_string());
                 for opened in self
                     .projects
                     .iter_mut()
                     .filter(|opened| opened.project.dir == dir)
                 {
-                    opened.reload(config.clone(), policy.clone());
+                    opened.reload(&written);
                 }
                 if let Some(message) = done {
                     cx.emit(StoreEvent::PolicyChanged(message));
@@ -765,11 +777,41 @@ impl Store {
         for board in &back {
             self.board_back(board, cx);
         }
+        self.reload_policies();
         if changed {
             self.update_agent_needs(cx);
         }
         if changed || ticked || self.counting(cx) {
             cx.notify();
+        }
+    }
+
+    fn reload_policies(&mut self) {
+        for opened in &mut self.projects {
+            let dir = &opened.project.dir;
+            if self.policy_edits.get(dir) == Some(&PolicyEdit::Saving) {
+                continue;
+            }
+            if let Some(read) = self.live.policies.get(dir) {
+                if live::newer(read.stamp, opened.stamp) {
+                    opened.reload(read);
+                }
+            }
+        }
+    }
+
+    pub fn policy_of(&self, dir: &Path) -> Option<&AgentPolicy> {
+        match self
+            .projects
+            .iter()
+            .find(|opened| opened.project.dir == dir)
+        {
+            Some(opened) => opened.policy.as_ref().ok(),
+            None => self
+                .live
+                .policies
+                .get(dir)
+                .and_then(|read| read.policy.as_ref().ok()),
         }
     }
 

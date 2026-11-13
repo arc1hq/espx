@@ -14,8 +14,9 @@ use espx_core::recover::HumanAction;
 use espx_core::setup::Progress;
 use espx_core::Error;
 use gpui::SharedString;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Boot {
@@ -239,21 +240,98 @@ pub fn agent_needs(entries: &[Entry], after: u64) -> Vec<Need> {
     needs
 }
 
+pub fn stamp(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir.join(config::PROJECT_FILE))
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+pub fn newer(read: Option<SystemTime>, known: Option<SystemTime>) -> bool {
+    match (read, known) {
+        (Some(read), Some(known)) => read > known,
+        (read, known) => read != known,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub stamp: Option<SystemTime>,
+    pub config: Result<ProjectConfig, String>,
+    pub policy: Result<AgentPolicy, String>,
+}
+
+#[derive(Default)]
+pub struct Policies {
+    configs: HashMap<PathBuf, (Option<SystemTime>, Result<ProjectConfig, String>)>,
+}
+
+impl Policies {
+    pub fn read(
+        &mut self,
+        dirs: &HashSet<PathBuf>,
+        names: &Result<Names, String>,
+    ) -> HashMap<PathBuf, Reading> {
+        self.configs.retain(|dir, _| dirs.contains(dir));
+        dirs.iter()
+            .map(|dir| {
+                let stamp = stamp(dir);
+                let (known, config) = self.configs.entry(dir.clone()).or_insert_with(|| {
+                    (
+                        stamp,
+                        ProjectConfig::load(dir).map_err(|error| error.to_string()),
+                    )
+                });
+                if *known != stamp {
+                    *known = stamp;
+                    *config = ProjectConfig::load(dir).map_err(|error| error.to_string());
+                }
+                let policy = match (&*config, names) {
+                    (Ok(config), Ok(names)) => Ok(AgentPolicy::new(config, names)),
+                    (Err(error), _) | (_, Err(error)) => Err(error.clone()),
+                };
+                let reading = Reading {
+                    stamp,
+                    config: config.clone(),
+                    policy,
+                };
+                (dir.clone(), reading)
+            })
+            .collect()
+    }
+}
+
+pub struct Readers {
+    pub log: Tail,
+    pub policies: Policies,
+}
+
+impl Readers {
+    pub fn new(activity: usize) -> Readers {
+        Readers {
+            log: Tail::new(activity),
+            policies: Policies::default(),
+        }
+    }
+}
+
 #[derive(Default, PartialEq)]
 pub struct Live {
     pub boards: Vec<Board>,
     pub activity: Vec<Entry>,
     pub clients: Vec<ClientActivity>,
+    pub policies: HashMap<PathBuf, Reading>,
     pub problems: Vec<String>,
 }
 
 impl Live {
-    pub fn read(all: bool, hub: &Hub, log: &mut Tail) -> Live {
+    pub fn read(all: bool, hub: &Hub, readers: &mut Readers, projects: &[PathBuf]) -> Live {
         let mut problems = Vec::new();
-        let names = Names::load().unwrap_or_else(|error| {
-            problems.push(error.to_string());
-            Names::default()
-        });
+        let loaded = Names::load().map_err(|error| error.to_string());
+        if let Err(error) = &loaded {
+            problems.push(error.clone());
+        }
+        let names = loaded.clone().unwrap_or_default();
+        let log = &mut readers.log;
         let boards: Vec<Board> = board::ports(all)
             .unwrap_or_else(|error| {
                 problems.push(error.to_string());
@@ -275,10 +353,19 @@ impl Live {
                 .unwrap_or_else(|| id.to_string())
         };
         let clients = by_client(&activity, event::now_ms(), &label);
+        let mut dirs: HashSet<PathBuf> = projects.iter().cloned().collect();
+        dirs.extend(
+            activity
+                .iter()
+                .filter(|entry| entry.denied.is_some())
+                .filter_map(|entry| entry.project.as_deref().map(PathBuf::from)),
+        );
+        let policies = readers.policies.read(&dirs, &loaded);
         Live {
             boards,
             activity,
             clients,
+            policies,
             problems,
         }
     }
@@ -413,6 +500,7 @@ pub struct Opened {
     pub project: Project,
     pub config: Result<ProjectConfig, String>,
     pub policy: Result<AgentPolicy, String>,
+    pub stamp: Option<SystemTime>,
 }
 
 impl Opened {
@@ -420,15 +508,17 @@ impl Opened {
         let project = Project::open(dir)?;
         Ok(Opened {
             id,
+            stamp: stamp(dir),
             config: ProjectConfig::load(dir).map_err(|error| error.to_string()),
             policy: AgentPolicy::load(Some(dir)).map_err(|error| error.to_string()),
             project,
         })
     }
 
-    pub fn reload(&mut self, config: ProjectConfig, policy: Result<AgentPolicy, String>) {
-        self.config = Ok(config);
-        self.policy = policy;
+    pub fn reload(&mut self, read: &Reading) {
+        self.config.clone_from(&read.config);
+        self.policy.clone_from(&read.policy);
+        self.stamp = read.stamp;
     }
 
     pub fn agent(&self) -> Option<AgentConfig> {
@@ -471,9 +561,12 @@ pub fn ago(ts: u64, now: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_needs, missing_summary, Asker};
+    use super::{agent_needs, missing_summary, newer, Asker, Policies};
     use espx_core::audit::{self, Entry};
+    use espx_core::config::{Action, Names};
     use espx_core::recover::{HumanAction, NeedsHuman};
+    use std::collections::HashSet;
+    use std::time::{Duration, SystemTime};
 
     const BOARD: &str = "58:8C:81:53:AD:2C";
 
@@ -524,6 +617,42 @@ mod tests {
         let needs = agent_needs(&[replug, again], 0);
         assert_eq!(needs.len(), 1);
         assert_eq!(needs[0].since, 12);
+    }
+
+    #[test]
+    fn a_hand_edit_of_espx_toml_is_read_again() {
+        let dir = std::env::temp_dir().join(format!("espx-policies-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("espx.toml");
+        let write = |text: &str, seconds: u64| {
+            std::fs::write(&file, text).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        write(&format!("[board]\nid = \"{BOARD}\"\n"), 10);
+        let dirs: HashSet<_> = [dir.clone()].into_iter().collect();
+        let names = Ok(Names::default());
+        let mut policies = Policies::default();
+        let first = policies.read(&dirs, &names).remove(&dir).unwrap();
+        assert!(first.policy.as_ref().unwrap().allows(Action::Flash, BOARD));
+        write(
+            &format!("[board]\nid = \"{BOARD}\"\n\n[agent]\nflash = false\n"),
+            20,
+        );
+        let second = policies.read(&dirs, &names).remove(&dir).unwrap();
+        assert!(!second.policy.as_ref().unwrap().allows(Action::Flash, BOARD));
+        assert!(newer(second.stamp, first.stamp));
+        assert!(!newer(first.stamp, second.stamp));
+        assert!(newer(None, second.stamp));
+        write("[board\n", 30);
+        let broken = policies.read(&dirs, &names).remove(&dir).unwrap();
+        assert!(broken.config.is_err() && broken.policy.is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(policies.read(&HashSet::new(), &names).is_empty());
     }
 
     #[test]
