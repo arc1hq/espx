@@ -108,7 +108,7 @@ impl BoardView {
         self.send.update(cx, TextInput::clear);
     }
 
-    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<BoardView>) {
+    pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<BoardView>) {
         let current = self
             .store
             .read(cx)

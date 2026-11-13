@@ -213,11 +213,16 @@ crates/espx-desktop/
                    muted line; actions sit under the description)
       toggle.rs    Switch: an on/off toggle, a tab stop that Space or Enter flips; SwitchField
                    (a switch with a title and description that toggle it too)
-      menu.rs      the menu behind Select and DropdownMenu: MenuState (open, highlighted
-                   entry, the focus to give back), MenuEntry (label, icon or check, colour),
-                   the deferred backdrop and anchored surface, actions in the `MenuTrigger` and
-                   `Menu` key contexts, bind_keys; DropdownMenu (an IconButton that opens a
-                   menu of entries and keeps its clicks from reaching what it sits on)
+      menu.rs      the menu behind Select, DropdownMenu and ContextMenu: MenuState (open,
+                   highlighted entry, the focus to give back, the pointer it opened at),
+                   MenuEntry (label, icon or check, colour; `action` dispatches an Action),
+                   the deferred backdrop (a left or right click closes), the surface anchored
+                   under a trigger or at the pointer (labels aligned when any entry has an icon
+                   or check), actions in the `MenuTrigger` and `Menu` key contexts,
+                   bind_keys; DropdownMenu (an IconButton that opens a menu of entries and
+                   keeps its clicks from reaching what it sits on);
+                   ContextMenu (wraps any element, opens its entries at the pointer on a
+                   right mouse down)
       select.rs    Select: a button showing the current value that opens a menu of options
                    (anchored under the trigger, arrow keys, Enter, Escape), optionally full width
       form.rs      FormField: a label (optionally marked Optional), the control, then an
@@ -264,7 +269,8 @@ crates/espx-desktop/
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Run/Stop
                    and the search field; a double click on it zooms the window), its History,
-                   the overlay layers (popover, erase dialog, toasts), one ProjectView per open
+                   the overlay layers (the popover handed to the status bar and its backdrop,
+                   erase dialog, toasts), one ProjectView per open
                    project, Page, Travel and PopoverKind, the actions, the
                    navigate/dispatch/on_store handlers, the command palette layer and the new
                    project layer
@@ -279,7 +285,9 @@ crates/espx-desktop/
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
-                   agent, light/dark; the popover items toggle their popover
+                   agent, light/dark; the popover items toggle their popover, which the
+                   workspace hands in and the item anchors above its own edge; a ContextMenu
+                   on the toolchain, board, agent items and the theme button
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
                    client's state, Connect)
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
@@ -1216,8 +1224,27 @@ toolchain, board and agents items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
 stack of toasts that expire after `notifications.duration` (board plugged in or unplugged,
 reset and erase results, from `StoreEvent`; agent client connect and
-disconnect results, from `ConnectionsEvent`). A click outside a popover or
-on the dialog's scrim, or Escape (`Dismiss`), closes them.
+disconnect results, from `ConnectionsEvent`). The workspace builds the
+popover and hands it to the `StatusBar`, which anchors it to the item that
+opened it (`anchored()` in a zero-size box at the
+item's top edge, deferred so the status bar's clipping does not cut it): the
+toolchain popover's left edge on the item's left edge, the board and agents
+popovers' right edge on their item's right edge, 4 px above the bar, shifted
+to stay 8 px inside the window, so it follows the item when the window
+resizes. Behind it the workspace puts an occluding backdrop: a left or right
+click outside a popover, on its own item included, or on the dialog's scrim,
+or Escape (`Dismiss`), closes them. A right mouse down on the toolchain,
+board or agent item or on the theme button opens a `ui::ContextMenu` at the
+pointer (flipped to stay in the window): Check again, Install or Update
+(only when the toolchain is incomplete or outdated and setup is not running)
+and Show toolchain; Reset and Erase… (not while a board task runs), Rename
+(`RenameBoard`: the board page with `BoardView::start_rename`), Open monitor,
+Copy port and Copy board id, for the first attached board, and no menu with
+none; Open AI agents page and Connect <client> for each connectable client;
+Light, Dark and Follow system, checked by `appearance.theme`. Entries
+dispatch the workspace's actions (`MenuEntry::action`) or write the
+clipboard or the setting, and the menu closes like a `Select` menu, on
+Escape or a click outside.
 
 **The command palette.** Cmd-K, Cmd-Shift-P, View > Command Palette and
 the search field in the crumb bar dispatch `ToggleCommandPalette` (Cmd-K is

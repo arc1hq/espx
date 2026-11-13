@@ -11,8 +11,8 @@ use espx_desktop::ui::{
     Tag, Toast,
 };
 use espx_desktop::ui::{
-    Callout, Checklist, ChecklistItem, DropdownMenu, FormField, InputEvent, InputField, MenuEntry,
-    Modal, ModalSize, StepState, SwitchField, TextInput,
+    Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, FormField, InputEvent,
+    InputField, MenuEntry, Modal, ModalSize, StepState, SwitchField, TextInput,
 };
 use espx_desktop::{settings, theme, ui};
 use gpui::{
@@ -331,6 +331,18 @@ fn menu_samples() -> Div {
                         .icon(IconName::Trash)
                         .color(Color::Error),
                 ),
+        )
+        .child(
+            ContextMenu::new(
+                "gallery-context-menu",
+                ButtonLike::new("gallery-context-trigger")
+                    .style(ButtonStyle::Outlined)
+                    .size(ButtonSize::Compact)
+                    .child(Label::new("Right-click me").size(LabelSize::Small)),
+            )
+            .entry(MenuEntry::new("Check again", |_, _| {}).icon(IconName::Refresh))
+            .entry(MenuEntry::new("Light", |_, _| {}).checked(true))
+            .entry(MenuEntry::new("Dark", |_, _| {}).checked(false)),
         )
         .child(
             Label::new(
@@ -905,7 +917,7 @@ impl GalleryView {
             .child(callouts())
             .child(Section::new("Forms and dialogs").description("Modal in place with a body of form fields; in the app it sits on a scrim."))
             .child(self.form_sample(cx))
-            .child(Section::new("Menus").description("DropdownMenu: an IconButton that opens a menu of entries."))
+            .child(Section::new("Menus").description("DropdownMenu: an IconButton that opens a menu of entries. ContextMenu: any element whose entries open at the pointer on a right click."))
             .child(menu_samples())
             .child(Section::new("List").description("List, ListItem, slots and descriptions."))
             .child(list_sample())

@@ -26,7 +26,7 @@ use espx_desktop::ui::{
 };
 use gpui::{
     actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
-    MouseButton, MouseUpEvent, Pixels, Subscription, Task, WindowControlArea,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription, Task, WindowControlArea,
 };
 use new_project::NewProjectDialog;
 use std::collections::HashMap;
@@ -140,6 +140,12 @@ pub struct ConfirmErase {
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = espx, no_json)]
 pub struct ResetBoard {
+    pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct RenameBoard {
     pub board: String,
 }
 
@@ -606,34 +612,46 @@ impl Workspace {
         }
     }
 
-    fn popover_layer(&self, kind: PopoverKind, cx: &mut Context<Workspace>) -> AnyElement {
+    fn popover(&self, kind: PopoverKind, cx: &App) -> AnyElement {
         let store = self.store.read(cx);
-        let popover = match kind {
+        match kind {
             PopoverKind::Toolchain => popovers::toolchain(store, &self.store).into_any_element(),
             PopoverKind::Board => popovers::board(store).into_any_element(),
             PopoverKind::Agents => popovers::agents(store, cx).into_any_element(),
+        }
+    }
+
+    fn status_bar(
+        &self,
+        shown: bool,
+        cx: &mut Context<Workspace>,
+    ) -> (Option<status_bar::StatusBar>, Option<AnyElement>) {
+        if !shown {
+            return (None, None);
+        }
+        let popover = self.popover.map(|kind| self.popover(kind, cx));
+        let backdrop = self.popover.map(|_| Workspace::popover_backdrop(cx));
+        let bar = status_bar::StatusBar::new(self.store.clone(), self.popover, popover);
+        (Some(bar), backdrop)
+    }
+
+    fn popover_backdrop(cx: &mut Context<Workspace>) -> AnyElement {
+        let close = |workspace: &mut Workspace,
+                     _: &MouseDownEvent,
+                     _: &mut Window,
+                     cx: &mut Context<Workspace>| {
+            workspace.popover = None;
+            cx.notify();
         };
-        let anchored_left = matches!(kind, PopoverKind::Toolchain);
         div()
+            .id("popover-backdrop")
             .absolute()
             .top_0()
             .left_0()
             .size_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|workspace, _, _, cx| {
-                    workspace.popover = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(30.))
-                    .when(anchored_left, |anchor| anchor.left(px(32.)))
-                    .when(!anchored_left, |anchor| anchor.right(px(8.)))
-                    .child(popover),
-            )
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(close))
+            .on_mouse_down(MouseButton::Right, cx.listener(close))
             .into_any_element()
     }
 
@@ -851,6 +869,12 @@ impl Workspace {
             let connections = workspace.store.read(cx).connections.clone();
             connections.update(cx, |connections, cx| connections.disconnect(client, cx));
         }))
+        .on_action(cx.listener(|workspace, action: &RenameBoard, window, cx| {
+            workspace.navigate(Page::Board(Some(action.board.clone())), cx);
+            workspace
+                .board_view(action.board.clone(), cx)
+                .update(cx, |view, cx| view.start_rename(window, cx));
+        }))
         .on_action(cx.listener(|workspace, action: &OpenMonitor, _, cx| {
             workspace.navigate(Page::Board(Some(action.board.clone())), cx);
             workspace
@@ -902,7 +926,7 @@ impl Render for Workspace {
         let colors = theme.colors();
         let page = self.page(cx);
         let scroll_id = self.scroll_id();
-        let popover = self.popover.map(|kind| self.popover_layer(kind, cx));
+        let (status_bar, backdrop) = self.status_bar(layout.status_bar, cx);
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
         let travel = self.travel_buttons(cx);
@@ -984,10 +1008,8 @@ impl Render for Workspace {
                         row.child(self.sidebar(SidebarPosition::Right, window, cx))
                     }),
             )
-            .when(layout.status_bar, |workspace| {
-                workspace.child(status_bar::StatusBar::new(self.store.clone(), self.popover))
-            })
-            .children(popover)
+            .children(status_bar)
+            .children(backdrop)
             .children(dialog)
             .children(self.new_project.as_ref().map(|layer| layer.dialog.clone()))
             .children(palette)

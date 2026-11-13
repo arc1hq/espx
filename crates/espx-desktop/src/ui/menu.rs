@@ -1,7 +1,7 @@
 use super::{prelude::*, Icon, IconButton, IconName, IconSize, Label, LabelSize};
 use gpui::{
-    actions, anchored, deferred, point, relative, AnyElement, Corner, Entity, FocusHandle,
-    KeyBinding, MouseButton, WeakEntity,
+    actions, anchored, deferred, point, relative, Action, AnyElement, Corner, Entity, FocusHandle,
+    KeyBinding, MouseButton, Pixels, Point, WeakEntity,
 };
 use std::rc::Rc;
 
@@ -52,6 +52,13 @@ impl MenuEntry {
         }
     }
 
+    pub fn action(label: impl Into<SharedString>, action: impl Action) -> MenuEntry {
+        let action: Box<dyn Action> = Box::new(action);
+        MenuEntry::new(label, move |window, cx| {
+            window.dispatch_action(action.boxed_clone(), cx);
+        })
+    }
+
     #[must_use]
     pub fn icon(mut self, icon: IconName) -> MenuEntry {
         self.leading = Some(Leading::Icon(icon));
@@ -65,7 +72,7 @@ impl MenuEntry {
     }
 
     #[must_use]
-    pub(super) fn checked(mut self, checked: bool) -> MenuEntry {
+    pub fn checked(mut self, checked: bool) -> MenuEntry {
         self.leading = Some(Leading::Check(checked));
         self
     }
@@ -81,6 +88,7 @@ pub(super) struct MenuState {
     open: bool,
     highlighted: usize,
     restore: Option<FocusHandle>,
+    pointer: Option<Point<Pixels>>,
 }
 
 impl MenuState {
@@ -91,6 +99,7 @@ impl MenuState {
             open: false,
             highlighted: 0,
             restore: None,
+            pointer: None,
         }
     }
 
@@ -113,9 +122,25 @@ impl MenuState {
         }
         self.restore = window.focused(cx);
         self.open = true;
+        self.pointer = None;
         self.highlighted = highlighted;
         self.menu.focus(window);
         cx.notify();
+    }
+
+    fn show_at(
+        &mut self,
+        pointer: Point<Pixels>,
+        highlighted: usize,
+        window: &mut Window,
+        cx: &mut Context<MenuState>,
+    ) {
+        self.show(highlighted, window, cx);
+        self.pointer = Some(pointer);
+    }
+
+    fn opened_at(&self) -> Option<Point<Pixels>> {
+        self.pointer.filter(|_| self.open)
     }
 
     pub(super) fn hide(&mut self, window: &mut Window, cx: &mut Context<MenuState>) {
@@ -176,10 +201,12 @@ fn choose(state: &WeakEntity<MenuState>, entries: &[MenuEntry], window: &mut Win
     }
 }
 
-fn leading(leading: Option<Leading>) -> Option<AnyElement> {
+fn leading(leading: Option<Leading>, aligned: bool) -> Option<AnyElement> {
     let slot = div().size(IconSize::Small.rems()).flex_none();
-    match leading? {
-        Leading::Check(checked) => Some(
+    match leading {
+        None if aligned => Some(slot.into_any_element()),
+        None => None,
+        Some(Leading::Check(checked)) => Some(
             slot.when(checked, |slot| {
                 slot.child(
                     Icon::new(IconName::Check)
@@ -189,7 +216,7 @@ fn leading(leading: Option<Leading>) -> Option<AnyElement> {
             })
             .into_any_element(),
         ),
-        Leading::Icon(icon) => Some(
+        Some(Leading::Icon(icon)) => Some(
             slot.child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
                 .into_any_element(),
         ),
@@ -205,6 +232,7 @@ fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> im
     let focus = current.menu.clone();
     let weak = state.downgrade();
     let count = entries.len();
+    let aligned = entries.iter().any(|entry| entry.leading.is_some());
     v_flex()
         .id("menu")
         .key_context(MENU)
@@ -269,7 +297,7 @@ fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> im
                         .ok();
                     choose(&click, &entries, window, cx);
                 })
-                .children(leading(entry.leading))
+                .children(leading(entry.leading, aligned))
                 .child(
                     Label::new(entry.label.clone())
                         .size(LabelSize::Small)
@@ -278,15 +306,11 @@ fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> im
         }))
 }
 
-pub(super) fn overlay(
-    state: &Entity<MenuState>,
-    entries: &Rc<[MenuEntry]>,
-    window: &Window,
-    cx: &App,
-) -> [AnyElement; 2] {
+fn backdrop(state: &Entity<MenuState>, window: &Window) -> AnyElement {
     let viewport = window.viewport_size();
-    let dismiss = state.downgrade();
-    let backdrop = deferred(
+    let left = state.downgrade();
+    let right = state.downgrade();
+    deferred(
         anchored().position(point(px(0.), px(0.))).child(
             div()
                 .id("backdrop")
@@ -294,11 +318,23 @@ pub(super) fn overlay(
                 .h(viewport.height)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    dismiss.update(cx, |state, cx| state.hide(window, cx)).ok();
+                    left.update(cx, |state, cx| state.hide(window, cx)).ok();
+                })
+                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                    right.update(cx, |state, cx| state.hide(window, cx)).ok();
                 }),
         ),
     )
-    .with_priority(1);
+    .with_priority(1)
+    .into_any_element()
+}
+
+pub(super) fn overlay(
+    state: &Entity<MenuState>,
+    entries: &Rc<[MenuEntry]>,
+    window: &Window,
+    cx: &App,
+) -> [AnyElement; 2] {
     let menu = div().absolute().top(relative(1.)).right_0().child(
         deferred(
             anchored()
@@ -309,7 +345,24 @@ pub(super) fn overlay(
         )
         .with_priority(2),
     );
-    [backdrop.into_any_element(), menu.into_any_element()]
+    [backdrop(state, window), menu.into_any_element()]
+}
+
+fn at_pointer(
+    state: &Entity<MenuState>,
+    entries: &Rc<[MenuEntry]>,
+    pointer: Point<Pixels>,
+    window: &Window,
+    cx: &App,
+) -> [AnyElement; 2] {
+    let menu = deferred(
+        anchored()
+            .position(pointer)
+            .offset(point(px(2.), px(2.)))
+            .child(surface(state, entries, cx)),
+    )
+    .with_priority(2);
+    [backdrop(state, window), menu.into_any_element()]
 }
 
 pub(super) fn on_open(
@@ -378,6 +431,61 @@ impl RenderOnce for DropdownMenu {
             .child(on_open(div(), &state, 0, true).child(trigger))
             .when(open, |dropdown| {
                 dropdown.children(overlay(&state, &entries, window, cx))
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ContextMenu {
+    id: ElementId,
+    trigger: AnyElement,
+    entries: Vec<MenuEntry>,
+}
+
+impl ContextMenu {
+    pub fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> ContextMenu {
+        ContextMenu {
+            id: id.into(),
+            trigger: trigger.into_any_element(),
+            entries: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn entry(mut self, entry: MenuEntry) -> ContextMenu {
+        self.entries.push(entry);
+        self
+    }
+
+    #[must_use]
+    pub fn entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> ContextMenu {
+        self.entries.extend(entries);
+        self
+    }
+}
+
+impl RenderOnce for ContextMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| MenuState::new(cx));
+        let entries: Rc<[MenuEntry]> = self.entries.into();
+        let pointer = state.read(cx).opened_at();
+        let highlighted = entries.iter().position(MenuEntry::is_checked).unwrap_or(0);
+        let weak = state.downgrade();
+        div()
+            .id(self.id)
+            .flex_none()
+            .when(!entries.is_empty(), |slot| {
+                slot.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    cx.stop_propagation();
+                    weak.update(cx, |state, cx| {
+                        state.show_at(event.position, highlighted, window, cx);
+                    })
+                    .ok();
+                })
+            })
+            .child(self.trigger)
+            .when_some(pointer, |slot, pointer| {
+                slot.children(at_pointer(&state, &entries, pointer, window, cx))
             })
     }
 }

@@ -1,25 +1,167 @@
-use super::{dispatch, navigate, Page, PopoverKind, TogglePopover, ToggleSidebar, ToggleTheme};
+use super::{
+    dispatch, navigate, CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate,
+    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, TogglePopover, ToggleSidebar,
+    ToggleTheme,
+};
 use crate::live::{self, Setup};
 use crate::session::Phase;
 use crate::store::Store;
+use espx_desktop::settings::{self, ThemeMode};
 use espx_desktop::theme::Appearance;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize, Indicator, Label,
-    LabelSize,
+    ButtonLike, ButtonSize, ButtonStyle, ContextMenu, Icon, IconButton, IconName, IconSize,
+    Indicator, Label, LabelSize, MenuEntry,
 };
-use gpui::Entity;
+use gpui::{anchored, deferred, point, ClipboardItem, Corner, Entity, Pixels};
+
+pub const HEIGHT: Pixels = px(28.);
+const ITEM_HEIGHT: Pixels = px(22.);
+const POPOVER_GAP: Pixels = px(4.);
+const WINDOW_MARGIN: Pixels = px(8.);
 
 #[derive(IntoElement)]
 pub struct StatusBar {
     store: Entity<Store>,
     open: Option<PopoverKind>,
+    popover: Option<AnyElement>,
 }
 
 impl StatusBar {
-    pub fn new(store: Entity<Store>, open: Option<PopoverKind>) -> StatusBar {
-        StatusBar { store, open }
+    pub fn new(
+        store: Entity<Store>,
+        open: Option<PopoverKind>,
+        popover: Option<AnyElement>,
+    ) -> StatusBar {
+        StatusBar {
+            store,
+            open,
+            popover,
+        }
     }
+}
+
+fn anchor(item: impl IntoElement, popover: Option<AnyElement>, corner: Corner) -> Div {
+    let lift = (HEIGHT - ITEM_HEIGHT) / 2. + POPOVER_GAP;
+    div()
+        .relative()
+        .flex_none()
+        .child(item)
+        .when_some(popover, |slot, popover| {
+            let edge = div().absolute().top_0();
+            let edge = match corner {
+                Corner::BottomLeft | Corner::TopLeft => edge.left_0(),
+                Corner::BottomRight | Corner::TopRight => edge.right_0(),
+            };
+            slot.child(
+                edge.child(
+                    deferred(
+                        anchored()
+                            .anchor(corner)
+                            .offset(point(px(0.), -lift))
+                            .snap_to_window_with_margin(WINDOW_MARGIN)
+                            .child(popover),
+                    )
+                    .with_priority(1),
+                ),
+            )
+        })
+}
+
+fn toolchain_menu(store: &Store) -> Vec<MenuEntry> {
+    let mut entries =
+        vec![MenuEntry::action("Check again", CheckToolchain).icon(IconName::Refresh)];
+    let install = match (&store.setup, &store.toolchain) {
+        (Setup::Running(_), _) | (_, None) => None,
+        (_, Some(toolchain)) if !toolchain.ready() => Some("Install"),
+        (_, Some(toolchain)) if !toolchain.outdated().is_empty() => Some("Update"),
+        (_, Some(_)) => None,
+    };
+    if let Some(label) = install {
+        entries.push(MenuEntry::action(label, InstallToolchain).icon(IconName::ArrowDown));
+    }
+    entries.push(
+        MenuEntry::action(
+            "Show toolchain",
+            Navigate {
+                page: Page::Toolchain,
+            },
+        )
+        .icon(IconName::Wrench),
+    );
+    entries
+}
+
+fn copy(label: &'static str, text: String) -> MenuEntry {
+    MenuEntry::new(label, move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+    })
+}
+
+fn board_menu(store: &Store) -> Vec<MenuEntry> {
+    let Some(board) = store.live.boards.first() else {
+        return Vec::new();
+    };
+    let id = board.id.clone();
+    let mut entries = Vec::new();
+    if !store.board_tasks.contains_key(&id) {
+        entries.push(
+            MenuEntry::action("Reset", ResetBoard { board: id.clone() }).icon(IconName::Refresh),
+        );
+        entries.push(
+            MenuEntry::action("Erase…", ConfirmErase { board: id.clone() })
+                .icon(IconName::Trash)
+                .color(Color::Error),
+        );
+    }
+    entries.push(
+        MenuEntry::action("Rename", RenameBoard { board: id.clone() }).icon(IconName::Pencil),
+    );
+    entries.push(
+        MenuEntry::action("Open monitor", OpenMonitor { board: id.clone() })
+            .icon(IconName::Terminal),
+    );
+    entries.push(copy("Copy port", board.port.path.clone()));
+    entries.push(copy("Copy board id", id));
+    entries
+}
+
+fn agent_menu(store: &Store, cx: &App) -> Vec<MenuEntry> {
+    let connect = store
+        .connections
+        .read(cx)
+        .connectable()
+        .map(|connection| {
+            let client = connection.client();
+            MenuEntry::action(
+                format!("Connect {}", client.label()),
+                ConnectClient { client },
+            )
+            .icon(IconName::Plus)
+        })
+        .collect::<Vec<_>>();
+    std::iter::once(
+        MenuEntry::action("Open AI agents page", Navigate { page: Page::Agents })
+            .icon(IconName::Sparkle),
+    )
+    .chain(connect)
+    .collect()
+}
+
+fn theme_entry(label: &'static str, mode: ThemeMode, current: ThemeMode) -> MenuEntry {
+    MenuEntry::new(label, move |_, cx| {
+        settings::update(cx, |settings| settings.appearance.theme = mode);
+    })
+    .checked(mode == current)
+}
+
+fn theme_menu(cx: &App) -> Vec<MenuEntry> {
+    let current = cx.settings().appearance.theme;
+    vec![
+        theme_entry("Light", ThemeMode::Light, current),
+        theme_entry("Dark", ThemeMode::Dark, current),
+        theme_entry("Follow system", ThemeMode::System, current),
+    ]
 }
 
 fn item(id: &'static str) -> ButtonLike {
@@ -246,16 +388,30 @@ impl RenderOnce for StatusBar {
         let show_agent = cx.settings().agents.status_bar;
         let store = self.store.read(cx);
         let open = self.open;
+        let mut popover = self.popover;
+        let mut popover_for = |kind: PopoverKind| {
+            if open == Some(kind) {
+                popover.take()
+            } else {
+                None
+            }
+        };
         let work = work(store, detailed, cx);
         let leading = h_flex()
             .flex_1()
             .min_w_0()
             .overflow_hidden()
             .gap(px(1.))
-            .child(
-                popover_item("toolchain", PopoverKind::Toolchain, open)
-                    .children(toolchain(store, Parts::new(detailed))),
-            )
+            .child(anchor(
+                ContextMenu::new(
+                    "toolchain-menu",
+                    popover_item("toolchain", PopoverKind::Toolchain, open)
+                        .children(toolchain(store, Parts::new(detailed))),
+                )
+                .entries(toolchain_menu(store)),
+                popover_for(PopoverKind::Toolchain),
+                Corner::BottomLeft,
+            ))
             .child(
                 item("problems")
                     .children(problems(store, Parts::new(detailed), cx))
@@ -264,25 +420,37 @@ impl RenderOnce for StatusBar {
             .when_some(work, |group, (page, parts)| {
                 group.child(item("work").children(parts).on_click(navigate(page)))
             });
-        let trailing = h_flex()
-            .min_w_0()
-            .overflow_hidden()
-            .gap(px(1.))
-            .child(
-                popover_item("board-status", PopoverKind::Board, open)
-                    .children(board(store, Parts::new(detailed))),
-            )
-            .when(show_agent, |group| {
-                group.child(
-                    popover_item("agent-status", PopoverKind::Agents, open).children(agent(
-                        store,
-                        Parts::new(detailed),
-                        cx,
-                    )),
-                )
-            });
+        let board_popover = popover_for(PopoverKind::Board);
+        let agent_popover = popover_for(PopoverKind::Agents);
+        let trailing =
+            h_flex()
+                .min_w_0()
+                .overflow_hidden()
+                .gap(px(1.))
+                .child(anchor(
+                    ContextMenu::new(
+                        "board-menu",
+                        popover_item("board-status", PopoverKind::Board, open)
+                            .children(board(store, Parts::new(detailed))),
+                    )
+                    .entries(board_menu(store)),
+                    board_popover,
+                    Corner::BottomRight,
+                ))
+                .when(show_agent, |group| {
+                    group.child(anchor(
+                        ContextMenu::new(
+                            "agent-menu",
+                            popover_item("agent-status", PopoverKind::Agents, open)
+                                .children(agent(store, Parts::new(detailed), cx)),
+                        )
+                        .entries(agent_menu(store, cx)),
+                        agent_popover,
+                        Corner::BottomRight,
+                    ))
+                });
         h_flex()
-            .h(px(28.))
+            .h(HEIGHT)
             .flex_none()
             .gap(px(1.))
             .pl(Spacing::XSmall.px())
@@ -298,12 +466,16 @@ impl RenderOnce for StatusBar {
             .child(leading)
             .child(trailing)
             .child(
-                IconButton::new(
-                    "toggle-theme",
-                    if dark { IconName::Sun } else { IconName::Moon },
+                ContextMenu::new(
+                    "theme-menu",
+                    IconButton::new(
+                        "toggle-theme",
+                        if dark { IconName::Sun } else { IconName::Moon },
+                    )
+                    .color(Color::ChromeMuted)
+                    .on_click(dispatch(ToggleTheme)),
                 )
-                .color(Color::ChromeMuted)
-                .on_click(dispatch(ToggleTheme)),
+                .entries(theme_menu(cx)),
             )
     }
 }
