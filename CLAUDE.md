@@ -184,7 +184,7 @@ crates/espx-desktop/
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
     settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
-                   UiFontSize, SidebarPosition, ProjectsView, ToastDuration), parse (unknown keys and
+                   UiFontSize, SidebarPosition, ProjectsView, OutputClock, ToastDuration), parse (unknown keys and
                    invalid values become Problems, never errors), text (writes the file back,
                    keeping keys it does not know), the SettingsStore global, ActiveSettings
                    (`cx.settings()`), init and update; ~/.espx/desktop.toml
@@ -1317,7 +1317,7 @@ a write records the stamp of the file it wrote.
 **Agent activity.** `Live` groups the tail's calls by client, the client
 with the newest call first, each call newest first with its tool, board
 label, arguments (`audit::Entry::arguments`, paths shortened), outcome, how
-long ago and how long it took, all formatted on the poll's thread, so the
+long ago (after its time of day, `live::Now`: `14:03:27` today, `Nov 12 14:03` before) and how long it took, all formatted on the poll's thread, so the
 page only lays them out; it re-renders only when `Live` changed or the 10 s
 clock ticks. A denied call whose entry names its `project`, `board` and
 `denied` action carries an `Allow`: the row offers "Allow <action> on
@@ -1391,7 +1391,12 @@ block or a boot marker is taller than a line and long lines wrap: `list`
 lays out only the rows in view (plus 400 px of overdraw), keeps each
 measured height in its `ListState`, and keeps the scroll position on
 the same row when rows are spliced in at the end or out at the front.
-Heights are measured again when the timestamps setting or the rem size
+Each row starts with its time when `output.timestamps` is on:
+`output.clock` `elapsed` (the default) is the time since the console
+started, `00:12.3`, and `local` the time of day in the Mac's time zone,
+`14:03:27.4`, read with jiff (`TimeZone::system()`, which jiff caches, once
+per render, then `live::clock` per visible row).
+Heights are measured again when the timestamps setting, its clock or the rem size
 changes. `reuse` returns the view cached (`Entity::cached`, as an
 `AnyElement`), so it renders
 only when its console, the settings or its own state notify it, never
@@ -1556,7 +1561,7 @@ traffic-light padding whenever the sidebar is not on the left), its width
 `layout.get_started`; `RunSession` reads `output.max_lines` when it applies
 updates and takes `RunOptions` (`clear_on_run`, `boards.monitor_baud` for
 `hub.share`) from the store, and so does `BoardMonitor`; `OutputView` follows
-output and shows timestamps per `output`; the store's poll lists ports with
+output and shows timestamps (and their clock) per `output`; the store's poll lists ports with
 `board::ports(boards.all_ports)` and skips the plug/unplug diff on the poll
 where that flag changed; the toasts check `notifications`;
 `ConfirmErase` erases at once when `boards.confirm_erase` is off;
@@ -1880,10 +1885,13 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 - No async, no tokio outside `crates/espx-mcp`, which adds `rmcp` and
   `tokio` and nothing else. `crates/espx-desktop` adds `gpui` and
   `gpui_platform` (from Zed's repository, see above), plus the workspace's
-  `serde` and `toml` for its settings file, and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
+  `serde` and `toml` for its settings file and `jiff` for times of day, and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
   `toml` for espx's own config files, `gpui` and `gpui_platform` for the
-  desktop app, and
+  desktop app, `jiff` for the desktop app's times of day (without default
+  features: `std`, `tz-system` and `tzdb-zoneinfo`, so it reads the system's
+  zone and `/usr/share/zoneinfo` and bundles no database; chosen over `time`,
+  whose local offset refuses to work in a multi-threaded process), and
   for the owned monitor `serialport` without default features so Linux needs
   no libudev, `defmt-decoder`, `addr2line` and `object`); prefer `std` or a
   hand-rolled parser over a new crate.

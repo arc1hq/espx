@@ -13,6 +13,7 @@ const DEPENDENCIES: &[&str] = &[
     "espx-mcp",
     "gpui",
     "gpui_platform",
+    "jiff",
     "object",
     "regex-lite",
     "rmcp",

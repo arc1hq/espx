@@ -64,6 +64,7 @@ pub struct OutputSettings {
     pub follow: bool,
     pub clear_on_run: bool,
     pub timestamps: bool,
+    pub clock: OutputClock,
     pub max_lines: usize,
 }
 
@@ -73,6 +74,7 @@ impl Default for OutputSettings {
             follow: true,
             clear_on_run: true,
             timestamps: true,
+            clock: OutputClock::Elapsed,
             max_lines: 4000,
         }
     }
@@ -207,6 +209,14 @@ pub fn sidebar_width_for(pointer: Pixels, room: Pixels) -> u16 {
         }
     }
     chosen
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputClock {
+    #[default]
+    Elapsed,
+    Local,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -524,6 +534,7 @@ mod tests {
         assert!(settings.layout.status_bar && settings.layout.get_started);
         assert!(settings.layout.reopen_projects);
         assert_eq!(settings.output.max_lines, 4000);
+        assert_eq!(settings.output.clock, OutputClock::Elapsed);
         assert_eq!(
             settings.notifications.duration.lifetime(),
             Duration::from_millis(3200)
@@ -554,6 +565,7 @@ reopen_projects = false
 follow = false
 clear_on_run = false
 timestamps = false
+clock = "local"
 max_lines = 1000
 
 [notifications]
@@ -584,6 +596,7 @@ status_bar = false
         assert!(!settings.layout.reopen_projects);
         assert!(!settings.output.follow && !settings.output.clear_on_run);
         assert!(!settings.output.timestamps);
+        assert_eq!(settings.output.clock, OutputClock::Local);
         assert_eq!(settings.output.max_lines, 1000);
         assert!(!settings.notifications.board_connections);
         assert!(!settings.notifications.board_actions);

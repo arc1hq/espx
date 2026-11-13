@@ -1,7 +1,8 @@
 use crate::console::{Console, Entry, Note};
+use crate::live;
 use crate::session::Problem;
 use espx_core::event::{Event, Frame, Level};
-use espx_desktop::settings::SettingsStore;
+use espx_desktop::settings::{OutputClock, SettingsStore};
 use espx_desktop::theme::MONO_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
@@ -12,6 +13,7 @@ use gpui::{
     list, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement, Subscription,
     WeakEntity,
 };
+use jiff::tz::TimeZone;
 use std::collections::VecDeque;
 
 const STICK: f32 = 48.;
@@ -85,9 +87,24 @@ fn level_label(level: Option<Level>) -> (&'static str, Color) {
     }
 }
 
-fn time(ts: u64, start: Option<u64>) -> Option<Label> {
+#[derive(Clone)]
+enum Stamps {
+    Elapsed(u64),
+    Clock(TimeZone),
+}
+
+impl Stamps {
+    fn format(&self, ts: u64) -> String {
+        match self {
+            Stamps::Elapsed(start) => elapsed(ts, *start),
+            Stamps::Clock(zone) => live::clock(ts, zone),
+        }
+    }
+}
+
+fn time(ts: u64, stamps: Option<&Stamps>) -> Option<Label> {
     Some(
-        Label::new(elapsed(ts, start?))
+        Label::new(stamps?.format(ts))
             .mono()
             .size(LabelSize::XSmall)
             .color(Color::Disabled),
@@ -96,7 +113,7 @@ fn time(ts: u64, start: Option<u64>) -> Option<Label> {
 
 fn marker(
     ts: u64,
-    start: Option<u64>,
+    stamps: Option<&Stamps>,
     tag: Tag,
     text: String,
     detail: Option<String>,
@@ -107,7 +124,7 @@ fn marker(
         .my(Spacing::XXSmall.px())
         .gap(Spacing::Large.px())
         .items_start()
-        .children(time(ts, start))
+        .children(time(ts, stamps))
         .child(div().flex_none().child(tag))
         .child(
             v_flex()
@@ -181,7 +198,7 @@ fn crash(label: &'static str, message: String, frames: &[Frame], cx: &App) -> An
 
 fn line(
     ts: u64,
-    start: Option<u64>,
+    stamps: Option<&Stamps>,
     text: &str,
     level: Option<Level>,
     location: Option<&str>,
@@ -194,7 +211,7 @@ fn line(
         .font_family(MONO_FONT)
         .text_size(rems_from_px(12.))
         .line_height(rems_from_px(20.))
-        .children(time(ts, start))
+        .children(time(ts, stamps))
         .child(
             div().w(px(42.)).flex_none().child(
                 Label::new(label)
@@ -217,7 +234,7 @@ fn line(
         .into_any_element()
 }
 
-fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> {
+fn entry(entry: &Entry, stamps: Option<&Stamps>, cx: &App) -> Option<AnyElement> {
     Some(match entry {
         Entry::Note {
             ts,
@@ -232,7 +249,7 @@ fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> {
                 Note::Stop => Tag::neutral("stopped"),
                 Note::Failure => Tag::new("failed", Severity::Error),
             };
-            marker(*ts, start, tag, text.clone(), detail.clone())
+            marker(*ts, stamps, tag, text.clone(), detail.clone())
         }
         Entry::Device { ts, event } => match event {
             Event::Line {
@@ -240,38 +257,38 @@ fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> {
                 level,
                 location,
                 ..
-            } => line(*ts, start, text, *level, location.as_deref()),
+            } => line(*ts, stamps, text, *level, location.as_deref()),
             Event::Boot { reason, raw, .. } => marker(
                 *ts,
-                start,
+                stamps,
                 Tag::new("boot", Severity::Success),
                 format!("Started after a {}", reason.describe()),
                 Some(raw.clone()),
             ),
             Event::Reset => marker(
                 *ts,
-                start,
+                stamps,
                 Tag::neutral("reset"),
                 "Board reset".into(),
                 None,
             ),
             Event::Detached { path } => marker(
                 *ts,
-                start,
+                stamps,
                 Tag::new("unplugged", Severity::Warning),
                 "The board went away. Plug it back in to keep watching.".into(),
                 Some(path.clone()),
             ),
             Event::Reconnected { path } => marker(
                 *ts,
-                start,
+                stamps,
                 Tag::new("back", Severity::Success),
                 "The board is back".into(),
                 Some(path.clone()),
             ),
             Event::Warning { message } => marker(
                 *ts,
-                start,
+                stamps,
                 Tag::new("warning", Severity::Warning),
                 message.clone(),
                 None,
@@ -349,7 +366,7 @@ pub struct OutputView {
     rows: VecDeque<u64>,
     revision: u64,
     end: u64,
-    measured: Option<(bool, Pixels)>,
+    measured: Option<(Option<OutputClock>, Pixels)>,
     placeholder: SharedString,
     _subscriptions: [Subscription; 2],
 }
@@ -451,7 +468,7 @@ impl OutputView {
         true
     }
 
-    fn remeasure(&mut self, key: (bool, Pixels)) {
+    fn remeasure(&mut self, key: (Option<OutputClock>, Pixels)) {
         if self.measured == Some(key) {
             return;
         }
@@ -541,11 +558,16 @@ impl OutputView {
     }
 }
 
-fn row(view: &WeakEntity<OutputView>, index: usize, start: Option<u64>, cx: &App) -> AnyElement {
+fn row(
+    view: &WeakEntity<OutputView>,
+    index: usize,
+    stamps: Option<&Stamps>,
+    cx: &App,
+) -> AnyElement {
     let drawn = view.upgrade().and_then(|view| {
         let view = view.read(cx);
         let shown = view.console.read(cx).get(*view.rows.get(index)?)?;
-        entry(shown, start, cx)
+        entry(shown, stamps, cx)
     });
     v_flex().w_full().children(drawn).into_any_element()
 }
@@ -556,12 +578,13 @@ impl Render for OutputView {
         if self.sync(cx) && stuck {
             self.scroll_to_end();
         }
-        let start = cx
-            .settings()
-            .output
-            .timestamps
-            .then_some(self.console.read(cx).started());
-        self.remeasure((start.is_some(), window.rem_size()));
+        let output = &cx.settings().output;
+        let clock = output.timestamps.then_some(output.clock);
+        let stamps = clock.map(|clock| match clock {
+            OutputClock::Elapsed => Stamps::Elapsed(self.console.read(cx).started()),
+            OutputClock::Local => Stamps::Clock(TimeZone::system()),
+        });
+        self.remeasure((clock, window.rem_size()));
         let toolbar = self.toolbar(cx);
         let body = if self.rows.is_empty() {
             h_flex()
@@ -578,7 +601,7 @@ impl Render for OutputView {
         } else {
             let view = cx.entity().downgrade();
             list(self.list.clone(), move |index, _, cx| {
-                row(&view, index, start, cx)
+                row(&view, index, stamps.as_ref(), cx)
             })
             .flex_1()
             .min_h_0()

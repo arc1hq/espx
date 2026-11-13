@@ -14,6 +14,9 @@ use espx_core::recover::HumanAction;
 use espx_core::setup::Progress;
 use espx_core::Error;
 use gpui::SharedString;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -138,7 +141,7 @@ pub fn took(ms: u64) -> String {
 }
 
 impl Activity {
-    fn of(entry: &Entry, now: u64, label: &dyn Fn(&str) -> String) -> Activity {
+    fn of(entry: &Entry, now: &Now, label: &dyn Fn(&str) -> String) -> Activity {
         let detail = match &entry.outcome {
             Outcome::Ok => None,
             Outcome::Denied(report) | Outcome::Failed(report) => Some(report.message.clone()),
@@ -158,7 +161,13 @@ impl Activity {
             args: arguments(entry).map(SharedString::from),
             detail: detail.map(SharedString::from),
             outcome: entry.outcome.clone(),
-            when: format!("{} · {}", ago(entry.ts, now), took(entry.ms)).into(),
+            when: format!(
+                "{} · {} · {}",
+                now.time_of(entry.ts),
+                ago(entry.ts, now.ms),
+                took(entry.ms)
+            )
+            .into(),
             allow,
         }
     }
@@ -173,7 +182,7 @@ pub struct ClientActivity {
 
 pub fn by_client(
     entries: &[Entry],
-    now: u64,
+    now: &Now,
     label: &dyn Fn(&str) -> String,
 ) -> Vec<ClientActivity> {
     let mut clients: Vec<ClientActivity> = Vec::new();
@@ -186,7 +195,7 @@ pub fn by_client(
             Some(known) => known.calls.push(call),
             None => clients.push(ClientActivity {
                 client: entry.client.clone().into(),
-                last: ago(entry.ts, now).into(),
+                last: ago(entry.ts, now.ms).into(),
                 calls: vec![call],
             }),
         }
@@ -352,7 +361,7 @@ impl Live {
                 .or_else(|| names.name_of(id).map(str::to_string))
                 .unwrap_or_else(|| id.to_string())
         };
-        let clients = by_client(&activity, event::now_ms(), &label);
+        let clients = by_client(&activity, &Now::system(), &label);
         let mut dirs: HashSet<PathBuf> = projects.iter().cloned().collect();
         dirs.extend(
             activity
@@ -544,6 +553,51 @@ pub fn abbreviate(path: &Path) -> String {
     }
 }
 
+fn zoned(ts: u64, zone: &TimeZone) -> Option<Zoned> {
+    let ms = i64::try_from(ts).ok()?;
+    Some(Timestamp::from_millisecond(ms).ok()?.to_zoned(zone.clone()))
+}
+
+pub fn clock(ts: u64, zone: &TimeZone) -> String {
+    zoned(ts, zone).map_or_else(
+        || "--:--:--.-".to_string(),
+        |at| {
+            format!(
+                "{:02}:{:02}:{:02}.{}",
+                at.hour(),
+                at.minute(),
+                at.second(),
+                at.millisecond() / 100
+            )
+        },
+    )
+}
+
+pub struct Now {
+    pub ms: u64,
+    zone: TimeZone,
+    today: Option<Date>,
+}
+
+impl Now {
+    pub fn system() -> Now {
+        Now::at(event::now_ms(), TimeZone::system())
+    }
+
+    pub fn at(ms: u64, zone: TimeZone) -> Now {
+        let today = zoned(ms, &zone).map(|at| at.date());
+        Now { ms, zone, today }
+    }
+
+    pub fn time_of(&self, ts: u64) -> String {
+        match zoned(ts, &self.zone) {
+            Some(at) if Some(at.date()) == self.today => at.strftime("%H:%M:%S").to_string(),
+            Some(at) => at.strftime("%b %-d %H:%M").to_string(),
+            None => String::new(),
+        }
+    }
+}
+
 pub fn uptime(ms: u64) -> String {
     let seconds = ms / 1000;
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
@@ -561,10 +615,11 @@ pub fn ago(ts: u64, now: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_needs, missing_summary, newer, Asker, Policies};
+    use super::{agent_needs, clock, missing_summary, newer, Asker, Now, Policies};
     use espx_core::audit::{self, Entry};
     use espx_core::config::{Action, Names};
     use espx_core::recover::{HumanAction, NeedsHuman};
+    use jiff::tz::TimeZone;
     use std::collections::HashSet;
     use std::time::{Duration, SystemTime};
 
@@ -653,6 +708,17 @@ mod tests {
         assert!(broken.config.is_err() && broken.policy.is_err());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(policies.read(&HashSet::new(), &names).is_empty());
+    }
+
+    #[test]
+    fn times_of_day_are_read_in_the_time_zone() {
+        let zone = TimeZone::get("Asia/Dhaka").unwrap();
+        let ts = 1_762_997_007_456;
+        assert_eq!(clock(ts, &zone), "07:23:27.4");
+        assert_eq!(clock(ts, &TimeZone::UTC), "01:23:27.4");
+        let now = Now::at(ts + 60_000, zone.clone());
+        assert_eq!(now.time_of(ts), "07:23:27");
+        assert_eq!(now.time_of(ts - 86_400_000), "Nov 12 07:23");
     }
 
     #[test]

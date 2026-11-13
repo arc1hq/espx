@@ -5,8 +5,8 @@ use crate::views::{
 use espx_core::paths;
 use espx_core::update;
 use espx_desktop::settings::{
-    self, ProjectsView, Settings, SettingsStore, SidebarPosition, ThemeMode, ToastDuration,
-    UiFontSize, DEFAULT_SIDEBAR_WIDTH,
+    self, OutputClock, ProjectsView, Settings, SettingsStore, SidebarPosition, ThemeMode,
+    ToastDuration, UiFontSize, DEFAULT_SIDEBAR_WIDTH,
 };
 use gpui::{Action, App, SharedString, Window};
 use std::path::PathBuf;
@@ -210,6 +210,14 @@ fn reset_sidebar_width(_: &mut Window, cx: &mut App) {
     });
 }
 
+fn clock_label(clock: OutputClock) -> String {
+    match clock {
+        OutputClock::Elapsed => "Since start · 00:12.3",
+        OutputClock::Local => "Time of day · 14:03:27.4",
+    }
+    .to_string()
+}
+
 fn duration_label(duration: ToastDuration) -> String {
     let name = match duration {
         ToastDuration::Short => "Short",
@@ -372,10 +380,21 @@ fn output() -> Vec<SettingItem> {
         item(
             Category::Output,
             "Timestamps",
-            "Time since the output started, on every line.",
+            "A time on every line.",
             switch(
                 |settings| settings.output.timestamps,
                 |settings, on| settings.output.timestamps = on,
+            ),
+        ),
+        item(
+            Category::Output,
+            "Timestamp clock",
+            "Time since the output started, or the time of day on this Mac.",
+            presets(
+                |settings| settings.output.clock,
+                |settings, clock| settings.output.clock = clock,
+                &[OutputClock::Elapsed, OutputClock::Local],
+                clock_label,
             ),
         ),
         item(
