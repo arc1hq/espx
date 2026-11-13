@@ -242,7 +242,7 @@ fn appearance() -> Vec<SettingItem> {
         item(
             Category::Appearance,
             "Theme",
-            "Follow the system appearance, or always use light or dark. ⌘⇧D switches between them.",
+            "Light, dark, or follow the system.",
             presets(
                 |settings| settings.appearance.theme,
                 |settings, theme| settings.appearance.theme = theme,
@@ -253,7 +253,7 @@ fn appearance() -> Vec<SettingItem> {
         item(
             Category::Appearance,
             "UI font size",
-            "Scales the text in every espx window.",
+            "Text size in every espx window.",
             presets(
                 |settings| settings.appearance.ui_font_size,
                 |settings, size| settings.appearance.ui_font_size = size,
@@ -269,7 +269,7 @@ fn appearance() -> Vec<SettingItem> {
         item(
             Category::Appearance,
             "Reduce motion",
-            "Stop the spinners that show building, flashing and setup.",
+            "Stop spinners and other animation.",
             switch(
                 |settings| settings.appearance.reduce_motion,
                 |settings, on| settings.appearance.reduce_motion = on,
@@ -283,7 +283,7 @@ fn layout() -> Vec<SettingItem> {
         item(
             Category::Layout,
             "Sidebar position",
-            "Which side of the window the sidebar sits on.",
+            "Which side the sidebar sits on.",
             presets(
                 |settings| settings.layout.sidebar,
                 |settings, position| settings.layout.sidebar = position,
@@ -294,7 +294,7 @@ fn layout() -> Vec<SettingItem> {
         item(
             Category::Layout,
             "Sidebar width",
-            "Drag the sidebar's edge to resize it, or double-click the edge to reset it. ⌘B hides it.",
+            "Drag its edge to resize, double-click to reset.",
             Control::Button {
                 label: "Reset",
                 run: reset_sidebar_width,
@@ -303,7 +303,7 @@ fn layout() -> Vec<SettingItem> {
         item(
             Category::Layout,
             "Status bar",
-            "Show the bar along the bottom with the toolchain, problems, board and agent.",
+            "Toolchain, problems, board and agent at the bottom.",
             switch(
                 |settings| settings.layout.status_bar,
                 |settings, on| settings.layout.status_bar = on,
@@ -312,7 +312,7 @@ fn layout() -> Vec<SettingItem> {
         item(
             Category::Layout,
             "Get started guide",
-            "Show the setup checklist on Home until every step is done.",
+            "The setup checklist on Home.",
             switch(
                 |settings| settings.layout.get_started,
                 |settings, on| settings.layout.get_started = on,
@@ -321,7 +321,7 @@ fn layout() -> Vec<SettingItem> {
         item(
             Category::Layout,
             "Reopen projects at launch",
-            "Open the projects that were open when espx last quit. Closing a project takes it off the list.",
+            "Open the projects that were open when espx quit.",
             switch(
                 |settings| settings.layout.reopen_projects,
                 |settings, on| settings.layout.reopen_projects = on,
@@ -335,7 +335,7 @@ fn output() -> Vec<SettingItem> {
         item(
             Category::Output,
             "Follow output",
-            "Keep the newest line in view while the board prints, as long as you are near the bottom.",
+            "Keep the newest line in view while the board prints.",
             switch(
                 |settings| settings.output.follow,
                 |settings, on| settings.output.follow = on,
@@ -344,7 +344,7 @@ fn output() -> Vec<SettingItem> {
         item(
             Category::Output,
             "Clear output on each run",
-            "Start every run with empty output. Off keeps earlier runs above the new one.",
+            "Start every run with empty output.",
             switch(
                 |settings| settings.output.clear_on_run,
                 |settings, on| settings.output.clear_on_run = on,
@@ -353,7 +353,7 @@ fn output() -> Vec<SettingItem> {
         item(
             Category::Output,
             "Timestamps",
-            "Show the time since the output started next to every line.",
+            "Time since the output started, on every line.",
             switch(
                 |settings| settings.output.timestamps,
                 |settings, on| settings.output.timestamps = on,
@@ -362,7 +362,7 @@ fn output() -> Vec<SettingItem> {
         item(
             Category::Output,
             "Lines kept",
-            "Once a project's output holds this many lines, the oldest are dropped.",
+            "Older lines are dropped past this many.",
             presets(
                 |settings| settings.output.max_lines,
                 |settings, lines| settings.output.max_lines = lines,
@@ -378,7 +378,7 @@ fn notifications() -> Vec<SettingItem> {
         item(
             Category::Notifications,
             "Board plugged in or unplugged",
-            "Show a toast when a board appears or goes away.",
+            "A toast when a board appears or goes away.",
             switch(
                 |settings| settings.notifications.board_connections,
                 |settings, on| settings.notifications.board_connections = on,
@@ -387,7 +387,7 @@ fn notifications() -> Vec<SettingItem> {
         item(
             Category::Notifications,
             "Reset and erase results",
-            "Show a toast when resetting or erasing a board finishes or fails.",
+            "A toast when a reset or erase finishes.",
             switch(
                 |settings| settings.notifications.board_actions,
                 |settings, on| settings.notifications.board_actions = on,
@@ -416,7 +416,7 @@ fn toolchain() -> Vec<SettingItem> {
         item(
             Category::Toolchain,
             "Check at launch",
-            "Look for rustup, cargo and the pinned espflash tools when espx starts.",
+            "Check the installed tools when espx starts.",
             switch(
                 |settings| settings.toolchain.check_at_launch,
                 |settings, on| settings.toolchain.check_at_launch = on,
@@ -425,7 +425,7 @@ fn toolchain() -> Vec<SettingItem> {
         item(
             Category::Toolchain,
             "Check the toolchain",
-            "Run the check again now, for example after installing Rust.",
+            "Check again now, for example after installing Rust.",
             Control::Button {
                 label: "Check now",
                 run: check_toolchain,
@@ -434,7 +434,7 @@ fn toolchain() -> Vec<SettingItem> {
         item(
             Category::Toolchain,
             "Installed tools",
-            "See every tool espx found and install what is missing.",
+            "Every tool espx found, and what is missing.",
             Control::Button {
                 label: "Show",
                 run: show_toolchain,
@@ -448,7 +448,7 @@ fn boards() -> Vec<SettingItem> {
         item(
             Category::Boards,
             "Monitor speed",
-            "The serial speed a board's output is read at. Match the firmware's UART; native USB ignores it.",
+            "Match the firmware's UART. Native USB ignores it.",
             presets(
                 |settings| settings.boards.monitor_baud,
                 |settings, baud| settings.boards.monitor_baud = baud,
@@ -459,7 +459,7 @@ fn boards() -> Vec<SettingItem> {
         item(
             Category::Boards,
             "Show every serial port",
-            "List ports that are not ESP32 dev boards too, such as Bluetooth and debug consoles.",
+            "Also list Bluetooth and other non-ESP32 ports.",
             switch(
                 |settings| settings.boards.all_ports,
                 |settings, on| settings.boards.all_ports = on,
@@ -468,7 +468,7 @@ fn boards() -> Vec<SettingItem> {
         item(
             Category::Boards,
             "Confirm before erasing",
-            "Ask before erasing a board's flash. Off erases as soon as you choose Erase.",
+            "Ask before erasing a board's flash.",
             switch(
                 |settings| settings.boards.confirm_erase,
                 |settings, on| settings.boards.confirm_erase = on,
@@ -482,7 +482,7 @@ fn agents() -> Vec<SettingItem> {
         item(
             Category::Agents,
             "Agent activity in the status bar",
-            "Show which agent called espx last, and when, at the bottom of the window.",
+            "Which agent called espx last, and when.",
             switch(
                 |settings| settings.agents.status_bar,
                 |settings, on| settings.agents.status_bar = on,
@@ -491,7 +491,7 @@ fn agents() -> Vec<SettingItem> {
         item(
             Category::Agents,
             "Connect an agent",
-            "Let Claude Code, Cursor or Codex build, flash and read logs through espx.",
+            "Let Claude Code, Codex or Cursor use espx.",
             Control::Button {
                 label: "Show",
                 run: show_agents,
@@ -577,19 +577,19 @@ fn about() -> Vec<SettingItem> {
         item(
             Category::About,
             "Settings file",
-            "Where these settings are saved. Keys espx does not know are kept and reported here.",
+            "Where these settings are saved.",
             Control::Path(|cx| cx.global::<SettingsStore>().path().to_path_buf()),
         ),
         item(
             Category::About,
             "espx home",
-            "Tools, board names and recorded sessions. Set ESPX_HOME to move it.",
+            "Tools, board names and sessions. ESPX_HOME moves it.",
             Control::Path(|_| paths::home()),
         ),
         item(
             Category::About,
             "Agent log",
-            "Every call an AI agent made through espx, one JSON line each.",
+            "Every call an agent made, one JSON line each.",
             Control::Path(|_| paths::agent_log()),
         ),
         item(
@@ -601,13 +601,13 @@ fn about() -> Vec<SettingItem> {
         item(
             Category::About,
             "esp-hal documentation",
-            "The API reference for the hardware abstraction layer espx projects use.",
+            "The API reference for esp-hal.",
             Control::Link("https://docs.rs/esp-hal"),
         ),
         item(
             Category::About,
             "The Rust on ESP Book",
-            "Espressif's guide to bare-metal Rust on ESP32 chips.",
+            "Espressif's guide to bare-metal Rust on ESP32.",
             Control::Link("https://docs.espressif.com/projects/rust/book/"),
         ),
     ]
