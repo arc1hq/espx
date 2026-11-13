@@ -1,4 +1,4 @@
-use espx_core::audit::{self, Entry};
+use espx_core::audit::{self, Entry, Outcome};
 use espx_core::board::{self, BoardId};
 use espx_core::boards;
 use espx_core::boot::BootReason;
@@ -7,10 +7,11 @@ use espx_core::chips;
 use espx_core::config::{self, AgentPolicy, Names, ProjectConfig};
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{Port, Usb};
-use espx_core::event::Event;
+use espx_core::event::{self, Event};
 use espx_core::hub::Hub;
 use espx_core::setup::Progress;
 use espx_core::Error;
+use gpui::SharedString;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct Boot {
     pub at: u64,
 }
 
+#[derive(PartialEq)]
 pub struct Board {
     pub id: String,
     pub port: Port,
@@ -84,10 +86,34 @@ impl Board {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, PartialEq)]
+pub struct Activity {
+    pub title: SharedString,
+    pub detail: Option<SharedString>,
+    pub outcome: Outcome,
+    pub ago: SharedString,
+}
+
+impl Activity {
+    fn of(entry: &Entry, now: u64) -> Activity {
+        let detail = match &entry.outcome {
+            Outcome::Ok => entry.board.as_ref().map(|board| format!("on {board}")),
+            Outcome::Denied(report) | Outcome::Failed(report) => Some(report.message.clone()),
+        };
+        Activity {
+            title: format!("{} · {}", entry.client, entry.tool).into(),
+            detail: detail.map(SharedString::from),
+            outcome: entry.outcome.clone(),
+            ago: ago(entry.ts, now).into(),
+        }
+    }
+}
+
+#[derive(Default, PartialEq)]
 pub struct Live {
     pub boards: Vec<Board>,
     pub activity: Vec<Entry>,
+    pub recent: Vec<Activity>,
     pub problems: Vec<String>,
 }
 
@@ -110,9 +136,16 @@ impl Live {
             problems.push(error.to_string());
             Vec::new()
         });
+        let now = event::now_ms();
+        let recent = activity
+            .iter()
+            .rev()
+            .map(|entry| Activity::of(entry, now))
+            .collect();
         Live {
             boards,
             activity,
+            recent,
             problems,
         }
     }

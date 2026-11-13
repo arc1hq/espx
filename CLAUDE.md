@@ -227,9 +227,12 @@ crates/espx-desktop/
                    (anchored under the trigger, arrow keys, Enter, Escape), optionally full width
       form.rs      FormField: a label (optionally marked Optional), the control, then an
                    inline error or a muted description
-      list.rs      List, ListItem (description, title suffix, end slot, content below), Details,
+      list.rs      List, ListItem (description, title suffix, end slot, content below; end_width
+                   and ACTION_COLUMN, the fixed right-hand action column), Disclosure (a chevron
+                   and label that show their children, open state per element id), Details,
                    SettingGroup and SettingRow (title, muted description, control slot)
-      layout.rs    Page (the centred column), Section, Card, Banner, Callout (a bordered note
+      layout.rs    Page (the page margins, MARGIN and BOTTOM, around a left-aligned column
+                   of at most MAX_WIDTH), Section, Card, Banner, Callout (a bordered note
                    with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
                    StatusStrip
       overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
@@ -244,10 +247,11 @@ crates/espx-desktop/
                    in the `Picker` key context, bind_keys, DismissEvent) over a PickerDelegate
     connections.rs Connections: the model entity for MCP clients: a 5 s scan of
                    `clients::states` and each unconnected client's connect plan, Connect and
-                   Disconnect on the background executor, what each last changed;
-                   ConnectionsEvent (the toast)
+                   Disconnect on the background executor, what each last changed (a scan
+                   that changed nothing does not notify); ConnectionsEvent (the toast)
     live.rs        what the window shows, read from the core: Live (attached boards with names
-                   and catalog model, the agent log, read errors), Toolchain (doctor checks),
+                   and catalog model, the agent log and its Activity rows, newest first and
+                   formatted on the poll's thread, read errors), Toolchain (doctor checks),
                    Setup, Opened and ProjectId, the setup step wording
     session.rs     RunSession: one project's run (Phase, Problem, its Console): a worker thread
                    resolves the board, builds, shares the board's hub session, flashes and
@@ -262,7 +266,9 @@ crates/espx-desktop/
     monitor.rs     BoardMonitor: one board's monitor without a project (Watching, its Console):
                    a worker thread holds a hub Attachment and follows it, resumes at its last
                    cursor on the same session, send writes a line plus \n through hub.write
-    store.rs       Store: the model entity: the 1 s poll (board plug/unplug events), doctor
+    store.rs       Store: the model entity: the 1 s poll (board plug/unplug events; it notifies
+                   only when Live changed, a run or monitor shows an uptime, or every 10 s for
+                   the "ago" times), doctor
                    checks, the setup run, the folder picker and open_dir, opened projects and
                    their RunSessions, the recent projects (DesktopState, restored at launch),
                    the board monitors, the one shared Hub, board reset, erase and naming
@@ -298,14 +304,19 @@ crates/espx-desktop/
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
                    project, agent), the project cards (last run state, a menu
                    to reveal or close the project) and the New project and Open folder cards
+                   (with no project open, larger cards with a description and key hint), and
+                   when the guide is hidden a Setup list (toolchain, board, agents, each with
+                   its action)
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
       board.rs     BoardView (an entity per board: Overview and Monitor tabs, the inline rename
                    in the `BoardRename` key context, the send-line TextInput), bind_keys,
                    no_board: USB details, lease holder, last boot, bound projects and what
                    agents may do, reset and erase, the live monitor
-      agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or the line to
-                   copy), what the last change ran or wrote, each open project's agent policy,
-                   the agent.log activity; connection_tag and connection_action
+      agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or Copy command)
+                   in the action column, what Connect would change or the line to copy behind a
+                   Disclosure, what the last change ran or wrote, each open project's agent
+                   policy, the agent.log activity (the newest ten, Show more for the rest), all
+                   on one ListItem::ACTION_COLUMN grid; connection_tag and connection_action
       project.rs   ProjectView (an entity: tab, its OutputView): the status strip and the
                    Output, Problems and Details tabs
   examples/
@@ -1391,7 +1402,17 @@ context's lifetime and does not compile. `h_flex()`/`v_flex()` replace
 32 px), not literals, so the app's density is tuned in one place; the
 balance is Zed's, not the full-screen mock's: 40 px crumb bar, 28 px status
 bar, 208 px sidebar, 28/26/22 px buttons, 42 px list rows, 24 px page
-padding and 18 px page titles at the default 1000×680 window. The window
+margins and 18 px page titles at the default 1000×680 window. `ui::Page`
+owns the margins (`Page::MARGIN` left, right and top, `Page::BOTTOM` below)
+and every page uses it, so they are uniform; the column is left-aligned and
+at most `Page::MAX_WIDTH` (960 px) wide, laid out as a `flex_1` child of a
+flex row so its width is definite. Inside a column clamped by a max width
+a plain `div()` is `display: block`, and taffy sizes it from an earlier
+intrinsic pass: a row inside one keeps its content width, so its controls
+sit where its text ends or run past the edge. Containers that wrap rows
+(`List`, `SettingGroup`) are therefore `v_flex()`, never `div()`. Rows that
+end in an action give it `ListItem::end_width(px(ListItem::ACTION_COLUMN))`
+so the actions of every list on a page share one column. The window
 cannot be made smaller than 720×480 (the settings window 620×400): below that
 the project page has no room for output. The status
 bar has its own `status_bar_background` and a `border_chrome` top border so

@@ -6,10 +6,10 @@ use espx_desktop::settings;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Card, Checklist, ChecklistItem, DropdownMenu,
-    Headline, Icon, IconName, IconSize, Indicator, Label, LabelSize, MenuEntry, Page as PageLayout,
-    Section, StepState,
+    Headline, Icon, IconName, IconSize, Indicator, KeyHint, Label, LabelSize, List, ListItem,
+    MenuEntry, Page as PageLayout, Section, StepState,
 };
-use gpui::Entity;
+use gpui::{Action, Entity};
 
 #[derive(IntoElement)]
 pub struct HomePage {
@@ -252,7 +252,63 @@ fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App
         })
 }
 
+fn start_card<A: Action + Clone>(
+    id: &'static str,
+    icon: IconName,
+    title: &'static str,
+    description: &'static str,
+    action: A,
+    cx: &App,
+) -> Card {
+    let background = cx.theme().colors().element_background;
+    let hint = KeyHint::for_action(&action, cx).into_iter().next();
+    Card::new(id)
+        .on_click(dispatch(action))
+        .child(
+            h_flex()
+                .justify_between()
+                .mb(Spacing::Medium.px())
+                .child(
+                    h_flex()
+                        .size(px(28.))
+                        .justify_center()
+                        .rounded(px(6.))
+                        .bg(background)
+                        .child(Icon::new(icon).size(IconSize::Medium).color(Color::Muted)),
+                )
+                .children(hint),
+        )
+        .child(Label::new(title).weight(FontWeight::MEDIUM))
+        .child(
+            Label::new(description)
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+        )
+}
+
 fn project_cards(store: &Store, handle: &Entity<Store>, cx: &App) -> Vec<AnyElement> {
+    if store.projects.is_empty() {
+        return vec![
+            start_card(
+                "new-card",
+                IconName::Plus,
+                "New project",
+                "Start from esp-generate's template for your chip.",
+                NewProject,
+                cx,
+            )
+            .into_any_element(),
+            start_card(
+                "open-card",
+                IconName::Folder,
+                "Open folder",
+                "Open a project you have, any folder with a Cargo.toml.",
+                OpenFolder,
+                cx,
+            )
+            .into_any_element(),
+        ];
+    }
     let mut cards: Vec<AnyElement> = store
         .projects
         .iter()
@@ -275,6 +331,80 @@ fn project_cards(store: &Store, handle: &Entity<Store>, cx: &App) -> Vec<AnyElem
             .into_any_element(),
     );
     cards
+}
+
+fn toolchain_row(store: &Store, handle: &Entity<Store>) -> ListItem {
+    let item = ListItem::new("setup-toolchain", "Toolchain").end_width(px(ListItem::ACTION_COLUMN));
+    let details =
+        || Button::new("setup-toolchain-action", "Details").on_click(navigate(Page::Toolchain));
+    match (&store.setup, &store.toolchain) {
+        (Setup::Running(step), _) => item
+            .description(format!("Installing: {step}"))
+            .end_slot(details()),
+        (Setup::Failed(error), _) => item
+            .description(error.clone())
+            .description_color(Color::Error)
+            .end_slot(
+                Button::new("setup-toolchain-action", "Try again")
+                    .on_click(on_store(handle, Store::install)),
+            ),
+        (Setup::Idle, None) if store.checking_toolchain() => item
+            .description("Checking what is installed…")
+            .end_slot(details()),
+        (Setup::Idle, None) => item.description("Not checked yet.").end_slot(
+            Button::new("setup-toolchain-action", "Check now")
+                .on_click(on_store(handle, Store::check_toolchain)),
+        ),
+        (Setup::Idle, Some(toolchain)) if toolchain.ready() => item
+            .description("Pinned tools installed in ~/.espx.")
+            .end_slot(details()),
+        (Setup::Idle, Some(toolchain)) if !toolchain.has_rustup() => item
+            .description("espx needs rustup. Install it, then check again.")
+            .end_slot(
+                Button::new("setup-toolchain-action", "Open rustup.rs")
+                    .on_click(|_, _, cx| cx.open_url("https://rustup.rs")),
+            ),
+        (Setup::Idle, Some(toolchain)) => item
+            .description(format!("{}.", toolchain.missing_summary()))
+            .end_slot(
+                Button::new("setup-toolchain-action", "Install")
+                    .style(ButtonStyle::Filled)
+                    .on_click(on_store(handle, Store::install)),
+            ),
+    }
+}
+
+fn board_row(store: &Store) -> ListItem {
+    let item = ListItem::new("setup-board", "Board").end_width(px(ListItem::ACTION_COLUMN));
+    match store.live.boards.first() {
+        Some(board) => item
+            .description(format!("{} on {}", board.label(), board.port.path))
+            .end_slot(
+                Button::new("setup-board-action", "Open")
+                    .on_click(navigate(Page::Board(Some(board.id.clone())))),
+            ),
+        None => item.description("No board plugged in. Connect one over USB."),
+    }
+}
+
+fn agents_row(store: &Store, cx: &App) -> ListItem {
+    let connections = store.connections.read(cx);
+    let connected: Vec<&str> = connections
+        .clients
+        .iter()
+        .filter(|connection| connection.state.connected())
+        .map(|connection| connection.state.client.label())
+        .collect();
+    let item = ListItem::new("setup-agents", "AI agents").end_width(px(ListItem::ACTION_COLUMN));
+    if connected.is_empty() {
+        item.description(
+            "No agent connected. Optional: lets Claude Code, Codex or Cursor build and flash.",
+        )
+        .end_slot(Button::new("setup-agents-action", "Connect").on_click(navigate(Page::Agents)))
+    } else {
+        item.description(format!("{} connected.", connected.join(", ")))
+            .end_slot(Button::new("setup-agents-action", "Manage").on_click(navigate(Page::Agents)))
+    }
 }
 
 impl RenderOnce for HomePage {
@@ -318,7 +448,13 @@ impl RenderOnce for HomePage {
             .when(show_guide, |page| {
                 page.child(div().mt(Spacing::XLarge.px()).child(guide(store, &handle)))
             })
-            .child(Section::new("Projects"))
+            .child(
+                Section::new("Projects").when(store.projects.is_empty(), |section| {
+                    section.description(
+                        "Nothing open yet. Projects you open come back the next time espx starts.",
+                    )
+                }),
+            )
             .child(
                 h_flex()
                     .w_full()
@@ -327,5 +463,13 @@ impl RenderOnce for HomePage {
                     .gap(Spacing::Medium.px())
                     .children(project_cards(store, &handle, cx)),
             )
+            .when(!show_guide, |page| {
+                page.child(Section::new("Setup")).child(
+                    List::new()
+                        .child(toolchain_row(store, &handle))
+                        .child(board_row(store))
+                        .child(agents_row(store, cx)),
+                )
+            })
     }
 }

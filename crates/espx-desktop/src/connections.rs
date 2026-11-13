@@ -14,6 +14,7 @@ pub enum Work {
     Disconnecting,
 }
 
+#[derive(PartialEq)]
 pub struct Connection {
     pub state: State,
     pub plan: Option<Change>,
@@ -205,7 +206,11 @@ impl Connections {
     }
 
     fn take(&mut self, scan: Scan, cx: &mut Context<Connections>) {
-        self.espx = Some(scan.espx);
+        let espx = Some(scan.espx);
+        if self.espx == espx && self.clients == scan.connections {
+            return;
+        }
+        self.espx = espx;
         self.clients = scan.connections;
         cx.notify();
     }

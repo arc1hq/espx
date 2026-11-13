@@ -1,7 +1,7 @@
 use crate::connections::Connections;
 use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
-use crate::monitor::BoardMonitor;
-use crate::session::{RunOptions, RunSession, HOLDER};
+use crate::monitor::{BoardMonitor, Watching};
+use crate::session::{Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
 use espx_core::board::BoardId;
 use espx_core::config::{self, Named};
@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
+const CLOCK_MS: u64 = 10_000;
 const PROGRESS: Duration = Duration::from_millis(120);
 
 pub enum StoreEvent {
@@ -490,10 +491,27 @@ impl Store {
                 cx.emit(StoreEvent::BoardDetached(board.label()));
             }
         }
+        let changed = self.live != live || self.listed_all != Some(all);
+        let now = now_ms();
+        let ticked = now / CLOCK_MS != self.now / CLOCK_MS;
         self.listed_all = Some(all);
         self.live = live;
-        self.now = now_ms();
-        cx.notify();
+        self.now = now;
+        if changed || ticked || self.counting(cx) {
+            cx.notify();
+        }
+    }
+
+    fn counting(&self, cx: &Context<Store>) -> bool {
+        let running = self
+            .sessions
+            .values()
+            .any(|running| matches!(running.session.read(cx).phase, Phase::Running { .. }));
+        let watching = self
+            .monitors
+            .values()
+            .any(|monitoring| matches!(monitoring.monitor.read(cx).state, Watching::Live { .. }));
+        running || watching
     }
 
     pub fn close_project(&mut self, id: ProjectId, cx: &mut Context<Store>) {

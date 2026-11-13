@@ -1,4 +1,5 @@
-use super::{prelude::*, ClickHandler, Label, LabelSize};
+use super::{prelude::*, ClickHandler, Icon, IconName, IconSize, Label, LabelSize};
+use gpui::Pixels;
 
 #[derive(IntoElement, Default)]
 pub struct List {
@@ -26,7 +27,7 @@ impl RenderOnce for List {
             .rounded(px(8.))
             .overflow_hidden()
             .children(self.children.into_iter().enumerate().map(|(index, child)| {
-                div()
+                v_flex()
                     .when(index > 0, |row| row.border_t_1().border_color(border))
                     .child(child)
             }))
@@ -41,11 +42,14 @@ pub struct ListItem {
     description_color: Color,
     title_suffix: Option<AnyElement>,
     end_slot: Option<AnyElement>,
+    end_width: Option<Pixels>,
     below: Option<AnyElement>,
     on_click: Option<ClickHandler>,
 }
 
 impl ListItem {
+    pub const ACTION_COLUMN: f32 = 184.;
+
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> ListItem {
         ListItem {
             id: id.into(),
@@ -54,6 +58,7 @@ impl ListItem {
             description_color: Color::Placeholder,
             title_suffix: None,
             end_slot: None,
+            end_width: None,
             below: None,
             on_click: None,
         }
@@ -80,6 +85,12 @@ impl ListItem {
     #[must_use]
     pub fn end_slot(mut self, end: impl IntoElement) -> ListItem {
         self.end_slot = Some(end.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn end_width(mut self, width: Pixels) -> ListItem {
+        self.end_width = Some(width);
         self
     }
 
@@ -133,7 +144,80 @@ impl RenderOnce for ListItem {
                             .map(|below| div().mt(Spacing::Small.px()).child(below)),
                     ),
             )
-            .children(self.end_slot.map(|end| div().flex_none().child(end)))
+            .children(self.end_slot.map(|end| {
+                h_flex()
+                    .flex_none()
+                    .justify_end()
+                    .when_some(self.end_width, Styled::w)
+                    .child(end)
+            }))
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Disclosure {
+    id: ElementId,
+    label: SharedString,
+    children: Vec<AnyElement>,
+}
+
+impl Disclosure {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Disclosure {
+        Disclosure {
+            id: id.into(),
+            label: label.into(),
+            children: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for Disclosure {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Disclosure {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+        let open = *state.read(cx);
+        v_flex()
+            .gap(Spacing::XSmall.px())
+            .child(
+                h_flex()
+                    .id(self.id)
+                    .gap(Spacing::XSmall.px())
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        state.update(cx, |open, cx| {
+                            *open = !*open;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        Icon::new(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(IconSize::XSmall)
+                        .color(Color::Placeholder),
+                    )
+                    .child(
+                        Label::new(self.label)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    ),
+            )
+            .when(open, |disclosure| {
+                disclosure.child(
+                    v_flex()
+                        .gap(Spacing::XSmall.px())
+                        .pl(Spacing::XLarge.px())
+                        .children(self.children),
+                )
+            })
     }
 }
 
@@ -198,7 +282,7 @@ impl RenderOnce for SettingGroup {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let border = cx.theme().colors().border;
         v_flex().children(self.children.into_iter().enumerate().map(|(index, child)| {
-            div()
+            v_flex()
                 .when(index > 0, |row| row.border_t_1().border_color(border))
                 .child(child)
         }))

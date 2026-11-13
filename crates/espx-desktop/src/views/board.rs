@@ -272,7 +272,7 @@ impl BoardView {
     fn header(&self, board: &Board, watching: bool, cx: &Context<BoardView>) -> Div {
         v_flex()
             .flex_none()
-            .px(Spacing::XXLarge.px())
+            .px(PageLayout::MARGIN.px())
             .pt(Spacing::XLarge.px())
             .pb(Spacing::Medium.px())
             .gap(Spacing::Small.px())

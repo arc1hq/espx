@@ -8,6 +8,10 @@ pub struct Page {
 }
 
 impl Page {
+    pub const MARGIN: Spacing = Spacing::XXLarge;
+    pub const BOTTOM: Spacing = Spacing::Huge;
+    pub const MAX_WIDTH: f32 = 960.;
+
     pub fn new() -> Page {
         Page::default()
     }
@@ -21,15 +25,20 @@ impl ParentElement for Page {
 
 impl RenderOnce for Page {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        v_flex()
+        h_flex()
             .w_full()
             .min_w_0()
-            .max_w(px(720.))
-            .mx_auto()
-            .px(Spacing::XXLarge.px())
-            .pt(Spacing::XXLarge.px())
-            .pb(Spacing::Huge.px())
-            .children(self.children)
+            .items_start()
+            .px(Page::MARGIN.px())
+            .pt(Page::MARGIN.px())
+            .pb(Page::BOTTOM.px())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(px(Page::MAX_WIDTH))
+                    .children(self.children),
+            )
     }
 }
 

@@ -4,11 +4,11 @@ use espx_desktop::settings::SettingsStore;
 use espx_desktop::theme::{ThemeColors, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, EmptyState,
-    Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize, Indicator,
-    KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover, ProgressBar,
-    Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch, Tab, TabBar,
-    Tag, Toast,
+    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, Disclosure,
+    EmptyState, Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize,
+    Indicator, KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover,
+    ProgressBar, Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch,
+    Tab, TabBar, Tag, Toast,
 };
 use espx_desktop::ui::{
     Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, FormField, InputEvent,
@@ -710,6 +710,16 @@ fn list_sample() -> List {
                 ),
         )
         .child(
+            ListItem::new("item-action", "Fixed action column")
+                .description("end_width keeps every row's action in one column.")
+                .below(
+                    Disclosure::new("gallery-disclosure", "Disclosure, click to open")
+                        .child(Label::new("claude mcp add -s user espx -- espx mcp").mono()),
+                )
+                .end_slot(Button::new("item-action-button", "Connect"))
+                .end_width(px(ListItem::ACTION_COLUMN)),
+        )
+        .child(
             ListItem::new("item-below", "Clickable, with content below")
                 .below(CopyField::new(
                     "gallery-copy",
@@ -919,7 +929,7 @@ impl GalleryView {
             .child(self.form_sample(cx))
             .child(Section::new("Menus").description("DropdownMenu: an IconButton that opens a menu of entries. ContextMenu: any element whose entries open at the pointer on a right click."))
             .child(menu_samples())
-            .child(Section::new("List").description("List, ListItem, slots and descriptions."))
+            .child(Section::new("List").description("List, ListItem, slots, descriptions, a fixed action column and a Disclosure."))
             .child(list_sample())
             .child(Section::new("Details"))
             .child(
