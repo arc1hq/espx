@@ -123,6 +123,14 @@ impl Call {
             Err(Error::PolicyDenied { action, .. }) => Action::named(action),
             Ok(_) | Err(_) => None,
         };
+        self.entry(Outcome::of(result), denied)
+    }
+
+    pub fn failed(self, report: ErrorReport) -> Entry {
+        self.entry(Outcome::Failed(report), None)
+    }
+
+    fn entry(self, outcome: Outcome, denied: Option<Action>) -> Entry {
         Entry {
             ts: self.ts,
             client: self.client,
@@ -130,7 +138,7 @@ impl Call {
             args: self.args,
             board: self.board,
             project: self.project,
-            outcome: Outcome::of(result),
+            outcome,
             denied,
             needs_human: self.needs_human,
             ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -341,9 +349,14 @@ mod tests {
         assert_eq!(denied.project.as_deref(), Some("/p"));
         let mut call = Call::start("claude-code", "flash", json!({}));
         call.needs_human(NeedsHuman::new(crate::recover::HumanAction::DownloadMode));
-        let entry = call.finish::<()>(&Err(Error::CommandFailed("x".into())));
+        let entry = call.failed(ErrorReport {
+            code: ErrorCode::BoardUnreachable,
+            message: "Flashing failed and needs a person".into(),
+        });
         let line = serde_json::to_value(&entry).unwrap();
         assert_eq!(line["needs_human"]["action"], "download_mode");
+        assert_eq!(line["outcome"], "failed");
+        assert_eq!(line["detail"]["code"], "board_unreachable");
         assert!(line.get("denied").is_none());
         assert_eq!(
             parse(&serde_json::to_string(&entry).unwrap(), None),

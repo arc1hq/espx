@@ -308,7 +308,8 @@ object per line:
 ```
 
 `outcome` is `ok`, `denied` or `failed`, the last two with the error as
-`detail`. A denied call also names the refused action (`"denied":"erase"`),
+`detail` (`{"code":..,"message":..}`, the same code the tool result carried,
+for example `build_failed`). A denied call also names the refused action (`"denied":"erase"`),
 and a flash that needs a person carries `needs_human`. `espx log` prints it, `--tail N` the last N entries, `--json` as one
 JSON document.
 

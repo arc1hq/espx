@@ -1131,7 +1131,13 @@ directory whose policy was checked), `denied` is the refused
 `config::Action` (from `Error::PolicyDenied`, so the entry says what to allow
 without parsing the message), and `needs_human` is a failed flash's
 `recover::NeedsHuman`, copied from the reply. `audit::Call::start(client, tool, args)` stamps
-and times a call and `finish(&result)` makes the entry. Each line is one
+and times a call and `finish(&result)` makes the entry. A call whose tool
+returned a failed reply rather than an error (a failed build or flash, which
+the agent reads as `isError: true`) is recorded through `Call::failed` with
+the reply's own `error` report: its `code` (`build_failed`,
+`board_unreachable`, ..) and the reply's summary as the message; a failed
+reply without one (a cancelled job, a rejected `run`) is `command_failed`.
+Each line is one
 `write_all` on an `O_APPEND` file, so concurrent writers interleave whole
 lines. `audit::read(tail)` skips lines that do not parse (a torn write) and
 returns the last `tail` entries. `espx log [--json] [--tail N]` prints them;

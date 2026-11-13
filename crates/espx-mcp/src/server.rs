@@ -5,7 +5,7 @@ use crate::reply::Reply;
 use crate::resources;
 use crate::tools::{self, Call, Involved, Shared};
 use espx_core::audit;
-use espx_core::error::Error;
+use espx_core::error::{Error, ErrorReport};
 use espx_core::update;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, GetPromptRequestParams, GetPromptResponse,
@@ -302,12 +302,22 @@ fn record(mut call: audit::Call, involved: Involved, result: &Result<Reply, Erro
         call.needs_human(needs);
     }
     let entry = match result {
-        Ok(reply) if reply.error => {
-            call.finish::<()>(&Err(Error::CommandFailed(reply.summary.clone())))
-        }
+        Ok(reply) if reply.error => call.failed(failure(reply)),
         other => call.finish(other),
     };
     let _ = audit::record(&entry);
+}
+
+fn failure(reply: &Reply) -> ErrorReport {
+    let message = reply.summary.clone();
+    match reply
+        .data
+        .get("error")
+        .and_then(|error| serde_json::from_value::<ErrorReport>(error.clone()).ok())
+    {
+        Some(report) => ErrorReport { message, ..report },
+        None => Error::CommandFailed(message).report(),
+    }
 }
 
 fn client_name(context: &RequestContext<RoleServer>) -> String {

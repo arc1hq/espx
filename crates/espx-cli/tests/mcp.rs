@@ -494,8 +494,16 @@ fn a_build_outlives_wait_s_reports_progress_and_finishes_in_job_wait() {
     std::fs::remove_file(project.join("broken")).unwrap();
 
     let audit = server.audit();
-    assert!(audit.contains("\"tool\":\"build\""));
-    assert!(audit.contains("\"outcome\":\"failed\""));
+    let failed: Value = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .rfind(|entry| entry["tool"] == "build" && entry["outcome"] == "failed")
+        .expect(&audit);
+    assert_eq!(failed["detail"]["code"], "build_failed", "{failed}");
+    assert!(failed["detail"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("The build failed with 1 error. First: E0425"));
 }
 
 #[test]
