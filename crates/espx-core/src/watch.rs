@@ -1,6 +1,7 @@
 use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::Error;
+use crate::espflash::FlashOutput;
 use crate::event::Event;
 use crate::hub::{self, FlashOptions, Handle, MonitorOptions};
 use crate::monitor::Session;
@@ -134,7 +135,7 @@ pub fn flash_and_open(
     board: &BoardId,
     project: &Project,
     flash: &FlashOptions,
-    sink: &mut dyn FnMut(&str),
+    sink: &mut dyn FnMut(FlashOutput),
     retrying: &mut dyn FnMut(),
     needs: &mut Option<NeedsHuman>,
 ) -> Result<Session, Error> {
@@ -155,7 +156,7 @@ pub fn flash_retrying(
     board: &BoardId,
     project: &Project,
     flash: &FlashOptions,
-    sink: &mut dyn FnMut(&str),
+    sink: &mut dyn FnMut(FlashOutput),
     retrying: &mut dyn FnMut(),
     needs: &mut Option<NeedsHuman>,
 ) -> Result<(), Error> {
@@ -173,9 +174,11 @@ pub fn flash_retrying(
                     baud,
                     ..flash.clone()
                 },
-                &mut |line| {
-                    sink(line);
-                    lines.push(line.to_string());
+                &mut |output| {
+                    if let FlashOutput::Line(line) = output {
+                        lines.push(line.to_string());
+                    }
+                    sink(output);
                 },
             )
         },

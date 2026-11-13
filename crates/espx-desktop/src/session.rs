@@ -3,7 +3,7 @@ use crate::stream;
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Diagnostic, Project};
 use espx_core::config::{self, ProjectConfig};
-use espx_core::espflash::{self, FlashLine};
+use espx_core::espflash::{self, FlashOutput};
 use espx_core::event::{now_ms, Event, Frame};
 use espx_core::exec::Sink;
 use espx_core::hub::{FlashOptions, Hub, MonitorOptions, Sequenced};
@@ -355,7 +355,11 @@ fn flash(
                     extra: Vec::new(),
                     holder: Some(HOLDER.to_string()),
                 },
-                &mut |line| lines.push(line.to_string()),
+                &mut |output| {
+                    if let FlashOutput::Line(line) = output {
+                        lines.push(line.to_string());
+                    }
+                },
             )
         },
     );
@@ -422,12 +426,7 @@ fn flash_only(
     flashing(&target, cancel, updates)?;
     let started = Instant::now();
     let lines = flash(project, hub, &target, cancel, updates, needs)?;
-    let bytes = lines
-        .iter()
-        .find_map(|line| match espflash::parse_flash_line(line) {
-            Some(FlashLine::Size(bytes)) => Some(bytes),
-            Some(FlashLine::Progress(_)) | None => None,
-        });
+    let bytes = lines.iter().find_map(|line| espflash::flash_size(line));
     let seconds = started.elapsed().as_secs_f32();
     let detail = match bytes {
         Some(bytes) => format!("{} in {seconds:.1} s", kilobytes(bytes)),

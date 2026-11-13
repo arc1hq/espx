@@ -20,9 +20,8 @@ pub use wire::Attached;
 use crate::board::{self, BoardId};
 use crate::cargo::{self, Project};
 use crate::error::Error;
-use crate::espflash::{self, FlashLine, Port};
+use crate::espflash::{self, FlashLine, FlashOutput, Port};
 use crate::event::{self, Event};
-use crate::exec::Sink;
 use crate::lease::Leases;
 use crate::monitor::{self, Link, Recorder, Session};
 use reader::{Command, Reader};
@@ -68,15 +67,7 @@ impl Backend for System {
         options: &FlashOptions,
         line: &mut dyn FnMut(String),
     ) -> Result<(), Error> {
-        cargo::flash(
-            project,
-            Some(path),
-            options.baud,
-            false,
-            false,
-            &options.extra,
-            Sink::Lines(line),
-        )
+        cargo::flash_logged(project, path, options.baud, &options.extra, line)
     }
 }
 
@@ -407,7 +398,7 @@ impl Hub {
         board: &BoardId,
         project: &Project,
         mut options: FlashOptions,
-        sink: &mut dyn FnMut(&str),
+        sink: &mut dyn FnMut(FlashOutput),
     ) -> Result<(), Error> {
         let (id, port) = self.resolve(board)?;
         let holder = options.holder.take();
@@ -422,37 +413,44 @@ impl Hub {
         }
         let mut started: Option<Instant> = None;
         let mut size = None;
-        let mut percent = None;
         let begin = |started: &mut Option<Instant>| {
             if started.is_none() {
                 *started = Some(Instant::now());
-                ring.push(Event::Flashing { percent: 0 });
+                ring.push(Event::Flashing {
+                    percent: 0,
+                    offset: None,
+                });
             }
         };
+        let mut progress = espflash::FlashProgress::default();
         let flashed = self
             .backend
             .flash(&port.path, project, &options, &mut |line| {
-                match espflash::parse_flash_line(&line) {
+                match progress.line(&line) {
+                    Some(FlashLine::Debug) => return,
+                    Some(FlashLine::Written(written)) => {
+                        begin(&mut started);
+                        ring.push(Event::Flashing {
+                            percent: written.percent(),
+                            offset: Some(written.offset),
+                        });
+                        sink(FlashOutput::Written(written));
+                        return;
+                    }
                     Some(FlashLine::Size(bytes)) => {
                         size = Some(bytes);
                         begin(&mut started);
                     }
-                    Some(FlashLine::Progress(now)) if percent.is_none_or(|last| now > last) => {
-                        begin(&mut started);
-                        percent = Some(now);
-                        if now > 0 {
-                            ring.push(Event::Flashing { percent: now });
-                        }
-                    }
-                    _ => {}
+                    None => {}
                 }
-                sink(&line);
+                sink(FlashOutput::Line(&line));
             });
         if flashed.is_ok() {
             begin(&mut started);
-            if percent != Some(100) {
-                ring.push(Event::Flashing { percent: 100 });
-            }
+            ring.push(Event::Flashing {
+                percent: 100,
+                offset: None,
+            });
             let elapsed = started.map_or(Duration::ZERO, |at| at.elapsed());
             ring.push(Event::Flashed {
                 bytes: size.unwrap_or_default(),

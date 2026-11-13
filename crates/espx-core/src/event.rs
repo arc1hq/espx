@@ -68,6 +68,8 @@ pub enum Event {
     },
     Flashing {
         percent: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
     },
     Flashed {
         bytes: u64,

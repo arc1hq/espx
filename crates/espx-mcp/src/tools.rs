@@ -8,6 +8,7 @@ use espx_core::boot::BootReason;
 use espx_core::cargo::{self, Diagnostic, Project};
 use espx_core::config::{self, Action, AgentPolicy, BoardTarget, Names, ProjectConfig, Selection};
 use espx_core::error::Error;
+use espx_core::espflash::FlashOutput;
 use espx_core::event::Event;
 use espx_core::exec::Sink;
 use espx_core::hub::{
@@ -817,7 +818,19 @@ fn flash_with_retry(
                     extra: extra.to_vec(),
                     holder: Some(call.holder()),
                 },
-                &mut |line| cargo_line(job, lines, line.to_string()),
+                &mut |output| match output {
+                    FlashOutput::Line(line) => cargo_line(job, lines, line.to_string()),
+                    FlashOutput::Written(written) => job.progress(
+                        format!(
+                            "Writing {:#x}: {}/{} blocks ({}%)",
+                            written.offset,
+                            written.done,
+                            written.total,
+                            written.percent()
+                        ),
+                        None,
+                    ),
+                },
             )
         },
     )

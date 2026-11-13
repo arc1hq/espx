@@ -1,0 +1,69 @@
+[2026-11-13T17:02:02Z INFO ] 🚀 A new version of espflash is available: v4.7.0
+[2026-11-13T17:02:02Z INFO ] Serial port: '/dev/cu.Bluetooth-Incoming-Port'
+[2026-11-13T17:02:02Z INFO ] Connecting...
+[2026-11-13T17:02:02Z DEBUG] Using UnixTight reset strategy with delay of 50ms
+[2026-11-13T17:02:03Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:03Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:03Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:03Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:03Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:03Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+[2026-11-13T17:02:03Z DEBUG] Using UnixTight reset strategy with delay of 500ms
+[2026-11-13T17:02:04Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:04Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:04Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:04Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:04Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:04Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+[2026-11-13T17:02:04Z DEBUG] Using Classic reset strategy with delay of 50ms
+[2026-11-13T17:02:04Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:05Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:05Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:05Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:05Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:05Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+[2026-11-13T17:02:05Z DEBUG] Using Classic reset strategy with delay of 500ms
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:06Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+[2026-11-13T17:02:06Z DEBUG] Using UnixTight reset strategy with delay of 50ms
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:06Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:07Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:07Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:07Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:07Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+[2026-11-13T17:02:07Z DEBUG] Using UnixTight reset strategy with delay of 500ms
+[2026-11-13T17:02:07Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+[2026-11-13T17:02:08Z DEBUG] Using Classic reset strategy with delay of 50ms
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:08Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:09Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:09Z DEBUG] Writing command: Sync
+[2026-11-13T17:02:09Z DEBUG] Failed to reset, error Connection(
+        ConnectionFailed,
+    ), retrying
+Error:   × Error while connecting to device
+  ╰─▶ Failed to connect to the device
+

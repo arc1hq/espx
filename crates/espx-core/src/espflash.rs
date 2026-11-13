@@ -116,32 +116,133 @@ pub fn parse_board_info(text: &str) -> Option<BoardInfo> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct Written {
+    pub offset: u32,
+    pub done: u32,
+    pub total: u32,
+}
+
+impl Written {
+    pub fn percent(&self) -> u8 {
+        if self.total == 0 {
+            return 100;
+        }
+        let done = u64::from(self.done.min(self.total));
+        u8::try_from(done * 100 / u64::from(self.total)).unwrap_or(100)
+    }
+
+    pub fn finished(&self) -> bool {
+        self.done >= self.total
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlashLine {
     Size(u64),
-    Progress(u8),
+    Written(Written),
+    Debug,
 }
 
-pub fn parse_flash_line(line: &str) -> Option<FlashLine> {
-    let line = line.trim();
-    if let Some(rest) = line.strip_prefix("App/part. size:") {
-        let used = rest.trim().split('/').next()?.replace(',', "");
-        return used.trim().parse().ok().map(FlashLine::Size);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashOutput<'a> {
+    Line(&'a str),
+    Written(Written),
+}
+
+#[derive(Debug, Default)]
+pub struct FlashProgress {
+    segment: Option<Written>,
+    sent: Option<u32>,
+    open: i64,
+}
+
+impl FlashProgress {
+    pub fn line(&mut self, line: &str) -> Option<FlashLine> {
+        if self.open > 0 && line.starts_with([' ', '\t', ')', ']', '}']) {
+            self.open += depth(line);
+            return Some(FlashLine::Debug);
+        }
+        self.open = 0;
+        if let Some(message) = debug_message(line) {
+            self.open = depth(message).max(0);
+            return Some(
+                self.command(message)
+                    .map_or(FlashLine::Debug, FlashLine::Written),
+            );
+        }
+        flash_size(line).map(FlashLine::Size)
     }
-    if line.contains("Flashing has completed") {
-        return Some(FlashLine::Progress(100));
+
+    fn command(&mut self, message: &str) -> Option<Written> {
+        let command = message.strip_prefix("Writing command: ")?;
+        let name = command.split([' ', '{']).next()?;
+        match name {
+            "FlashBegin" | "FlashDeflBegin" => {
+                let segment = Written {
+                    offset: field(command, "offset")?,
+                    done: 0,
+                    total: field(command, "blocks")?,
+                };
+                self.segment = Some(segment);
+                self.sent = None;
+                Some(segment)
+            }
+            "FlashData" | "FlashDeflData" => {
+                let sequence = field(command, "sequence")?;
+                self.sent = Some(sequence);
+                self.advance(sequence)
+            }
+            _ => {
+                let answered = self.sent.take()?.saturating_add(1);
+                let written = self.advance(answered);
+                self.segment = None;
+                written
+            }
+        }
     }
-    let bar = line.split(']').rfind(|part| !part.trim().is_empty())?;
-    let (done, total) = bar.split_whitespace().find_map(|word| {
-        let (done, total) = word.split_once('/')?;
-        Some((done.parse::<u64>().ok()?, total.parse::<u64>().ok()?))
-    })?;
-    if total == 0 || !line.starts_with('[') {
-        return None;
+
+    fn advance(&mut self, done: u32) -> Option<Written> {
+        let segment = self.segment.as_mut()?;
+        let done = done.min(segment.total);
+        if done == segment.done {
+            return None;
+        }
+        segment.done = done;
+        Some(*segment)
     }
-    u8::try_from((done.min(total) * 100) / total)
-        .ok()
-        .map(FlashLine::Progress)
+}
+
+pub fn flash_size(line: &str) -> Option<u64> {
+    let rest = line.trim().strip_prefix("App/part. size:")?;
+    let used = rest.trim().split('/').next()?.replace(',', "");
+    used.trim().parse().ok()
+}
+
+fn debug_message(line: &str) -> Option<&str> {
+    let (header, message) = line.trim_start().strip_prefix('[')?.split_once("] ")?;
+    let level = header.trim_end();
+    (level.ends_with(" DEBUG") || level.ends_with(" TRACE")).then_some(message)
+}
+
+fn depth(text: &str) -> i64 {
+    text.chars()
+        .map(|c| match c {
+            '(' | '[' | '{' => 1,
+            ')' | ']' | '}' => -1,
+            _ => 0,
+        })
+        .sum()
+}
+
+fn field(command: &str, name: &str) -> Option<u32> {
+    let at = command.rfind(&format!(" {name}: "))? + name.len() + 3;
+    let digits: String = command[at..]
+        .chars()
+        .take_while(char::is_ascii_hexdigit)
+        .collect();
+    u32::from_str_radix(&digits, 16).ok()
 }
 
 fn port_args<'a>(port: Option<&'a str>, args: &mut Vec<&'a str>) {
@@ -358,38 +459,122 @@ mod tests {
         assert_eq!(parse_pinned_port("[[usb_device]]\nvid = \"303a\"\n"), None);
     }
 
-    #[test]
-    fn piped_cargo_espflash_output_gives_the_size_and_the_end() {
-        let lines: Vec<FlashLine> = include_str!("../../../tests/fixtures/flash-c6.txt")
-            .lines()
-            .filter_map(parse_flash_line)
-            .collect();
-        assert_eq!(lines, [FlashLine::Progress(100), FlashLine::Size(95_776)]);
+    fn read(progress: &mut FlashProgress, text: &str) -> Vec<FlashLine> {
+        text.lines()
+            .filter_map(|line| progress.line(line))
+            .collect()
     }
 
     #[test]
-    fn flash_output_gives_the_size_and_the_progress() {
+    fn piped_cargo_espflash_output_gives_the_size() {
+        let lines = read(
+            &mut FlashProgress::default(),
+            include_str!("../../../tests/fixtures/flash-c6.txt"),
+        );
+        assert_eq!(lines, [FlashLine::Size(95_776)]);
+    }
+
+    #[test]
+    fn flash_output_gives_the_size_and_hides_nothing_else() {
+        let mut progress = FlashProgress::default();
         assert_eq!(
-            parse_flash_line("App/part. size:    41,232/4,128,768 bytes, 1.00%"),
+            progress.line("App/part. size:    41,232/4,128,768 bytes, 1.00%"),
             Some(FlashLine::Size(41_232))
         );
         assert_eq!(
-            parse_flash_line("[2026-11-11T13:52:52Z INFO ] Flashing has completed!"),
-            Some(FlashLine::Progress(100))
-        );
-        assert_eq!(
-            parse_flash_line("[00:00:01] [=========>         ]      9/18      0x10000"),
-            Some(FlashLine::Progress(50))
-        );
-        assert_eq!(
-            parse_flash_line("[INFO ] Serial port: '/dev/cu.usbmodem2101'"),
+            progress.line("[2026-11-11T13:52:52Z INFO ] Flashing has completed!"),
             None
         );
         assert_eq!(
-            parse_flash_line("Chip type:         esp32c6 (revision v0.2)"),
+            progress.line("Chip type:         esp32c6 (revision v0.2)"),
             None
         );
-        assert_eq!(parse_flash_line("   Compiling esp-hal v1.1.0 1/2"), None);
+        assert_eq!(progress.line("   Compiling esp-hal v1.1.0 1/2"), None);
+        assert_eq!(
+            progress.line("[2026-11-13T10:00:00Z DEBUG] Using UsbJtagSerial reset strategy"),
+            Some(FlashLine::Debug)
+        );
+    }
+
+    #[test]
+    fn logged_commands_give_each_segment_block_by_block() {
+        let log = "\
+[2026-11-13T10:00:00Z DEBUG] Writing command: MemBegin { size: 1c40, blocks: 01, block_size: 1800, offset: 40800000, supports_encryption: false }
+[2026-11-13T10:00:00Z DEBUG] Writing command: MemData { data: [13, 05], pad_to: 00, pad_byte: 00, sequence: 00 }
+[2026-11-13T10:00:01Z DEBUG] Writing command: FlashMd5 { offset: 00, size: 4f70 }
+[2026-11-13T10:00:01Z DEBUG] Writing command: FlashDeflBegin { size: 1a2b0, blocks: 03, block_size: 4000, offset: 10000, supports_encryption: false }
+[2026-11-13T10:00:01Z DEBUG] Writing command: FlashDeflData { data: [78, da, ec, bd], pad_to: 00, pad_byte: ff, sequence: 00 }
+[2026-11-13T10:00:02Z DEBUG] Writing command: FlashDeflData { data: [5f, 0b], pad_to: 00, pad_byte: ff, sequence: 01 }
+[2026-11-13T10:00:02Z DEBUG] Writing command: FlashDeflData { data: [ab], pad_to: 00, pad_byte: ff, sequence: 02 }
+[2026-11-13T10:00:03Z DEBUG] Writing command: FlashMd5 { offset: 10000, size: 1a2b0 }
+[2026-11-13T10:00:03Z DEBUG] Writing command: FlashBegin { size: 1000, blocks: 01, block_size: 400, offset: 8000, supports_encryption: true }
+[2026-11-13T10:00:03Z DEBUG] Writing command: FlashData { data: [aa, 50], pad_to: 400, pad_byte: ff, sequence: 00, prior_baud: 00 }
+[2026-11-13T10:00:03Z DEBUG] Writing command: FlashEnd { reboot: false }
+";
+        let written = |offset, done, total| {
+            FlashLine::Written(Written {
+                offset,
+                done,
+                total,
+            })
+        };
+        assert_eq!(
+            read(&mut FlashProgress::default(), log),
+            [
+                FlashLine::Debug,
+                FlashLine::Debug,
+                FlashLine::Debug,
+                written(0x10000, 0, 3),
+                FlashLine::Debug,
+                written(0x10000, 1, 3),
+                written(0x10000, 2, 3),
+                written(0x10000, 3, 3),
+                written(0x8000, 0, 1),
+                FlashLine::Debug,
+                written(0x8000, 1, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_silent_bootloader_keeps_its_error_and_hides_the_debug_records() {
+        let mut progress = FlashProgress::default();
+        let text = include_str!("../../../tests/fixtures/connect-nosync-debug.txt");
+        let shown: Vec<String> = text
+            .lines()
+            .filter(|line| progress.line(line).is_none())
+            .map(str::to_string)
+            .collect();
+        assert_eq!(shown.len(), 6, "{shown:?}");
+        assert!(shown[0].contains("A new version of espflash"));
+        assert!(shown[2].ends_with("Connecting..."));
+        assert!(shown[3].contains("Error while connecting to device"));
+        assert!(shown[4].contains("Failed to connect to the device"));
+        assert!(crate::recover::connection_failed(&shown));
+        assert!(!shown.iter().any(|line| line.contains("retrying")));
+
+        let mut progress = FlashProgress::default();
+        let unbalanced = "[2026-11-13T10:00:00Z DEBUG] Failed to open \"/tmp/a (b\"";
+        assert_eq!(progress.line(unbalanced), Some(FlashLine::Debug));
+        assert_eq!(
+            progress.line("    still the record"),
+            Some(FlashLine::Debug)
+        );
+        assert_eq!(progress.line("Error: espflash::connection_failed"), None);
+    }
+
+    #[test]
+    fn a_segment_reports_its_percent() {
+        let segment = |done, total| Written {
+            offset: 0x10000,
+            done,
+            total,
+        };
+        assert_eq!(segment(0, 4).percent(), 0);
+        assert_eq!(segment(3, 4).percent(), 75);
+        assert_eq!(segment(5, 4).percent(), 100);
+        assert_eq!(segment(0, 0).percent(), 100);
+        assert!(segment(4, 4).finished() && !segment(3, 4).finished());
     }
 
     #[test]

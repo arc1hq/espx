@@ -5,7 +5,7 @@ use super::{
 use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::{Error, ErrorCode, ErrorReport};
-use crate::espflash::Port;
+use crate::espflash::{FlashOutput, Port};
 use crate::event::hex;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -218,7 +218,7 @@ impl Remote {
         board: &BoardId,
         project: &Project,
         mut options: FlashOptions,
-        sink: &mut dyn FnMut(&str),
+        sink: &mut dyn FnMut(FlashOutput),
     ) -> Result<(), Error> {
         options.holder = Some(self.holder_or_client(options.holder.as_deref()));
         let request = Request::Flash {
@@ -230,7 +230,8 @@ impl Remote {
             connection.send(path, &request)?;
             loop {
                 match connection.receive(path)? {
-                    Response::Line { text } => sink(&text),
+                    Response::Line { text } => sink(FlashOutput::Line(&text)),
+                    Response::Written { written } => sink(FlashOutput::Written(written)),
                     Response::Done => return Ok(()),
                     Response::Error { error } => return Err(failure(error)),
                     other => return Err(unexpected(path, &other)),

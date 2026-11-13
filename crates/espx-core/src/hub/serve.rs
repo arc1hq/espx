@@ -3,6 +3,7 @@ use super::{Attachment, Hub, SessionId};
 use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::Error;
+use crate::espflash::FlashOutput;
 use crate::event::unhex;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -278,9 +279,12 @@ impl Peer {
                 options,
             } => {
                 let project = Project::open(&project)?;
-                hub.flash(&board, &project, options, &mut |line| {
-                    wire.send(&Response::Line {
-                        text: line.to_string(),
+                hub.flash(&board, &project, options, &mut |output| {
+                    wire.send(&match output {
+                        FlashOutput::Line(text) => Response::Line {
+                            text: text.to_string(),
+                        },
+                        FlashOutput::Written(written) => Response::Written { written },
                     });
                 })?;
                 Response::Done

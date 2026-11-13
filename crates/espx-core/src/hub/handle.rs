@@ -8,7 +8,7 @@ use super::{
 use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::Error;
-use crate::espflash::Port;
+use crate::espflash::{FlashOutput, Port};
 use crate::paths;
 use std::collections::HashMap;
 use std::path::Path;
@@ -177,7 +177,7 @@ impl Handle {
         board: &BoardId,
         project: &Project,
         options: FlashOptions,
-        sink: &mut dyn FnMut(&str),
+        sink: &mut dyn FnMut(FlashOutput),
     ) -> Result<(), Error> {
         match &self.kind {
             Kind::Local { hub, .. } => hub.flash(board, project, options, sink),

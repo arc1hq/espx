@@ -396,6 +396,31 @@
         "chip"
       ]
     },
+    "Written": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "done": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "offset",
+        "done",
+        "total"
+      ]
+    },
     "Artifact": {
       "type": "object",
       "properties": {
@@ -968,6 +993,14 @@
               "minimum": 0,
               "maximum": 255
             },
+            "offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
             "event": {
               "type": "string",
               "const": "flashing"
@@ -1480,6 +1513,14 @@
               "format": "uint8",
               "minimum": 0,
               "maximum": 255
+            },
+            "offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
             },
             "event": {
               "type": "string",
@@ -2026,6 +2067,14 @@
               "format": "uint8",
               "minimum": 0,
               "maximum": 255
+            },
+            "offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
             },
             "event": {
               "type": "string",
@@ -2621,6 +2670,22 @@
           "required": [
             "response",
             "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "written": {
+              "$ref": "#/$defs/Written"
+            },
+            "response": {
+              "type": "string",
+              "const": "written"
+            }
+          },
+          "required": [
+            "response",
+            "written"
           ]
         },
         {

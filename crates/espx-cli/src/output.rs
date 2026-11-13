@@ -8,23 +8,36 @@ use espx_core::clients::{self, Change};
 use espx_core::config::{self, AgentPolicy, Named, Names};
 use espx_core::doctor::{Check, Status};
 use espx_core::error::Error;
-use espx_core::espflash::{BoardInfo, Device, Port, Usb};
+use espx_core::espflash::{BoardInfo, Device, FlashOutput, Port, Usb, Written};
 use espx_core::event::{Event, Frame, Level};
 use espx_core::recover::NeedsHuman;
 use espx_core::size::Size;
 use espx_core::update::UpdateCheck;
 use serde::Serialize;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static BAR: AtomicBool = AtomicBool::new(false);
+const BAR_WIDTH: u32 = 40;
+
+fn settle() {
+    if BAR.swap(false, Ordering::SeqCst) {
+        eprintln!();
+    }
+}
 
 pub fn step(message: &str) {
+    settle();
     eprintln!("{} {message}", "=>".cyan().bold());
 }
 
 pub fn ok(message: &str) {
+    settle();
     println!("{} {message}", "ok".green().bold());
 }
 
 pub fn warn(message: &str) {
+    settle();
     eprintln!("{} {message}", "warn:".yellow());
 }
 
@@ -45,6 +58,7 @@ pub fn emit(event: &Event) {
 }
 
 pub fn print_event(event: &Event) {
+    settle();
     match event {
         Event::Line {
             text,
@@ -82,7 +96,10 @@ pub fn print_event(event: &Event) {
         ),
         Event::Detached { path } => println!("{} {}", "detached".yellow(), path.bold()),
         Event::Reconnected { path } => step(&format!("reconnected on {path}")),
-        Event::Flashing { percent } => step(&format!("flashing {percent}%")),
+        Event::Flashing {
+            percent,
+            offset: None,
+        } => step(&format!("flashing {percent}%")),
         Event::Flashed { bytes, ms } => step(&format!(
             "flashed {} in {:.1}s",
             if *bytes == 0 {
@@ -93,6 +110,9 @@ pub fn print_event(event: &Event) {
             *ms as f64 / 1000.0
         )),
         Event::Bytes { .. }
+        | Event::Flashing {
+            offset: Some(_), ..
+        }
         | Event::Rejected { .. }
         | Event::Matched { .. }
         | Event::Timeout { .. }
@@ -169,6 +189,7 @@ fn print_frames(frames: &[Frame]) {
 }
 
 pub fn error(error: &Error) {
+    settle();
     eprintln!("{} {error}", "error:".red().bold());
 }
 
@@ -178,7 +199,47 @@ pub fn stdin_is_terminal() -> bool {
 }
 
 pub fn tool_line(text: &str) {
+    settle();
     eprintln!("{text}");
+}
+
+pub fn flash_output(output: FlashOutput, emit_progress: bool) {
+    match output {
+        FlashOutput::Line(text) => tool_line(text),
+        FlashOutput::Written(written) if emit_progress => emit(&Event::Flashing {
+            percent: written.percent(),
+            offset: Some(written.offset),
+        }),
+        FlashOutput::Written(written) => {
+            use std::io::IsTerminal;
+            if std::io::stderr().is_terminal() {
+                draw_bar(written);
+            }
+        }
+    }
+}
+
+fn draw_bar(written: Written) {
+    let total = written.total.max(1);
+    let done = written.done.min(total);
+    let filled = done * BAR_WIDTH / total;
+    let head = u32::from(filled < BAR_WIDTH && done > 0);
+    let bar = format!(
+        "{}{}{}",
+        "=".repeat(filled as usize),
+        ">".repeat(head as usize),
+        " ".repeat((BAR_WIDTH - filled - head) as usize)
+    );
+    let width = total.to_string().len();
+    eprint!(
+        "\r{:<#9x} [{}] {done:>width$}/{total}",
+        written.offset,
+        bar.cyan()
+    );
+    BAR.store(!written.finished(), Ordering::SeqCst);
+    if written.finished() {
+        eprintln!();
+    }
 }
 
 pub fn retrying() {
@@ -186,6 +247,7 @@ pub fn retrying() {
 }
 
 pub fn needs_human(needs: &NeedsHuman) {
+    settle();
     eprintln!("{} {}", "needs a person:".yellow().bold(), needs.message);
 }
 

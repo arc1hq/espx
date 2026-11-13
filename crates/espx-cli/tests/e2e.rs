@@ -101,7 +101,8 @@ fn project_lifecycle_on_the_board() {
         project.display()
     );
 
-    espx_ok(&["flash", "--json"], &project);
+    let flashed = espx_ok(&["flash", "--json"], &project);
+    assert_writes_block_by_block(&stdout(&flashed));
     let output = monitor_until(&project, &port, HELLO);
     assert!(
         output.contains(HELLO),
@@ -300,7 +301,27 @@ fn run_follows_the_board_through_the_flash(project: &Path, port: &str) {
     assert!(events
         .iter()
         .any(|e| e["event"] == "flashing" && e["percent"] == 100));
+    assert_writes_block_by_block(&stdout(&output));
     assert_eq!(events.last().unwrap()["event"], "matched");
+}
+
+fn assert_writes_block_by_block(json_lines: &str) {
+    let segments: Vec<(u64, u64)> = json_lines
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|e| e["event"] == "flashing")
+        .filter_map(|e| Some((e["offset"].as_u64()?, e["percent"].as_u64()?)))
+        .collect();
+    assert!(
+        segments
+            .iter()
+            .any(|(_, percent)| *percent > 0 && *percent < 100),
+        "no progress inside a segment: {segments:?}"
+    );
+    assert!(
+        segments.iter().any(|(_, percent)| *percent == 100),
+        "no segment finished: {segments:?}"
+    );
 }
 
 fn record_and_replay(ws: &Path, project: &Path, port: &str) {

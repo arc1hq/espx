@@ -648,7 +648,10 @@ mod tests {
     fn leaves_out_events_it_does_not_draw() {
         let flashing = Entry::Device {
             ts: 0,
-            event: Event::Flashing { percent: 50 },
+            event: Event::Flashing {
+                percent: 50,
+                offset: Some(0x10000),
+            },
         };
         let done = Entry::Device {
             ts: 0,

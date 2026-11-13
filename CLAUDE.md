@@ -122,9 +122,11 @@ crates/espx-core/
     lease.rs       Lease (wire) and Leases, the hub's table of board leases
     tools.rs       Tool enum, versions, install, esp-generate and espup calls
     rustup.rs      toolchain/target/component lists, add, version parsers
-    cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash
+    cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash,
+                   flash_logged (piped, with espflash's connection log for progress)
     size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml
-    espflash.rs    Usb, Port, Device, board-info and flash-output parsers, monitor/erase/info calls
+    espflash.rs    Usb, Port, Device, board-info parser, FlashProgress (the flash output: the image size,
+                   Written segments from the connection log, debug records hidden), monitor/erase/info calls
     board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
@@ -384,7 +386,9 @@ tests/
                    boot-reason and exception captures, the last two with their ELFs
                    (panicreset-c6.elf, exception-c6.elf), recorded from /private/tmp/espx-b/sig;
                    cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams;
-                   flash-busy-c6.txt is espflash on a port another program held
+                   flash-busy-c6.txt is espflash on a port another program held;
+                   connect-nosync-debug.txt is espflash with the connection log on a port
+                   with no ESP behind it (the macOS Bluetooth port)
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```
@@ -636,15 +640,17 @@ reconnects go to it over a command channel (`Write`, `Reset`, `Release`,
 went away: the thread pushes `Detached { path }`, polls `Backend::ports` for
 the same `BoardId` (the path may change), reopens at the same baud and pushes
 `Reconnected { path }`, forever until detached. `hub.flash` takes the lease,
-sends `Release` and runs `Backend::flash` (`cargo espflash flash` with the
-port), feeding each line to `espflash::parse_flash_line`: the `App/part.
-size` line gives `bytes`, progress bars and `Flashing has completed` give
-`percent`. The first of those lines pushes `Flashing { percent: 0 }` and
-starts the clock, so neither covers the build. Piped, espflash prints no
-progress bar, only the size on stdout and the completion on stderr
-(`tests/fixtures/flash-c6.txt`), so in practice percent goes 0 then 100. On
-success the hub pushes `Flashing { percent: 100 }` if it has not yet and
-`Flashed { bytes, ms }`, then sends `Reacquire` with the
+sends `Release` and runs `Backend::flash` (`cargo::flash_logged`: `cargo
+espflash flash` with the port and espflash's connection log, see Flash
+progress), feeding each line to an `espflash::FlashProgress`: the `App/part.
+size` line gives `bytes`, the logged write commands give `Written`
+segments, and every debug record is dropped there, so no consumer sees it.
+The first size or segment pushes `Flashing { percent: 0 }` without an
+`offset` and starts the clock, so neither covers the build; each segment
+step pushes `Flashing { percent, offset }` and goes to the caller's sink as
+`FlashOutput::Written`, every other line as `FlashOutput::Line`. On success
+the hub pushes `Flashing { percent: 100 }` (no `offset`, so a flash is always
+bracketed by the two) and `Flashed { bytes, ms }`, then sends `Reacquire` with the
 project's fresh ELF: the thread waits up to `RECONNECT` (10 s) for the board,
 reopens, clears the input and resets it so the boot log is complete, and
 answers once the link has been up for 500 ms; a board that never returns is
@@ -723,11 +729,13 @@ the `Server` as long as the hub.
 The protocol is `hub/wire.rs` (`HubRequest` and `HubResponse` in the
 schema): newline-delimited JSON, each `Request` (tagged `request`) answered
 by one `Response` (tagged `response`), except that `flash` streams `line`
-responses (espflash's output) before its `done`, and `borrow` answers
+responses (espflash's output) and `written` responses (a segment's
+progress) before its `done`, and `borrow` answers
 `borrowed { port }`, waits while the client runs its tool on the port,
 takes the client's `return` and answers `done` once the reader has the port
 back. A failure is `error { error: ErrorReport }`. The requests: `hello`
-(client name and `wire::VERSION`, answered with the server's name),
+(client name and `wire::VERSION`, 2 since `written`, answered with the
+server's name),
 `boards`, `attach` (board, `MonitorOptions`; answered with `Attached {
 session, joined, start }`), `detach`, `read` (session, cursor, max,
 `wait_ms` capped at `wire::MAX_WAIT`, 5 s, and a `Filtering`, the `Filter`
@@ -767,8 +775,8 @@ Every CLI command that opens a board connects first. `monitor`, `run` and
 a terminal, because `espflash monitor` cannot open a port the server holds;
 trailing `--` arguments still go to espflash directly), plain `flash`
 without `-i` flashes through `hub.flash` (a local hub when nobody serves),
-so espflash's lines are printed one by one and its progress bar does not
-appear, and `erase`, `info` and `devices --probe`
+so espflash's lines are printed one by one and the progress bar is espx's
+own (see Flash progress), and `erase`, `info` and `devices --probe`
 borrow the board (`devices --probe` also fills each `Device.lease`). When
 nobody serves, those owned-monitor commands serve their own hub while they
 run, so `espx flash` in a second terminal flashes the board a running
@@ -785,6 +793,40 @@ ids never collide with the server's. The tests in `hub/tests.rs` run a
 server and its clients in one process over a temp socket with the fake
 backend; `tests/mcp.rs` runs two `espx mcp` processes on one ESPX_HOME and
 kills the first.
+
+**Flash progress.** espflash draws its progress bars with indicatif, which
+hides them unless stderr is a terminal and `TERM` is not `dumb`; there is no
+flag or variable to force them, so a piped flash (every flash through the
+hub) shows none. espflash does honour `RUST_LOG`, and at debug level its
+`espflash::connection` module logs every command it sends,
+`[<time> DEBUG] Writing command: FlashDeflBegin { size: .., blocks: 06,
+block_size: 4000, offset: 10000, .. }` then one `FlashDeflData { data: [..],
+.., sequence: 00 }` per block (`FlashBegin`/`FlashData` without the stub),
+integers in hex because the format is `{:02x?}`. `cargo::flash_logged` sets
+`RUST_LOG=info,espflash::connection=debug` (`FLASH_LOG`; info stays as it
+was) and `espflash::FlashProgress` turns those lines into `Written { offset,
+done, total }`, one per segment (bootloader, partition table, app, as
+espflash draws one bar per segment): the begin is `done: 0`, a block's
+command means the blocks before it were answered, and the next command of
+any other kind means the last one was. Segments espflash skips because
+their MD5 matches send no begin and show nothing, as in espflash. Every
+debug record is hidden, including pretty-printed ones whose continuation
+lines carry no header (`Failed to reset, error Connection(` ... `),
+retrying`): a record whose brackets do not balance hides the indented or
+closing lines after it until they balance, and any other line ends it, so the miette error after it (`× Error while connecting to
+device`) still reaches the sink and `recover::connection_failed`
+(`tests/fixtures/connect-nosync-debug.txt`). A data command's line holds its
+block as hex, about 64 KB per 16 KB block, read and dropped by the hub.
+The CLI draws the bar (`output::flash_output`): on a terminal stderr each
+segment redraws one line, `0x10000   [=====>    ] 2/4`, ended when the
+segment is done or by the next line any output function prints;
+plain `flash --json` emits each step as a `flashing` event with `offset`
+instead, while `run` and `flash --monitor` draw the bar and leave the
+events to the hub's stream, which already carries them. The human monitor
+output prints only the offset-less `flashing 0%` and `100%`. The MCP
+server reports each step as job progress (`Writing 0x10000: 2/4 blocks
+(50%)`). The `-i` and terminal `run`/`flash --monitor` paths run cargo
+espflash on the terminal and keep espflash's own bars.
 
 **Session recordings.** `MonitorOptions.record` is the recorder's path; the
 CLI passes `--record`, an agent interface can use `hub::session_file(&id)`,
@@ -1069,7 +1111,7 @@ cancel the group gets SIGTERM (so cargo's children die too), then SIGKILL
 after 3 s, and the call returns `Interrupted`. `setup` cannot stop mid-step;
 a cancelled setup finishes its current download in the background. With a
 `progressToken` in `_meta`, every `Job::progress` (cargo's
-`Compiling`/`Finished` lines, setup's steps) goes out as
+`Compiling`/`Finished` lines, each block a flash writes, setup's steps) goes out as
 `notifications/progress`, and `job_wait` resends the latest. Jobs live in
 memory (the newest 64), so a restart forgets them; shutting down cancels
 every running job and detaches every session.
@@ -1436,7 +1478,7 @@ prompts are the same, but never calls `hub.share`: with no session of its
 own the hub just pauses whatever reader has the board, so an open board
 monitor shows the new boot, and otherwise nothing keeps the port. Its note
 is the image size from espflash's `App/part. size` line
-(`espflash::parse_flash_line`) and the time. Run and Flash stop the other
+(`espflash::flash_size`) and the time. Run and Flash stop the other
 projects' sessions, because they take over the board; Build and Clean leave
 them running. Clean is `cargo::clean` with `Sink::Cancellable` and notes
 cargo's `Removed …` line; the store refuses it, and the menu entry and the

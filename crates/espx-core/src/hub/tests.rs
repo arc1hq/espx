@@ -1,5 +1,5 @@
 use super::*;
-use crate::espflash::Usb;
+use crate::espflash::{FlashOutput, Usb};
 use crate::event::{unhex, Stamped};
 use regex_lite::Regex;
 use std::collections::VecDeque;
@@ -188,12 +188,18 @@ impl Backend for Fake {
             "flashing a missing board"
         );
         line("App/part. size:    41,232/4,128,768 bytes, 1.00%".to_string());
-        line("[00:00:01] [=====>     ]      9/18      0x10000".to_string());
+        line(format!("{COMMAND} FlashDeflBegin {{ size: a110, blocks: 02, block_size: 4000, offset: 10000, supports_encryption: false }}"));
+        for sequence in 0..2 {
+            line(format!("{COMMAND} FlashDeflData {{ data: [78, da, ec], pad_to: 00, pad_byte: ff, sequence: {sequence:02x} }}"));
+        }
         if self.flash_fails {
             return Err(Error::CommandFailed(
                 "cargo espflash flash failed".to_string(),
             ));
         }
+        line(format!(
+            "{COMMAND} FlashMd5 {{ offset: 10000, size: a110 }}"
+        ));
         line("[INFO ] Flashing has completed!".to_string());
         let mut board = self.lock();
         board.present = None;
@@ -209,6 +215,8 @@ impl Backend for Fake {
         Ok(())
     }
 }
+
+const COMMAND: &str = "[2026-11-13T10:00:01Z DEBUG] Writing command:";
 
 fn hub(fake: &Arc<Fake>, limits: Limits) -> Arc<Hub> {
     Arc::new(Hub::with_backend(
@@ -409,16 +417,34 @@ fn a_flash_in_the_middle_pauses_flashes_and_reconnects() {
     let mut second = first;
 
     let mut lines = Vec::new();
-    hub.flash(&board, &project(), FlashOptions::default(), &mut |line| {
-        lines.push(line.to_string());
-    })
+    let mut written = Vec::new();
+    hub.flash(
+        &board,
+        &project(),
+        FlashOptions::default(),
+        &mut |output| match output {
+            FlashOutput::Line(line) => lines.push(line.to_string()),
+            FlashOutput::Written(segment) => written.push((segment.done, segment.total)),
+        },
+    )
     .unwrap();
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(!lines.iter().any(|line| line.contains("DEBUG")));
+    assert_eq!(written, [(0, 2), (1, 2), (2, 2)]);
 
     let seen = until(&hub, session, &mut first, |seen| hellos(seen) >= 1);
-    let flashing = position(&seen, |e| *e == Event::Flashing { percent: 0 });
-    let half = position(&seen, |e| *e == Event::Flashing { percent: 50 });
-    let done = position(&seen, |e| *e == Event::Flashing { percent: 100 });
+    let at = |percent, offset| Event::Flashing { percent, offset };
+    let flashing = position(&seen, |e| *e == at(0, None));
+    let half = position(&seen, |e| *e == at(50, Some(0x10000)));
+    let done = position(&seen, |e| *e == at(100, Some(0x10000)));
+    let ends = position(&seen, |e| *e == at(100, None));
+    assert_eq!(
+        seen.iter()
+            .filter(|e| matches!(e, Event::Flashing { .. }))
+            .count(),
+        5
+    );
+    assert!(done < ends);
     let flashed = position(
         &seen,
         |e| matches!(e, Event::Flashed { bytes, .. } if *bytes == 41_232),
@@ -882,16 +908,23 @@ fn a_remote_flash_streams_its_progress_and_the_reader_follows() {
     let remote = Arc::new(Handle::connect_at(&path, "espx flash", no_hub));
     let board = BoardId::from(C6);
     let mut lines = Vec::new();
+    let mut written = Vec::new();
     let session = crate::watch::flash_and_open(
         &remote,
         &board,
         &project,
         &FlashOptions::default(),
-        &mut |line| lines.push(line.to_string()),
+        &mut |output| match output {
+            FlashOutput::Line(line) => lines.push(line.to_string()),
+            FlashOutput::Written(segment) => written.push(segment),
+        },
         &mut || {},
         &mut None,
     )
     .unwrap();
+    assert!(written
+        .last()
+        .is_some_and(crate::espflash::Written::finished));
     assert!(
         lines
             .iter()
@@ -911,7 +944,19 @@ fn a_remote_flash_streams_its_progress_and_the_reader_follows() {
             seen.push(event);
         }
     }
-    let begun = position(&seen, |e| *e == Event::Flashing { percent: 0 });
+    let begun = position(&seen, |e| {
+        *e == Event::Flashing {
+            percent: 0,
+            offset: None,
+        }
+    });
+    let half = position(&seen, |e| {
+        *e == Event::Flashing {
+            percent: 50,
+            offset: Some(0x10000),
+        }
+    });
+    assert!(begun < half && half < position(&seen, flashed));
     assert!(begun < position(&seen, flashed));
     assert!(
         position(&seen, flashed)

@@ -3,7 +3,7 @@ use super::{
 };
 use crate::board::BoardId;
 use crate::error::{Error, ErrorReport};
-use crate::espflash::Port;
+use crate::espflash::{Port, Written};
 use crate::event::Level;
 use regex_lite::Regex;
 use schemars::JsonSchema;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -85,6 +85,7 @@ pub enum Response {
     Batch { batch: Batch },
     Cursor { cursor: Cursor },
     Line { text: String },
+    Written { written: Written },
     Borrowed { port: Port },
     Holder { holder: Option<String> },
     Boot { boot: Option<Sequenced> },

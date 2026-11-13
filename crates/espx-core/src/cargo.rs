@@ -171,6 +171,16 @@ fn prepare(project: &Project) -> Result<&'static exec::EnvMap, Error> {
 
 fn run_cargo(project: &Project, args: &[String], what: &str, sink: Sink) -> Result<(), Error> {
     let env = prepare(project)?;
+    run_cargo_in(project, env, args, what, sink)
+}
+
+fn run_cargo_in(
+    project: &Project,
+    env: &exec::EnvMap,
+    args: &[String],
+    what: &str,
+    sink: Sink,
+) -> Result<(), Error> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let status = exec::run("cargo", &args, Some(env), Some(&project.dir), sink)?;
     exec::check_status(status, what)
@@ -341,6 +351,14 @@ pub fn clean(project: &Project, sink: Sink) -> Result<(), Error> {
     run_cargo(project, &["clean".to_string()], "cargo clean", sink)
 }
 
+const FLASH_LOG: &str = "info,espflash::connection=debug";
+
+fn logged(env: &exec::EnvMap) -> exec::EnvMap {
+    let mut env = env.clone();
+    env.insert("RUST_LOG".to_string(), FLASH_LOG.to_string());
+    env
+}
+
 fn flash_args(
     defmt: bool,
     port: Option<&str>,
@@ -384,6 +402,25 @@ pub fn flash(
     tools::ensure(&[Tool::CargoEspflash, Tool::Espflash])?;
     let args = flash_args(project.defmt, port, baud, monitor, interactive, extra);
     run_cargo(project, &args, "cargo espflash flash", sink)
+}
+
+pub fn flash_logged(
+    project: &Project,
+    port: &str,
+    baud: Option<u32>,
+    extra: &[String],
+    line: &mut dyn FnMut(String),
+) -> Result<(), Error> {
+    tools::ensure(&[Tool::CargoEspflash, Tool::Espflash])?;
+    let args = flash_args(project.defmt, Some(port), baud, false, false, extra);
+    let env = logged(prepare(project)?);
+    run_cargo_in(
+        project,
+        &env,
+        &args,
+        "cargo espflash flash",
+        Sink::Lines(line),
+    )
 }
 
 #[cfg(test)]
@@ -472,6 +509,22 @@ mod tests {
             "[dependencies]\ndefmt = { version = \"1.0\" }\n"
         ));
         assert!(!parse_defmt("[dev-dependencies]\ndefmt = \"1.0\"\n"));
+    }
+
+    #[test]
+    fn a_logged_flash_asks_espflash_for_its_connection_log_and_keeps_the_rest() {
+        let base: exec::EnvMap = [
+            ("PATH".to_string(), "/bin".to_string()),
+            ("RUST_LOG".to_string(), "trace".to_string()),
+        ]
+        .into();
+        let env = logged(&base);
+        assert_eq!(
+            env.get("RUST_LOG").map(String::as_str),
+            Some("info,espflash::connection=debug")
+        );
+        assert_eq!(env.get("PATH").map(String::as_str), Some("/bin"));
+        assert_eq!(base.get("RUST_LOG").map(String::as_str), Some("trace"));
     }
 
     #[test]

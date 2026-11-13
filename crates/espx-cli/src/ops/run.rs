@@ -1,6 +1,6 @@
 use super::build::sink;
 use super::monitor;
-use crate::output::{self, step, tool_line};
+use crate::output::{self, step};
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Project};
 use espx_core::config::ProjectConfig;
@@ -64,7 +64,7 @@ pub fn run(
         &BoardId(target.id.clone()),
         &project,
         &options,
-        &mut tool_line,
+        &mut |flashing| output::flash_output(flashing, false),
         &mut output::retrying,
         &mut needs,
     )
