@@ -44,8 +44,14 @@ pub enum ConnectionsEvent {
     Finished(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EspxProblem {
+    Missing,
+    Failed(String),
+}
+
 struct Scan {
-    espx: Result<PathBuf, String>,
+    espx: Result<PathBuf, EspxProblem>,
     connections: Vec<Connection>,
 }
 
@@ -65,14 +71,17 @@ impl Scan {
             })
             .collect();
         Scan {
-            espx: espx.map_err(|error| error.to_string()),
+            espx: espx.map_err(|error| match error {
+                Error::EspxNotFound { .. } => EspxProblem::Missing,
+                other => EspxProblem::Failed(other.to_string()),
+            }),
             connections,
         }
     }
 }
 
 pub struct Connections {
-    pub espx: Option<Result<PathBuf, String>>,
+    pub espx: Option<Result<PathBuf, EspxProblem>>,
     pub clients: Vec<Connection>,
     pub working: HashMap<Client, Work>,
     pub applied: HashMap<Client, Applied>,
@@ -141,9 +150,13 @@ impl Connections {
     pub fn connect(&mut self, client: Client, cx: &mut Context<Connections>) {
         let espx = match &self.espx {
             Some(Ok(espx)) => espx.clone(),
-            Some(Err(error)) => {
+            Some(Err(problem)) => {
+                let reason = match problem {
+                    EspxProblem::Missing => "install the espx command-line tool first.".to_string(),
+                    EspxProblem::Failed(error) => error.clone(),
+                };
                 cx.emit(ConnectionsEvent::Finished(format!(
-                    "Could not connect {}: {error}",
+                    "Could not connect {}: {reason}",
                     client.label()
                 )));
                 return;
@@ -194,7 +207,7 @@ impl Connections {
         self.work.insert(client, finished);
     }
 
-    fn refresh(&mut self, cx: &mut Context<Connections>) {
+    pub fn refresh(&mut self, cx: &mut Context<Connections>) {
         let machine = Arc::clone(&self.machine);
         self.rescan = Some(cx.spawn(async move |this, cx| {
             let scan = cx

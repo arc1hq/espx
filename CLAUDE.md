@@ -234,7 +234,8 @@ crates/espx-desktop/
                    and label that show their children, open state per element id), Details,
                    SettingGroup and SettingRow (title, muted description, control slot)
       layout.rs    Page (the page margins, MARGIN and BOTTOM, around a left-aligned column
-                   of at most MAX_WIDTH), Section, Card (fills its container: a grid cell or a sized wrapper), Banner, Callout (a bordered note
+                   of at most MAX_WIDTH), Section, Card (fills its container: a grid cell or a sized wrapper), Banner (optionally a title and an
+                   element below the message), Callout (a bordered note
                    with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
                    StatusStrip
       overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
@@ -250,7 +251,9 @@ crates/espx-desktop/
     connections.rs Connections: the model entity for MCP clients: a 5 s scan of
                    `clients::states` and each unconnected client's connect plan, Connect and
                    Disconnect on the background executor, what each last changed (a scan
-                   that changed nothing does not notify); ConnectionsEvent (the toast)
+                   that changed nothing does not notify), refresh, EspxProblem (the espx CLI
+                   missing, which the Agents page explains with the install command, or
+                   another error); ConnectionsEvent (the toast)
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log and its Activity rows, newest first and
                    formatted on the poll's thread, read errors), Toolchain (doctor checks),

@@ -1,5 +1,5 @@
 use super::{dispatch, ConnectClient, DisconnectClient};
-use crate::connections::{Applied, Connection, Connections, Work};
+use crate::connections::{Applied, Connection, Connections, EspxProblem, Work};
 use crate::live::{self, Activity, Opened};
 use crate::store::Store;
 use espx_core::audit::Outcome;
@@ -298,6 +298,27 @@ fn activity(recent: &[Activity], all: Entity<bool>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+const INSTALL_ESPX: &str = "cargo install --path crates/espx-cli";
+
+fn espx_banner(problem: &EspxProblem, connections: &Entity<Connections>) -> Banner {
+    let connections = connections.clone();
+    let check = Button::new("check-espx", "Check again")
+        .size(ButtonSize::Compact)
+        .on_click(move |_, _, cx| connections.update(cx, Connections::refresh));
+    match problem {
+        EspxProblem::Missing => Banner::new(
+            Severity::Warning,
+            "Agents start espx through its command-line tool. Install it from a checkout of espx, then check again.",
+        )
+        .title("The espx command-line tool is not installed")
+        .below(CopyField::new("install-espx", INSTALL_ESPX))
+        .end_slot(check),
+        EspxProblem::Failed(error) => Banner::new(Severity::Warning, error.clone())
+            .title("Could not look for the espx command-line tool")
+            .end_slot(check),
+    }
+}
+
 impl RenderOnce for AgentsPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let all = window.use_keyed_state("agents-activity-all", cx, |_, _| false);
@@ -343,8 +364,8 @@ impl RenderOnce for AgentsPage {
                 Label::new("Connected agents can build, flash and read logs through espx. They only touch boards a project allows, and everything they do is logged below.")
                     .color(Color::Muted),
             ))
-            .when_some(missing_espx, |page, error| {
-                page.child(Banner::new(Severity::Warning, error))
+            .when_some(missing_espx, |page, problem| {
+                page.child(espx_banner(&problem, &store.connections))
             })
             .child(Section::new("Clients").description(
                 "Connect adds espx's MCP server to the client's own settings, for every project. Restart an app after connecting it.",

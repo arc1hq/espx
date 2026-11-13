@@ -164,7 +164,9 @@ impl RenderOnce for Card {
 #[derive(IntoElement)]
 pub struct Banner {
     severity: Severity,
+    title: Option<SharedString>,
     message: SharedString,
+    below: Option<AnyElement>,
     end_slot: Option<AnyElement>,
 }
 
@@ -172,9 +174,23 @@ impl Banner {
     pub fn new(severity: Severity, message: impl Into<SharedString>) -> Banner {
         Banner {
             severity,
+            title: None,
             message: message.into(),
+            below: None,
             end_slot: None,
         }
+    }
+
+    #[must_use]
+    pub fn title(mut self, title: impl Into<SharedString>) -> Banner {
+        self.title = Some(title.into());
+        self
+    }
+
+    #[must_use]
+    pub fn below(mut self, below: impl IntoElement) -> Banner {
+        self.below = Some(below.into_any_element());
+        self
     }
 
     #[must_use]
@@ -186,24 +202,41 @@ impl Banner {
 
 impl RenderOnce for Banner {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rich = self.title.is_some() || self.below.is_some();
         h_flex()
             .mt(Spacing::Large.px())
             .gap(Spacing::Medium.px())
+            .when(rich, |banner| banner.items_start().py(Spacing::Medium.px()))
+            .when(!rich, |banner| banner.py(Spacing::Small.px()))
             .px(Spacing::Large.px())
-            .py(Spacing::Small.px())
             .rounded(px(6.))
             .bg(self.severity.background(cx))
             .child(
-                Icon::new(self.severity.icon())
-                    .size(IconSize::Medium)
-                    .color(self.severity.color()),
+                div().flex_none().when(rich, |icon| icon.pt(px(1.))).child(
+                    Icon::new(self.severity.icon())
+                        .size(IconSize::Medium)
+                        .color(self.severity.color()),
+                ),
             )
             .child(
-                div().w_full().min_w_0().child(
-                    Label::new(self.message)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                ),
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .children(self.title.map(|title| {
+                        Label::new(title)
+                            .size(LabelSize::Small)
+                            .weight(FontWeight::MEDIUM)
+                    }))
+                    .child(
+                        Label::new(self.message)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .children(
+                        self.below
+                            .map(|below| div().mt(Spacing::Small.px()).child(below)),
+                    ),
             )
             .children(self.end_slot.map(|end| div().flex_none().child(end)))
     }
