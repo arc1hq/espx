@@ -173,7 +173,7 @@ crates/espx-desktop/
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
                    ToggleTheme, OpenSettings, ShowKeyBindings), key bindings (Cmd-Q, Cmd-N,
                    Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
-                   Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-P and Cmd-K; in the `Workspace`
+                   Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
                    (espx with Settings… and Key Bindings, File with New Project… and Open
                    Folder…, View, Project with Run, Stop, Build, Flash and Clean, Go with
@@ -256,7 +256,14 @@ crates/espx-desktop/
                    StatusStrip
       overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
                    actions; centred on a scrim that dismisses on outside click, or in place for the
-                   gallery), Popover (title, rows, footer), Toast
+                   gallery), Popover (title, rows, footer)
+      toast.rs     Toast (title, description, Severity or loading, an icon, ToastActions that
+                   dispatch an Action, a close button, its Expiry), ToastManager (an entity:
+                   add, update, close and promise, a Countdown per toast paused while the
+                   stack is hovered or focused or the window is inactive, the limit, the
+                   collapsed pile that expands on hover or focus, toggle_focus), FocusToasts,
+                   and CloseToast, NextControl and PreviousControl in the `Toast` key
+                   context, bind_keys
       input.rs     TextInput (an entity implementing EntityInputHandler: IME, selection, word
                    movement, clipboard, set_text, set_disabled, the blinking caret, the
                    horizontal scroll that keeps the caret in view; actions in the `TextInput`
@@ -269,7 +276,8 @@ crates/espx-desktop/
                    Disconnect on the background executor, what each last changed (a scan
                    that changed nothing does not notify), refresh, EspxProblem (the espx CLI
                    missing, which the Agents page explains with the install command, or
-                   another error); ConnectionsEvent (the toast)
+                   another error), the last failure per client; ConnectionsEvent (Started
+                   and Finished with an Outcome: title, detail, failed), which become toasts
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log's tail and its calls grouped by client,
                    ClientActivity and Activity rows formatted on the poll's thread, Allow for a
@@ -306,13 +314,15 @@ crates/espx-desktop/
                    (set_agent, allow_agent, PolicyEdit per project folder), the needs of runs
                    and agents (needs, dismiss_need, cleared when the board is back or a flash
                    succeeds), gather, fetch_examples and agent_context (core reads on the
-                   background executor for the project's Details); StoreEvent, BoardTask
+                   background executor for the project's Details); StoreEvent (board plugged
+                   in and unplugged, board task started and done, policy changed, needs you),
+                   Report (a result's title, detail and whether it failed), BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Stop, the
                    Run split button with Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
                    the overlay layers (the popover handed to the status bar and its backdrop,
-                   erase and allow dialogs, toasts, the "needs you" banners under the crumb
-                   bar), one ProjectView per open
+                   erase and allow dialogs, the ToastManager in the bottom right corner, the
+                   "needs you" banners under the crumb bar), one ProjectView per open
                    project, Page, Travel and PopoverKind, the actions, the
                    navigate/dispatch/on_store handlers, the command palette layer and the new
                    project layer
@@ -324,6 +334,10 @@ crates/espx-desktop/
                    bound board and template choices, validation through scaffold::check_name and
                    check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
                    rendered as a ui::Modal
+      toasts.rs    Toasts: the workspace's ToastManager and which toast each board, board
+                   task, agent client and need owns, so a later event updates that toast in
+                   place; one function per StoreEvent and ConnectionsEvent that builds its
+                   Toast (title, description, severity, actions)
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
@@ -1380,7 +1394,8 @@ the native folder picker (`cargo::Project::open`) or the new project dialog,
 and the open ones are remembered (see Recent projects).
 Agent clients live in their own entity, `connections::Connections`, which
 the store creates and observes (so a change re-renders the window) and the
-workspace subscribes to for `ConnectionsEvent::Finished`, a toast. It scans
+workspace subscribes to for `ConnectionsEvent::Started` and `Finished`, a
+toast that loads and then says how it went. It scans
 `clients::states(.., Scope::User)` and `Machine::espx()` every 5 s on the
 background executor, with each unconnected client's `clients::connect` plan,
 so the Agents page can say before the click exactly which command Connect
@@ -1389,7 +1404,9 @@ actions (page buttons, the agents popover, the palette's "Connect <client>"
 for installed, unconnected clients) run `connect` or `disconnect` and
 `apply` on the background executor, one at a time per client; the toast and
 the client's row then name the command run or the file changed, and a
-rescan follows. A client that is not installed gets the line to copy (its
+rescan follows. A failure stays in `Connections::failures` until the next
+success, and the client's row shows it, which is what the failed toast's
+Show details opens. A client that is not installed gets the line to copy (its
 CLI command, or `espx mcp install --client <c>`).
 
 **Agent permissions.** The Agents page shows each open project's policy as
@@ -1639,9 +1656,7 @@ project.
 **Overlays.** The workspace owns at most one popover (the status bar's
 toolchain, board and agents items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
-stack of toasts that expire after `notifications.duration` (board plugged in or unplugged,
-reset and erase results, from `StoreEvent`; agent client connect and
-disconnect results, from `ConnectionsEvent`). The workspace builds the
+stack of toasts (see Toasts). The workspace builds the
 popover and hands it to the `StatusBar`, which anchors it to the item that
 opened it (`anchored()` in a zero-size box at the
 item's top edge, deferred so the status bar's clipping does not cut it): the
@@ -1662,6 +1677,64 @@ Light, Dark and Follow system, checked by `appearance.theme`. Entries
 dispatch the workspace's actions (`MenuEntry::action`) or write the
 clipboard or the setting, and the menu closes like a `Select` menu, on
 Escape or a click outside.
+
+**Toasts.** The shape is Base UI's Toast: parts, a viewport that owns the
+stack, and a manager. The design system has both halves, because neither
+knows anything about espx. `ui::Toast` is the parts as a builder: a title,
+an optional description, a `Severity` (its icon and status colour) or
+`loading` (a spinner), an icon override, `ToastAction`s and a close button
+(shown when `on_close` is set). A `ToastAction` is a label and a boxed
+`Action`, dispatched with `window.dispatch_action` like `MenuEntry::action`
+and then the toast closes (in that order: dispatching captures the focused
+element, which closing would move), so a toast never reaches into the
+workspace: the
+workspace's own handlers (`Navigate`, `OpenMonitor`, `ResetBoard`,
+`ConfirmErase`, `ReadBoardInfo`, `RunAgain`) receive it. The icon and the
+close button sit in a box one title line high (the toast sets a 20 px line
+height), so they line up with the first line of a title that wraps. Being
+`Clone`, the same value is what the gallery renders in place and what the
+manager stores.
+
+`ui::ToastManager` is an entity that renders its own stack (the workspace
+places it, 12 px from the right and above the status bar, and renders it
+as a child view, so a timer tick re-renders only the stack). `add` returns
+a `ToastId`, `update` replaces a toast's content in place and starts its
+timer again, `close` removes it, and `promise` shows a loading toast, awaits
+a future and replaces the toast with what `settle` makes of the result. The
+timing is Zed's toast layer: each toast keeps a `Countdown` (the time left
+and when it started) instead of a fixed timer, and the manager pauses every
+running countdown while the pointer is over the stack, a toast has focus or
+the window is inactive, and starts them again with what was left, at least
+800 ms. `Expiry::Auto`, the default, keeps errors, loading toasts and toasts
+with an action until they are dismissed, because their whole point is the
+next step; anything else gets `notifications.duration`. `Expiry::Timed`
+forces the setting's duration: a plugged-in board and a connected client
+use it, because their actions only save a trip to a page that is in the
+sidebar anyway. At most `limit` toasts (3) show; older ones wait, without
+their timers running, until there is room. At rest the stack is a pile, the
+newest in front and the next two as edges peeking above it (the front
+toast's height, inset and stepped up), and hovering or focusing it lays
+them out as a column, newest at the bottom, with "N more" above when some
+wait. F6 (`FocusToasts`, bound with no context; the workspace and the
+gallery call `toggle_focus`) moves focus to the newest toast's first action
+or its close button and back to where it was; inside a toast Tab and
+Shift-Tab (`NextControl`, `PreviousControl`; gpui binds no Tab of its own)
+cycle through the stack's buttons, top to bottom, and Escape (`CloseToast`
+in the `Toast` key context, deeper than the workspace's `Dismiss`) closes
+the toast and moves focus to the next toast, or back. A focus-out while the
+window is inactive keeps the focus to go back to, because gpui reports one
+when the window loses activation.
+
+`views::toasts::Toasts` is the app half: it turns each event into a toast
+and remembers which toast a board, a board task, an agent client and a need
+owns, so the later event updates that toast: Resetting, Erasing or Reading
+board info becomes the result (an error with Retry, which dispatches the
+task's action again), Connecting becomes Connected (Open AI agents page) or
+Could not connect (Show details), a board's plugged in toast (Open board,
+Open monitor) becomes its unplugged one, and a needs-you toast (Show board,
+Run again for a run) closes when the need is resolved, which the workspace
+checks each time the store notifies. `notifications.board_connections` and
+`board_actions` still decide whether board events toast at all.
 
 **The command palette.** Cmd-K, Cmd-Shift-P, View > Command Palette and
 the search field in the crumb bar dispatch `ToggleCommandPalette` (Cmd-K is
@@ -1716,7 +1789,8 @@ updates and takes `RunOptions` (`clear_on_run`, `boards.monitor_baud` for
 `hub.share`) from the store, and so does `BoardMonitor`; `OutputView` follows
 output and shows timestamps (and their clock) per `output`; the store's poll lists ports with
 `board::ports(boards.all_ports)` and skips the plug/unplug diff on the poll
-where that flag changed; the toasts check `notifications`;
+where that flag changed; the toasts check `notifications` and the manager
+reads `notifications.duration` when it adds or updates a toast;
 `ConfirmErase` erases at once when `boards.confirm_erase` is off;
 Home's Projects section reads `layout.projects_view` (its toggle writes it);
 `layout.reopen_projects` decides whether `Store::new` reopens the recent

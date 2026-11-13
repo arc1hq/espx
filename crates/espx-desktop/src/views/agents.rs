@@ -166,19 +166,31 @@ fn client_item(index: usize, connection: &Connection, connections: &Connections)
         .applied
         .get(&connection.client())
         .map(|applied| detail_text(applied_line(applied, connections)));
+    let failure = connections
+        .failures
+        .get(&connection.client())
+        .map(|failure| {
+            Label::new(format!("Last attempt failed: {failure}"))
+                .size(LabelSize::XSmall)
+                .color(Color::Error)
+        });
     let detail = client_detail(index, connection, connections);
     ListItem::new(("client", index), connection.state.client.label())
         .title_suffix(connection_tag(connection, connections))
         .description(status)
         .description_color(color)
-        .when(applied.is_some() || detail.is_some(), |item| {
-            item.below(
-                v_flex()
-                    .gap(Spacing::XSmall.px())
-                    .children(applied)
-                    .children(detail),
-            )
-        })
+        .when(
+            applied.is_some() || failure.is_some() || detail.is_some(),
+            |item| {
+                item.below(
+                    v_flex()
+                        .gap(Spacing::XSmall.px())
+                        .children(failure)
+                        .children(applied)
+                        .children(detail),
+                )
+            },
+        )
         .end_slot(client_action(index, connection, connections))
         .end_width(end_column())
 }

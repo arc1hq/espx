@@ -10,6 +10,7 @@ mod menu;
 mod overlay;
 mod picker;
 mod select;
+mod toast;
 mod toggle;
 
 pub use button::{
@@ -25,9 +26,13 @@ pub use layout::{
 };
 pub use list::{Details, Disclosure, List, ListItem, SettingGroup, SettingRow};
 pub use menu::{bind_keys as bind_menu_keys, ContextMenu, DropdownMenu, MenuEntry, SplitButton};
-pub use overlay::{Modal, ModalSize, Popover, Toast};
+pub use overlay::{Modal, ModalSize, Popover};
 pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
 pub use select::Select;
+pub use toast::{
+    bind_keys as bind_toast_keys, CloseToast, Expiry, FocusToasts, Toast, ToastAction, ToastId,
+    ToastManager, TOAST_WIDTH,
+};
 pub use toggle::{Switch, SwitchField};
 
 use crate::theme::ActiveTheme;

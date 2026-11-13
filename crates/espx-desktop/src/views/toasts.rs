@@ -1,0 +1,205 @@
+use super::{ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardInfo, ResetBoard, RunAgain};
+use crate::connections::{Outcome, Work};
+use crate::live::{Asker, Need};
+use crate::store::{BoardTask, Report};
+use espx_core::clients::Client;
+use espx_core::recover::HumanAction;
+use espx_desktop::ui::prelude::*;
+use espx_desktop::ui::{Expiry, IconName, Toast, ToastAction, ToastId, ToastManager};
+use gpui::Entity;
+use std::collections::HashMap;
+
+pub struct Toasts {
+    pub manager: Entity<ToastManager>,
+    boards: HashMap<String, ToastId>,
+    tasks: HashMap<String, ToastId>,
+    clients: HashMap<Client, ToastId>,
+    needs: Vec<(Need, ToastId)>,
+}
+
+fn reported(report: &Report) -> Toast {
+    let severity = if report.failed {
+        Severity::Error
+    } else {
+        Severity::Success
+    };
+    let toast = Toast::new(report.title.clone()).severity(severity);
+    match &report.detail {
+        Some(detail) => toast.description(detail.clone()),
+        None => toast,
+    }
+}
+
+fn retry(task: BoardTask, board: String) -> ToastAction {
+    match task {
+        BoardTask::Reset => ToastAction::new("Retry", ResetBoard { board }),
+        BoardTask::Erase => ToastAction::new("Retry", ConfirmErase { board }),
+        BoardTask::Info => ToastAction::new("Retry", ReadBoardInfo { board }),
+    }
+}
+
+fn show_agents() -> Navigate {
+    Navigate { page: Page::Agents }
+}
+
+fn need_description(need: &Need) -> String {
+    let what = match need.action {
+        HumanAction::DownloadMode => "Hold BOOT, tap RESET, then let go of BOOT.",
+        HumanAction::Replug => "Plug the board in again with a data cable.",
+    };
+    match &need.asker {
+        Asker::Run(_) => what.to_string(),
+        Asker::Agent(client) => format!("{what} Then ask {client} to flash again."),
+    }
+}
+
+impl Toasts {
+    pub fn new(window: &mut Window, cx: &mut App) -> Toasts {
+        Toasts {
+            manager: cx.new(|cx| ToastManager::new(window, cx)),
+            boards: HashMap::new(),
+            tasks: HashMap::new(),
+            clients: HashMap::new(),
+            needs: Vec::new(),
+        }
+    }
+
+    fn show(&self, slot: Option<ToastId>, toast: Toast, cx: &mut App) -> ToastId {
+        self.manager.update(cx, |manager, cx| {
+            match slot.filter(|id| manager.contains(*id)) {
+                Some(id) => {
+                    manager.update(id, toast, cx);
+                    id
+                }
+                None => manager.add(toast, cx),
+            }
+        })
+    }
+
+    pub fn board_attached(&mut self, board: &str, label: &str, cx: &mut App) {
+        let toast = Toast::new(format!("{label} plugged in"))
+            .icon(IconName::Usb)
+            .action(ToastAction::new(
+                "Open board",
+                Navigate {
+                    page: Page::Board(Some(board.to_string())),
+                },
+            ))
+            .action(ToastAction::new(
+                "Open monitor",
+                OpenMonitor {
+                    board: board.to_string(),
+                },
+            ))
+            .expiry(Expiry::Timed);
+        let key = board.to_ascii_lowercase();
+        let id = self.show(self.boards.get(&key).copied(), toast, cx);
+        self.boards.insert(key, id);
+    }
+
+    pub fn board_detached(&mut self, board: &str, label: &str, cx: &mut App) {
+        let toast = Toast::new(format!("{label} unplugged")).icon(IconName::Usb);
+        let key = board.to_ascii_lowercase();
+        let id = self.show(self.boards.get(&key).copied(), toast, cx);
+        self.boards.insert(key, id);
+    }
+
+    pub fn board_task_started(&mut self, board: &str, title: &str, cx: &mut App) {
+        let key = board.to_ascii_lowercase();
+        let slot = self.tasks.get(&key).copied();
+        let id = self.show(slot, Toast::new(title.to_string()).loading(), cx);
+        self.tasks.insert(key, id);
+    }
+
+    pub fn board_task_done(&mut self, board: &str, task: BoardTask, report: &Report, cx: &mut App) {
+        let toast = reported(report);
+        let toast = if report.failed {
+            toast.action(retry(task, board.to_string()))
+        } else {
+            toast
+        };
+        let slot = self.tasks.remove(&board.to_ascii_lowercase());
+        self.show(slot, toast, cx);
+    }
+
+    pub fn policy_changed(&mut self, report: &Report, cx: &mut App) {
+        let toast = reported(report);
+        let toast = if report.failed {
+            toast.action(ToastAction::new("Show details", show_agents()))
+        } else {
+            toast
+        };
+        self.show(None, toast, cx);
+    }
+
+    pub fn needs_you(&mut self, need: &Need, title: String, cx: &mut App) {
+        let mut toast = Toast::new(title)
+            .severity(Severity::Warning)
+            .description(need_description(need));
+        if let Some(board) = &need.board {
+            toast = toast.action(ToastAction::new(
+                "Show board",
+                Navigate {
+                    page: Page::Board(Some(board.clone())),
+                },
+            ));
+        }
+        if let Asker::Run(project) = need.asker {
+            toast = toast.action(ToastAction::new("Run again", RunAgain { project }));
+        }
+        let slot = self
+            .needs
+            .iter()
+            .find(|(known, _)| known == need)
+            .map(|(_, id)| *id);
+        let id = self.show(slot, toast, cx);
+        if slot != Some(id) {
+            self.needs.push((need.clone(), id));
+        }
+    }
+
+    pub fn resolve_needs(&mut self, current: &[Need], cx: &mut App) {
+        let (kept, resolved): (Vec<_>, Vec<_>) = std::mem::take(&mut self.needs)
+            .into_iter()
+            .partition(|(need, _)| current.contains(need));
+        self.needs = kept;
+        if resolved.is_empty() {
+            return;
+        }
+        self.manager.update(cx, |manager, cx| {
+            for (_, id) in resolved {
+                manager.close(id, cx);
+            }
+        });
+    }
+
+    pub fn connection_started(&mut self, client: Client, work: Work, cx: &mut App) {
+        let title = match work {
+            Work::Connecting => format!("Connecting {}…", client.label()),
+            Work::Disconnecting => format!("Disconnecting {}…", client.label()),
+        };
+        let slot = self.clients.get(&client).copied();
+        let id = self.show(slot, Toast::new(title).loading(), cx);
+        self.clients.insert(client, id);
+    }
+
+    pub fn connection_finished(&mut self, outcome: &Outcome, cx: &mut App) {
+        let toast = Toast::new(outcome.title.clone());
+        let toast = match &outcome.detail {
+            Some(detail) => toast.description(detail.clone()),
+            None => toast,
+        };
+        let toast = match (outcome.failed, outcome.work) {
+            (true, Work::Connecting | Work::Disconnecting) => toast
+                .severity(Severity::Error)
+                .action(ToastAction::new("Show details", show_agents())),
+            (false, Work::Connecting) => toast
+                .severity(Severity::Success)
+                .action(ToastAction::new("Open AI agents page", show_agents()))
+                .expiry(Expiry::Timed),
+            (false, Work::Disconnecting) => toast.severity(Severity::Success),
+        };
+        let slot = self.clients.remove(&outcome.client);
+        self.show(slot, toast, cx);
+    }
+}

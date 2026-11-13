@@ -8,18 +8,20 @@ use espx_desktop::ui::{
     EmptyState, Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize,
     Indicator, KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover,
     ProgressBar, Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch,
-    Tab, TabBar, Tag, Toast,
+    Tab, TabBar, Tag, Toast, ToastAction, ToastManager, TOAST_WIDTH,
 };
 use espx_desktop::ui::{
-    Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, FormField, InputEvent,
-    InputField, MenuEntry, Modal, ModalSize, SplitButton, StepState, SwitchField, TextInput,
+    Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, Expiry, FocusToasts, FormField,
+    InputEvent, InputField, MenuEntry, Modal, ModalSize, SplitButton, StepState, SwitchField,
+    TextInput,
 };
 use espx_desktop::{settings, theme, ui};
 use gpui::{
-    actions, point, size, Bounds, Entity, Hsla, KeyBinding, Menu, MenuItem, Subscription,
-    TitlebarOptions, WindowBounds, WindowControlArea, WindowOptions,
+    actions, point, size, Bounds, Entity, FocusHandle, Hsla, KeyBinding, Menu, MenuItem,
+    Subscription, TitlebarOptions, WindowBounds, WindowControlArea, WindowOptions,
 };
 use std::io::Write;
+use std::time::Duration;
 
 pub struct ChipPickerDelegate {
     matches: Vec<fuzzy::Match>,
@@ -107,6 +109,9 @@ pub struct GalleryView {
     flavor: usize,
     form_name: Entity<TextInput>,
     form_switched: bool,
+    focus: FocusHandle,
+    toasts: Entity<ToastManager>,
+    acted: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -128,6 +133,9 @@ impl GalleryView {
             input
         });
         let form_events = cx.subscribe(&form_name, |_, _, _: &InputEvent, cx| cx.notify());
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let toasts = cx.new(|cx| ToastManager::new(window, cx));
         GalleryView {
             input,
             submitted: None,
@@ -136,6 +144,9 @@ impl GalleryView {
             flavor: 0,
             form_name,
             form_switched: true,
+            focus,
+            toasts,
+            acted: None,
             _subscriptions: vec![
                 events,
                 form_events,
@@ -683,25 +694,67 @@ fn navigation_samples() -> Div {
 }
 
 fn overlay_samples() -> Div {
-    row()
-        .items_start()
+    row().items_start().child(
+        Popover::new("c6-devkit")
+            .leading(Indicator::dot(Color::Success))
+            .description("ESP32-C6-DevKitC-1 · connected")
+            .row(
+                "Port",
+                Label::new("/dev/cu.usbmodem101")
+                    .mono()
+                    .size(LabelSize::XSmall),
+            )
+            .footer(
+                Button::new("gallery-popover-reset", "Reset")
+                    .size(ButtonSize::Compact)
+                    .on_click(|_, _, _| {}),
+            ),
+    )
+}
+
+fn toast_samples() -> Div {
+    let close = |_: &mut Window, _: &mut App| {};
+    v_flex()
+        .w(TOAST_WIDTH)
+        .gap(Spacing::Large.px())
         .child(
-            Popover::new("c6-devkit")
-                .leading(Indicator::dot(Color::Success))
-                .description("ESP32-C6-DevKitC-1 · connected")
-                .row(
-                    "Port",
-                    Label::new("/dev/cu.usbmodem101")
-                        .mono()
-                        .size(LabelSize::XSmall),
-                )
-                .footer(
-                    Button::new("gallery-popover-reset", "Reset")
-                        .size(ButtonSize::Compact)
-                        .on_click(|_, _, _| {}),
-                ),
+            Toast::new("c6-devkit plugged in")
+                .id("toast-info")
+                .icon(IconName::Usb)
+                .action(ToastAction::new("Open board", OpenBoard))
+                .action(ToastAction::new("Open monitor", OpenMonitor))
+                .on_close(close),
         )
-        .child(Toast::new("c6-devkit plugged in"))
+        .child(
+            Toast::new("Flash erased on c6-devkit")
+                .id("toast-success")
+                .severity(Severity::Success)
+                .on_close(close),
+        )
+        .child(
+            Toast::new("Running blinky needs you: put c6-devkit in download mode")
+                .id("toast-warning")
+                .severity(Severity::Warning)
+                .description("Hold BOOT, tap RESET, then let go of BOOT.")
+                .action(ToastAction::new("Show board", OpenBoard))
+                .action(ToastAction::new("Run again", Retry))
+                .on_close(close),
+        )
+        .child(
+            Toast::new("Could not reset c6-devkit")
+                .id("toast-error")
+                .severity(Severity::Error)
+                .description("The board is not on the USB bus. Plug it in, then try again.")
+                .action(ToastAction::new("Retry", Retry))
+                .on_close(close),
+        )
+        .child(
+            Toast::new("Erasing c6-devkit…")
+                .id("toast-loading")
+                .loading()
+                .on_close(close),
+        )
+        .child(Toast::new("Title only, without a close button").id("toast-bare"))
 }
 
 fn list_sample() -> List {
@@ -849,7 +902,84 @@ fn typography() -> Div {
         )
 }
 
-actions!(gallery, [Quit, ToggleTheme]);
+actions!(gallery, [Quit, ToggleTheme, OpenBoard, OpenMonitor, Retry]);
+
+impl GalleryView {
+    fn add_toast(&self, id: &'static str, label: &'static str, toast: fn() -> Toast) -> Button {
+        let toasts = self.toasts.clone();
+        Button::new(id, label).on_click(move |_, _, cx| {
+            toasts.update(cx, |toasts, cx| toasts.add(toast(), cx));
+        })
+    }
+
+    fn promise_toast(&self, id: &'static str, label: &'static str, fails: bool) -> Button {
+        let toasts = self.toasts.clone();
+        Button::new(id, label).on_click(move |_, _, cx| {
+            let timer = cx.background_executor().timer(Duration::from_secs(2));
+            toasts.update(cx, |toasts, cx| {
+                toasts.promise(
+                    Toast::new("Erasing c6-devkit…"),
+                    timer,
+                    move |()| {
+                        if fails {
+                            Toast::new("Could not erase c6-devkit")
+                                .severity(Severity::Error)
+                                .description("espflash lost the board halfway through.")
+                                .action(ToastAction::new("Retry", Retry))
+                        } else {
+                            Toast::new("Flash erased on c6-devkit").severity(Severity::Success)
+                        }
+                    },
+                    cx,
+                );
+            });
+        })
+    }
+
+    fn toast_demo(&self) -> Div {
+        v_flex()
+            .gap(Spacing::Small.px())
+            .child(
+                row()
+                    .child(self.add_toast("demo-info", "Info", || {
+                        Toast::new("c6-devkit unplugged").icon(IconName::Usb)
+                    }))
+                    .child(self.add_toast("demo-success", "Success", || {
+                        Toast::new("c6-devkit was reset")
+                            .severity(Severity::Success)
+                            .description("It boots the firmware it already had.")
+                    }))
+                    .child(self.add_toast("demo-actions", "Timed, with actions", || {
+                        Toast::new("c6-devkit plugged in")
+                            .icon(IconName::Usb)
+                            .action(ToastAction::new("Open board", OpenBoard))
+                            .action(ToastAction::new("Open monitor", OpenMonitor))
+                            .expiry(Expiry::Timed)
+                    }))
+                    .child(self.add_toast("demo-error", "Error", || {
+                        Toast::new("Could not reset c6-devkit")
+                            .severity(Severity::Error)
+                            .description("The board is not on the USB bus.")
+                            .action(ToastAction::new("Retry", Retry))
+                    }))
+                    .child(self.promise_toast("demo-promise", "Loading, then done", false))
+                    .child(self.promise_toast("demo-promise-fail", "Loading, then failed", true)),
+            )
+            .child(
+                Label::new(match &self.acted {
+                    Some(acted) => format!("Last toast action: {acted}"),
+                    None => "No toast action run yet".to_string(),
+                })
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+            )
+    }
+
+    fn acted(&mut self, action: &'static str, cx: &mut Context<GalleryView>) {
+        self.acted = Some(action.into());
+        cx.notify();
+    }
+}
 
 fn open(cx: &mut App) -> gpui::Result<()> {
     let bounds = Bounds::centered(None, size(px(860.), px(720.)), cx);
@@ -874,6 +1004,18 @@ impl Render for GalleryView {
         window.set_rem_size(cx.settings().appearance.ui_font_size.rem_size());
         let colors = cx.theme().colors();
         v_flex()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|gallery, _: &FocusToasts, window, cx| {
+                gallery
+                    .toasts
+                    .update(cx, |toasts, cx| toasts.toggle_focus(window, cx));
+            }))
+            .on_action(cx.listener(|gallery, _: &OpenBoard, _, cx| gallery.acted("Open board", cx)))
+            .on_action(cx.listener(|gallery, _: &OpenMonitor, _, cx| {
+                gallery.acted("Open monitor", cx);
+            }))
+            .on_action(cx.listener(|gallery, _: &Retry, _, cx| gallery.acted("Retry", cx)))
+            .relative()
             .size_full()
             .bg(colors.surface)
             .font_family(UI_FONT)
@@ -893,6 +1035,13 @@ impl Render for GalleryView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(self.content(cx)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(Spacing::Large.px())
+                    .bottom(Spacing::Large.px())
+                    .child(self.toasts.clone()),
             )
     }
 }
@@ -980,8 +1129,12 @@ impl GalleryView {
             .child(status_samples())
             .child(Section::new("Navigation"))
             .child(navigation_samples())
-            .child(Section::new("Overlays").description("Popover and toast, shown in place."))
+            .child(Section::new("Overlays").description("Popover, shown in place."))
             .child(overlay_samples())
+            .child(Section::new("Toasts").description("Toast: a title, an optional description, actions that dispatch an Action, and a close button; info, success, warning, error and loading. Shown in place here."))
+            .child(toast_samples())
+            .child(Section::new("Toast stack").description("ToastManager: add, update and promise. The stack in the corner pauses while the pointer is over it or a toast has focus, piles up past three and expands on hover. F6 moves focus into it, Escape closes the focused toast, Tab reaches its buttons."))
+            .child(self.toast_demo())
             .child(Section::new("Empty state"))
             .child(EmptyState::new(
                 IconName::Usb,
@@ -1000,6 +1153,7 @@ fn main() {
             ui::bind_input_keys(cx);
             ui::bind_picker_keys(cx);
             ui::bind_menu_keys(cx);
+            ui::bind_toast_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
             cx.bind_keys([

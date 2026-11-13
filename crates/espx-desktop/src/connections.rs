@@ -40,8 +40,17 @@ pub struct Applied {
     pub change: Change,
 }
 
+pub struct Outcome {
+    pub client: Client,
+    pub work: Work,
+    pub title: String,
+    pub detail: Option<String>,
+    pub failed: bool,
+}
+
 pub enum ConnectionsEvent {
-    Finished(String),
+    Started { client: Client, work: Work },
+    Finished(Outcome),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +94,7 @@ pub struct Connections {
     pub clients: Vec<Connection>,
     pub working: HashMap<Client, Work>,
     pub applied: HashMap<Client, Applied>,
+    pub failures: HashMap<Client, String>,
     machine: Arc<Machine>,
     _poll: Task<gpui::Result<()>>,
     rescan: Option<Task<gpui::Result<()>>>,
@@ -113,6 +123,7 @@ impl Connections {
             clients: Vec::new(),
             working: HashMap::new(),
             applied: HashMap::new(),
+            failures: HashMap::new(),
             machine,
             _poll: poll,
             rescan: None,
@@ -152,13 +163,18 @@ impl Connections {
             Some(Ok(espx)) => espx.clone(),
             Some(Err(problem)) => {
                 let reason = match problem {
-                    EspxProblem::Missing => "install the espx command-line tool first.".to_string(),
+                    EspxProblem::Missing => "Install the espx command-line tool first.".to_string(),
                     EspxProblem::Failed(error) => error.clone(),
                 };
-                cx.emit(ConnectionsEvent::Finished(format!(
-                    "Could not connect {}: {reason}",
-                    client.label()
-                )));
+                self.failures.insert(client, reason.clone());
+                cx.emit(ConnectionsEvent::Finished(Outcome {
+                    client,
+                    work: Work::Connecting,
+                    title: format!("Could not connect {}", client.label()),
+                    detail: Some(reason),
+                    failed: true,
+                }));
+                cx.notify();
                 return;
             }
             None => return,
@@ -189,6 +205,7 @@ impl Connections {
             return;
         }
         self.working.insert(client, work);
+        cx.emit(ConnectionsEvent::Started { client, work });
         cx.notify();
         let machine = Arc::clone(&self.machine);
         let done = cx.background_executor().spawn(async move { job(&machine) });
@@ -196,11 +213,17 @@ impl Connections {
             let result = done.await;
             this.update(cx, |connections, cx| {
                 connections.working.remove(&client);
-                let message = connections.message(client, work, &result);
-                if let Ok(change) = result {
-                    connections.applied.insert(client, Applied { work, change });
+                let outcome = connections.outcome(client, work, &result);
+                match result {
+                    Ok(change) => {
+                        connections.failures.remove(&client);
+                        connections.applied.insert(client, Applied { work, change });
+                    }
+                    Err(error) => {
+                        connections.failures.insert(client, error.to_string());
+                    }
                 }
-                cx.emit(ConnectionsEvent::Finished(message));
+                cx.emit(ConnectionsEvent::Finished(outcome));
                 connections.refresh(cx);
             })
         });
@@ -243,33 +266,51 @@ impl Connections {
         }
     }
 
-    fn message(&self, client: Client, work: Work, result: &Result<Change, Error>) -> String {
+    fn outcome(&self, client: Client, work: Work, result: &Result<Change, Error>) -> Outcome {
         let label = client.label();
         let restart = if client.needs_restart() {
             format!(" Restart {label} to load the change.")
         } else {
             String::new()
         };
-        match (work, result) {
-            (Work::Connecting, Ok(Change::Command { program, args, .. })) => format!(
-                "Connected {label}. Ran {}",
-                clients::shell_line(program, args)
+        let (title, detail) = match (work, result) {
+            (Work::Connecting, Ok(Change::Command { program, args, .. })) => (
+                format!("Connected {label}"),
+                Some(format!("Ran {}", clients::shell_line(program, args))),
             ),
-            (Work::Connecting, Ok(Change::File { path, .. })) => {
-                format!("Connected {label}. Wrote {}.{restart}", self.tilde(path))
+            (Work::Connecting, Ok(Change::File { path, .. })) => (
+                format!("Connected {label}"),
+                Some(format!("Wrote {}.{restart}", self.tilde(path))),
+            ),
+            (Work::Connecting, Ok(Change::Unchanged)) => {
+                (format!("{label} was already connected"), None)
             }
-            (Work::Connecting, Ok(Change::Unchanged)) => format!("{label} was already connected"),
-            (Work::Disconnecting, Ok(Change::Command { program, args, .. })) => format!(
-                "Disconnected {label}. Ran {}",
-                clients::shell_line(program, args)
+            (Work::Disconnecting, Ok(Change::Command { program, args, .. })) => (
+                format!("Disconnected {label}"),
+                Some(format!("Ran {}", clients::shell_line(program, args))),
             ),
-            (Work::Disconnecting, Ok(Change::File { path, .. })) => format!(
-                "Disconnected {label}. Removed espx from {}.{restart}",
-                self.tilde(path)
+            (Work::Disconnecting, Ok(Change::File { path, .. })) => (
+                format!("Disconnected {label}"),
+                Some(format!("Removed espx from {}.{restart}", self.tilde(path))),
             ),
-            (Work::Disconnecting, Ok(Change::Unchanged)) => format!("{label} was not connected"),
-            (Work::Connecting, Err(error)) => format!("Could not connect {label}: {error}"),
-            (Work::Disconnecting, Err(error)) => format!("Could not disconnect {label}: {error}"),
+            (Work::Disconnecting, Ok(Change::Unchanged)) => {
+                (format!("{label} was not connected"), None)
+            }
+            (Work::Connecting, Err(error)) => (
+                format!("Could not connect {label}"),
+                Some(error.to_string()),
+            ),
+            (Work::Disconnecting, Err(error)) => (
+                format!("Could not disconnect {label}"),
+                Some(error.to_string()),
+            ),
+        };
+        Outcome {
+            client,
+            work,
+            title,
+            detail,
+            failed: result.is_err(),
         }
     }
 }

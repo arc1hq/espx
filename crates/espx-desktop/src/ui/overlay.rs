@@ -289,34 +289,3 @@ impl RenderOnce for Popover {
             })
     }
 }
-
-#[derive(IntoElement)]
-pub struct Toast {
-    message: SharedString,
-}
-
-impl Toast {
-    pub fn new(message: impl Into<SharedString>) -> Toast {
-        Toast {
-            message: message.into(),
-        }
-    }
-}
-
-impl RenderOnce for Toast {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        h_flex()
-            .max_w(px(560.))
-            .px(Spacing::Large.px())
-            .py(Spacing::Small.px())
-            .rounded(px(6.))
-            .bg(theme.colors().text)
-            .shadow(theme.elevated_shadow())
-            .child(
-                Label::new(self.message)
-                    .size(LabelSize::Small)
-                    .color(Color::Inverse),
-            )
-    }
-}

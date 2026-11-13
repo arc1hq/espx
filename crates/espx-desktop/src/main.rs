@@ -114,6 +114,7 @@ fn main() {
             ui::bind_input_keys(cx);
             ui::bind_picker_keys(cx);
             ui::bind_menu_keys(cx);
+            ui::bind_toast_keys(cx);
             settings_ui::bind_keys(cx);
             views::bind_board_keys(cx);
             views::bind_new_project_keys(cx);

@@ -9,6 +9,7 @@ use espx_desktop::settings::{
     self, OutputClock, ProjectsView, Settings, SettingsStore, SidebarPosition, ThemeMode,
     ToastDuration, UiFontSize, DEFAULT_SIDEBAR_WIDTH,
 };
+use espx_desktop::ui::FocusToasts;
 use gpui::{Action, App, SharedString, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -613,6 +614,11 @@ fn key_bindings() -> Vec<SettingItem> {
             "Close",
             "Close a popover, a dialog or the command palette.",
             || Box::new(Dismiss),
+        ),
+        keys(
+            "Notifications",
+            "Move focus to the notifications and back. Escape closes the focused one, Tab reaches its buttons.",
+            || Box::new(FocusToasts),
         ),
         keys("Quit espx", "Stop every run and close the app.", || {
             Box::new(Quit)

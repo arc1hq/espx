@@ -8,6 +8,7 @@ mod popovers;
 mod project;
 mod sidebar;
 mod status_bar;
+mod toasts;
 mod toolchain;
 
 use crate::connections::ConnectionsEvent;
@@ -23,21 +24,23 @@ use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEB
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize,
-    KeyHint, Label, LabelSize, MenuEntry, Modal, SplitButton, Toast,
+    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, FocusToasts, Icon, IconButton, IconName,
+    IconSize, KeyHint, Label, LabelSize, MenuEntry, Modal, SplitButton,
 };
 use gpui::{
     actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription, Task, WindowControlArea,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription, WindowControlArea,
 };
 use new_project::NewProjectDialog;
 use std::collections::HashMap;
+use toasts::Toasts;
 
 pub use board::bind_keys as bind_board_keys;
 
 const RESIZE_HANDLE: Pixels = px(6.);
 const CONTENT_MIN_WIDTH: Pixels = px(400.);
 const SEARCH_LABEL_WIDTH: Pixels = px(900.);
+const STATUS_BAR_HEIGHT: Pixels = px(28.);
 
 #[derive(Clone)]
 struct DraggedSidebar;
@@ -186,6 +189,12 @@ pub struct OpenMonitor {
     pub board: String,
 }
 
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct RunAgain {
+    pub project: ProjectId,
+}
+
 pub use new_project::bind_keys as bind_new_project_keys;
 
 pub fn navigate(page: Page) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -230,12 +239,6 @@ struct NewProjectLayer {
     _dismissed: Subscription,
 }
 
-struct ToastItem {
-    id: u64,
-    message: SharedString,
-    _expiry: Task<gpui::Result<()>>,
-}
-
 pub struct Workspace {
     focus: FocusHandle,
     store: Entity<Store>,
@@ -247,8 +250,7 @@ pub struct Workspace {
     dialog: Option<Dialog>,
     command_palette: Option<PaletteLayer>,
     new_project: Option<NewProjectLayer>,
-    toasts: Vec<ToastItem>,
-    next_toast: u64,
+    toasts: Toasts,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
     boards: HashMap<String, Entity<board::BoardView>>,
     _subscriptions: Vec<Subscription>,
@@ -259,7 +261,11 @@ impl Workspace {
         let store = cx.new(Store::new);
         let connections = store.read(cx).connections.clone();
         let subscriptions = vec![
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&store, |workspace, store, cx| {
+                let needs = store.read(cx).needs(cx);
+                workspace.toasts.resolve_needs(&needs, cx);
+                cx.notify();
+            }),
             cx.subscribe_in(&store, window, |workspace, _, event, window, cx| {
                 if matches!(event, StoreEvent::NeedsYou(_)) {
                     window.request_attention();
@@ -271,11 +277,17 @@ impl Workspace {
             }),
             cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
             cx.subscribe(&connections, |workspace, _, event, cx| match event {
-                ConnectionsEvent::Finished(message) => workspace.toast(message.clone(), cx),
+                ConnectionsEvent::Started { client, work } => {
+                    workspace.toasts.connection_started(*client, *work, cx);
+                }
+                ConnectionsEvent::Finished(outcome) => {
+                    workspace.toasts.connection_finished(outcome, cx);
+                }
             }),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let toasts = Toasts::new(window, cx);
         Workspace {
             focus,
             store,
@@ -287,8 +299,7 @@ impl Workspace {
             dialog: None,
             command_palette: None,
             new_project: None,
-            toasts: Vec::new(),
-            next_toast: 0,
+            toasts,
             projects: HashMap::new(),
             boards: HashMap::new(),
             _subscriptions: subscriptions,
@@ -402,25 +413,6 @@ impl Workspace {
         }
     }
 
-    fn toast(&mut self, message: impl Into<SharedString>, cx: &mut Context<Workspace>) {
-        self.next_toast += 1;
-        let id = self.next_toast;
-        let lifetime = cx.settings().notifications.duration.lifetime();
-        let expiry = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(lifetime).await;
-            this.update(cx, |workspace, cx| {
-                workspace.toasts.retain(|toast| toast.id != id);
-                cx.notify();
-            })
-        });
-        self.toasts.push(ToastItem {
-            id,
-            message: message.into(),
-            _expiry: expiry,
-        });
-        cx.notify();
-    }
-
     fn handle_store_event(&mut self, event: &StoreEvent, cx: &mut Context<Workspace>) {
         let notifications = cx.settings().notifications.clone();
         match event {
@@ -431,21 +423,31 @@ impl Workspace {
                     self.navigate(Page::Home, cx);
                 }
             }
-            StoreEvent::BoardAttached(label) if notifications.board_connections => {
-                self.toast(format!("{label} plugged in"), cx);
+            StoreEvent::BoardAttached { board, label } if notifications.board_connections => {
+                self.toasts.board_attached(board, label, cx);
             }
-            StoreEvent::BoardDetached(label) if notifications.board_connections => {
-                self.toast(format!("{label} unplugged"), cx);
+            StoreEvent::BoardDetached { board, label } if notifications.board_connections => {
+                self.toasts.board_detached(board, label, cx);
             }
-            StoreEvent::BoardTaskDone(message) if notifications.board_actions => {
-                self.toast(message.clone(), cx);
+            StoreEvent::BoardTaskStarted { board, title } if notifications.board_actions => {
+                self.toasts.board_task_started(board, title, cx);
             }
-            StoreEvent::PolicyChanged(message) | StoreEvent::NeedsYou(message) => {
-                self.toast(message.clone(), cx);
+            StoreEvent::BoardTaskDone {
+                board,
+                task,
+                report,
+            } if notifications.board_actions => {
+                self.toasts.board_task_done(board, *task, report, cx);
             }
-            StoreEvent::BoardAttached(_)
-            | StoreEvent::BoardDetached(_)
-            | StoreEvent::BoardTaskDone(_) => {}
+            StoreEvent::PolicyChanged(report) => self.toasts.policy_changed(report, cx),
+            StoreEvent::NeedsYou(need) => {
+                let title = self.store.read(cx).need_title(need);
+                self.toasts.needs_you(need, title, cx);
+            }
+            StoreEvent::BoardAttached { .. }
+            | StoreEvent::BoardDetached { .. }
+            | StoreEvent::BoardTaskStarted { .. }
+            | StoreEvent::BoardTaskDone { .. } => {}
         }
     }
 
@@ -861,25 +863,18 @@ impl Workspace {
         )
     }
 
-    fn toast_layer(&self) -> Option<AnyElement> {
-        if self.toasts.is_empty() {
-            return None;
-        }
-        Some(
-            v_flex()
-                .absolute()
-                .bottom(px(36.))
-                .left_0()
-                .w_full()
-                .items_center()
-                .gap(px(6.))
-                .children(
-                    self.toasts
-                        .iter()
-                        .map(|toast| Toast::new(toast.message.clone())),
-                )
-                .into_any_element(),
-        )
+    fn toast_layer(&self, status_bar: bool) -> AnyElement {
+        let above = if status_bar {
+            STATUS_BAR_HEIGHT + Spacing::Medium.px()
+        } else {
+            Spacing::Large.px()
+        };
+        div()
+            .absolute()
+            .right(Spacing::Large.px())
+            .bottom(above)
+            .child(self.toasts.manager.clone())
+            .into_any_element()
     }
 
     fn sidebar(
@@ -1040,6 +1035,18 @@ impl Workspace {
                     .board_view(action.board.clone(), cx)
                     .update(cx, |view, cx| view.start_rename(window, cx));
             }))
+            .on_action(cx.listener(|workspace, action: &RunAgain, _, cx| {
+                let project = action.project;
+                workspace
+                    .store
+                    .update(cx, |store, cx| store.run(project, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &FocusToasts, window, cx| {
+                workspace
+                    .toasts
+                    .manager
+                    .update(cx, |toasts, cx| toasts.toggle_focus(window, cx));
+            }))
             .on_action(cx.listener(|workspace, action: &OpenMonitor, _, cx| {
                 workspace.navigate(Page::Board(Some(action.board.clone())), cx);
                 workspace
@@ -1194,7 +1201,7 @@ impl Render for Workspace {
             .children(dialog)
             .children(self.new_project.as_ref().map(|layer| layer.dialog.clone()))
             .children(palette)
-            .children(self.toast_layer())
+            .child(self.toast_layer(layout.status_bar))
     }
 }
 

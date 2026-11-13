@@ -312,6 +312,12 @@ impl Button {
     }
 
     #[must_use]
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Button {
+        self.base = self.base.track_focus(focus);
+        self
+    }
+
+    #[must_use]
     pub(super) fn corners(mut self, corners: Corners) -> Button {
         self.base = self.base.corners(corners);
         self

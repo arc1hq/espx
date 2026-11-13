@@ -36,11 +36,50 @@ const PROGRESS: Duration = Duration::from_millis(120);
 pub enum StoreEvent {
     ProjectOpened(ProjectId),
     ProjectClosed(ProjectId),
-    BoardAttached(String),
-    BoardDetached(String),
-    BoardTaskDone(String),
-    PolicyChanged(String),
-    NeedsYou(String),
+    BoardAttached {
+        board: String,
+        label: String,
+    },
+    BoardDetached {
+        board: String,
+        label: String,
+    },
+    BoardTaskStarted {
+        board: String,
+        title: String,
+    },
+    BoardTaskDone {
+        board: String,
+        task: BoardTask,
+        report: Report,
+    },
+    PolicyChanged(Report),
+    NeedsYou(Need),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub title: String,
+    pub detail: Option<String>,
+    pub failed: bool,
+}
+
+impl Report {
+    pub fn done(title: impl Into<String>) -> Report {
+        Report {
+            title: title.into(),
+            detail: None,
+            failed: false,
+        }
+    }
+
+    pub fn failed(title: impl Into<String>, detail: impl Into<String>) -> Report {
+        Report {
+            title: title.into(),
+            detail: Some(detail.into()),
+            failed: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +93,16 @@ pub enum BoardTask {
     Reset,
     Erase,
     Info,
+}
+
+impl BoardTask {
+    fn running(self, label: &str) -> String {
+        match self {
+            BoardTask::Reset => format!("Resetting {label}…"),
+            BoardTask::Erase => format!("Erasing {label}…"),
+            BoardTask::Info => format!("Reading board info from {label}…"),
+        }
+    }
 }
 
 struct Running {
@@ -424,8 +473,8 @@ impl Store {
             cx,
             move || hub.reset(&board, Some(HOLDER)),
             |_, label, result| match result {
-                Ok(()) => format!("{label} was reset"),
-                Err(error) => format!("Could not reset {label}: {error}"),
+                Ok(()) => Report::done(format!("{label} was reset")),
+                Err(error) => Report::failed(format!("Could not reset {label}"), error.to_string()),
             },
         );
     }
@@ -445,14 +494,17 @@ impl Store {
                 })
             },
             move |store, label, result| {
-                let message = match &result {
-                    Ok(_) => format!("Read board info from {label}"),
-                    Err(error) => format!("Could not read board info from {label}: {error}"),
+                let report = match &result {
+                    Ok(_) => Report::done(format!("Read board info from {label}")),
+                    Err(error) => Report::failed(
+                        format!("Could not read board info from {label}"),
+                        error.to_string(),
+                    ),
                 };
                 store
                     .board_info
                     .insert(key, result.map_err(|error| error.to_string()));
-                message
+                report
             },
         );
     }
@@ -478,8 +530,8 @@ impl Store {
                 })
             },
             |_, label, result| match result {
-                Ok(()) => format!("Flash erased on {label}"),
-                Err(error) => format!("Could not erase {label}: {error}"),
+                Ok(()) => Report::done(format!("Flash erased on {label}")),
+                Err(error) => Report::failed(format!("Could not erase {label}"), error.to_string()),
             },
         );
     }
@@ -646,13 +698,16 @@ impl Store {
                     opened.reload(&written);
                 }
                 if let Some(message) = done {
-                    cx.emit(StoreEvent::PolicyChanged(message));
+                    cx.emit(StoreEvent::PolicyChanged(Report::done(message)));
                 }
             }
             Err(error) => {
                 let message = format!("espx.toml was not changed. {error}");
                 if done.is_some() {
-                    cx.emit(StoreEvent::PolicyChanged(message.clone()));
+                    cx.emit(StoreEvent::PolicyChanged(Report::failed(
+                        "espx.toml was not changed",
+                        error.to_string(),
+                    )));
                 }
                 self.policy_edits
                     .insert(dir.to_path_buf(), PolicyEdit::Failed(message));
@@ -667,7 +722,7 @@ impl Store {
         task: BoardTask,
         cx: &mut Context<Store>,
         work: impl FnOnce() -> Result<T, Error> + Send + 'static,
-        finish: impl FnOnce(&mut Store, &str, Result<T, Error>) -> String + 'static,
+        finish: impl FnOnce(&mut Store, &str, Result<T, Error>) -> Report + 'static,
     ) {
         if self.board_tasks.contains_key(&id) {
             return;
@@ -678,14 +733,22 @@ impl Store {
             .live
             .board(&id)
             .map_or_else(|| id.clone(), live::Board::label);
+        cx.emit(StoreEvent::BoardTaskStarted {
+            board: id.clone(),
+            title: task.running(&label),
+        });
         let done = cx.background_executor().spawn(async move { work() });
         let key = id.clone();
         let finished = cx.spawn(async move |this, cx| {
             let result = done.await;
             this.update(cx, |store, cx| {
                 store.board_tasks.remove(&id);
-                let message = finish(store, &label, result);
-                cx.emit(StoreEvent::BoardTaskDone(message));
+                let report = finish(store, &label, result);
+                cx.emit(StoreEvent::BoardTaskDone {
+                    board: id,
+                    task,
+                    report,
+                });
                 cx.notify();
             })
         });
@@ -785,7 +848,7 @@ impl Store {
         }
         running.announced = action;
         if let Some(need) = need {
-            cx.emit(StoreEvent::NeedsYou(self.need_title(need)));
+            cx.emit(StoreEvent::NeedsYou(need.clone()));
         }
     }
 
@@ -830,7 +893,7 @@ impl Store {
                 .iter()
                 .any(|known| known.since == need.since)
         }) {
-            cx.emit(StoreEvent::NeedsYou(self.need_title(need)));
+            cx.emit(StoreEvent::NeedsYou(need.clone()));
         }
         if needs != self.agent_needs {
             self.agent_needs = needs;
@@ -884,7 +947,10 @@ impl Store {
                 .filter(|board| !before.contains(board.id.as_str()))
             {
                 back.push(board.id.clone());
-                cx.emit(StoreEvent::BoardAttached(board.label()));
+                cx.emit(StoreEvent::BoardAttached {
+                    board: board.id.clone(),
+                    label: board.label(),
+                });
             }
             for board in self
                 .live
@@ -892,7 +958,10 @@ impl Store {
                 .iter()
                 .filter(|board| !after.contains(board.id.as_str()))
             {
-                cx.emit(StoreEvent::BoardDetached(board.label()));
+                cx.emit(StoreEvent::BoardDetached {
+                    board: board.id.clone(),
+                    label: board.label(),
+                });
             }
         }
         let changed = self.live != live || self.listed_all != Some(all);
