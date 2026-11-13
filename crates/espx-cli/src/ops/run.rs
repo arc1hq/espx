@@ -7,6 +7,7 @@ use espx_core::config::ProjectConfig;
 use espx_core::error::Error;
 use espx_core::hub::{FlashOptions, Handle};
 use espx_core::paths::resolve_dir;
+use espx_core::recover;
 use espx_core::watch::{self, Watch};
 use std::sync::Arc;
 
@@ -20,7 +21,9 @@ pub fn run(
     extra: &[String],
 ) -> Result<(), Error> {
     let project = Project::open(&resolve_dir(dir))?;
-    let target = monitor::target(&project.dir, port)?;
+    let target = monitor::target(&project.dir, port).inspect_err(|error| {
+        super::flash::explain(recover::diagnose(error, &[], false).as_ref());
+    })?;
     let baud = ProjectConfig::load(&project.dir)?.baud();
     if extra.is_empty() {
         super::build::checked(&project, json, extra)?;

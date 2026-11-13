@@ -1117,7 +1117,9 @@ needs)`, `hub.flash` through the retry with each line to `sink`, a call to
 `watch::flash_and_open` uses it, so `espx run`, `flash --monitor` and plain
 `espx flash` (not `-i`, which lets espflash talk to the terminal) retry
 once at 115200 and, when only a person can help, print
-`output::needs_human`'s `needs a person:` line on stderr above the error. The MCP server also writes it into the
+`output::needs_human`'s `needs a person:` line on stderr above the error;
+`flash` and `run` diagnose a board that does not resolve (`BoardNotAttached`,
+no board at all) the same way before they build. The MCP server also writes it into the
 call's audit entry, which is how the desktop app learns that an agent's
 flash needs a person.
 

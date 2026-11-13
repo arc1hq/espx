@@ -8,7 +8,7 @@ use espx_core::error::Error;
 use espx_core::event::Event;
 use espx_core::hub::{FlashOptions, Handle};
 use espx_core::paths::resolve_dir;
-use espx_core::recover::NeedsHuman;
+use espx_core::recover::{self, NeedsHuman};
 use espx_core::watch::{self, Watch};
 use std::sync::Arc;
 
@@ -32,7 +32,10 @@ pub fn run(
     let target = match monitor::target(&project.dir, port) {
         Ok(target) => Some(target),
         Err(Error::PortRequired { .. }) if interactive => None,
-        Err(e) => return Err(e),
+        Err(e) => {
+            explain(recover::diagnose(&e, &[], false).as_ref());
+            return Err(e);
+        }
     };
     if extra.is_empty() {
         super::build::checked(&project, json, extra)?;
