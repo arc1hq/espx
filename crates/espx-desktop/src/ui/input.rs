@@ -3,10 +3,11 @@ use gpui::{
     actions, fill, point, size, App, Bounds, ClipboardItem, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, Style, TextRun,
-    UTF16Selection, UnderlineStyle,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, Style, Subscription, Task,
+    TextRun, UTF16Selection, UnderlineStyle,
 };
 use std::ops::Range;
+use std::time::Duration;
 
 actions!(
     text_input,
@@ -33,6 +34,8 @@ actions!(
 );
 
 const CONTEXT: &str = "TextInput";
+const BLINK: Duration = Duration::from_millis(500);
+const CARET_WIDTH: Pixels = px(1.5);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -76,6 +79,24 @@ pub struct TextInput {
     bounds: Option<Bounds<Pixels>>,
     selecting: bool,
     disabled: bool,
+    scroll: Pixels,
+    caret: Caret,
+}
+
+#[derive(Default)]
+struct Caret {
+    hidden: bool,
+    blinking: bool,
+    task: Option<Task<gpui::Result<()>>>,
+    activation: Option<Subscription>,
+}
+
+impl Caret {
+    fn steady(&mut self) {
+        self.hidden = false;
+        self.blinking = false;
+        self.task = None;
+    }
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -99,6 +120,8 @@ impl TextInput {
             bounds: None,
             selecting: false,
             disabled: false,
+            scroll: Pixels::ZERO,
+            caret: Caret::default(),
         }
     }
 
@@ -164,13 +187,51 @@ impl TextInput {
         if changed {
             cx.emit(InputEvent::Changed(self.content.clone()));
         }
+        self.caret_moved(cx);
+    }
+
+    fn caret_moved(&mut self, cx: &mut Context<TextInput>) {
+        self.caret.steady();
         cx.notify();
+    }
+
+    fn should_blink(&self, window: &Window, cx: &App) -> bool {
+        !self.disabled
+            && !cx.settings().appearance.reduce_motion
+            && window.is_window_active()
+            && self.focus.is_focused(window)
+    }
+
+    fn update_blink(&mut self, window: &mut Window, cx: &mut Context<TextInput>) {
+        if self.caret.activation.is_none() {
+            self.caret.activation =
+                Some(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
+        }
+        if !self.should_blink(window, cx) {
+            self.caret.steady();
+        } else if !self.caret.blinking {
+            self.caret.steady();
+            self.caret.blinking = true;
+            self.caret.task = Some(cx.spawn_in(window, async move |this, cx| loop {
+                cx.background_executor().timer(BLINK).await;
+                let blinking = this.update_in(cx, |input, window, cx| {
+                    let blinking = input.should_blink(window, cx);
+                    input.caret.hidden = blinking && !input.caret.hidden;
+                    input.caret.blinking = blinking;
+                    cx.notify();
+                    blinking
+                })?;
+                if !blinking {
+                    return Ok(());
+                }
+            }));
+        }
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<TextInput>) {
         self.selected = offset..offset;
         self.reversed = false;
-        cx.notify();
+        self.caret_moved(cx);
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<TextInput>) {
@@ -183,7 +244,7 @@ impl TextInput {
             self.reversed = !self.reversed;
             self.selected = self.selected.end..self.selected.start;
         }
-        cx.notify();
+        self.caret_moved(cx);
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<TextInput>) {
@@ -269,7 +330,7 @@ impl TextInput {
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<TextInput>) {
         self.selected = 0..self.content.len();
         self.reversed = false;
-        cx.notify();
+        self.caret_moved(cx);
     }
 
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<TextInput>) {
@@ -321,7 +382,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        layout.closest_index_for_x(position.x - bounds.left())
+        layout.closest_index_for_x(position.x - bounds.left() + self.scroll)
     }
 
     fn mouse_down(
@@ -452,15 +513,10 @@ impl EntityInputHandler for TextInput {
     ) -> Option<Bounds<Pixels>> {
         let layout = self.layout.as_ref()?;
         let range = self.range_from_utf16(&range_utf16);
+        let left = bounds.left() - self.scroll;
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            point(left + layout.x_for_index(range.start), bounds.top()),
+            point(left + layout.x_for_index(range.end), bounds.bottom()),
         ))
     }
 
@@ -471,13 +527,14 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<TextInput>,
     ) -> Option<usize> {
         let local = self.bounds?.localize(&position)?;
-        let index = self.layout.as_ref()?.index_for_x(local.x)?;
+        let index = self.layout.as_ref()?.index_for_x(local.x + self.scroll)?;
         Some(utf8_to_utf16(&self.content, index))
     }
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<TextInput>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TextInput>) -> impl IntoElement {
+        self.update_blink(window, cx);
         div()
             .flex()
             .flex_1()
@@ -620,12 +677,27 @@ impl Element for TextLine {
         } else {
             input.cursor()
         };
-        let (selection, cursor) = if input.selected.is_empty() {
-            let x = bounds.left() + line.x_for_index(cursor_index);
+        let scroll = if input.content.is_empty() {
+            Pixels::ZERO
+        } else {
+            scroll_to_caret(
+                input.scroll,
+                line.x_for_index(cursor_index),
+                line.width,
+                bounds.size.width,
+            )
+        };
+        let selected = input.selected.clone();
+        let left = bounds.left() - scroll;
+        let (selection, cursor) = if selected.is_empty() {
+            let x = left + line.x_for_index(cursor_index);
             (
                 None,
                 Some(fill(
-                    Bounds::new(point(x, bounds.top()), size(px(1.5), bounds.size.height)),
+                    Bounds::new(
+                        point(x, bounds.top()),
+                        size(CARET_WIDTH, bounds.size.height),
+                    ),
                     colors.text_accent,
                 )),
             )
@@ -633,20 +705,15 @@ impl Element for TextLine {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(input.selected.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(input.selected.end),
-                            bounds.bottom(),
-                        ),
+                        point(left + line.x_for_index(selected.start), bounds.top()),
+                        point(left + line.x_for_index(selected.end), bounds.bottom()),
                     ),
                     colors.text_accent.opacity(0.25),
                 )),
                 None,
             )
         };
+        self.input.update(cx, |input, _| input.scroll = scroll);
         LinePaint {
             line: Some(line),
             cursor,
@@ -676,9 +743,18 @@ impl Element for TextLine {
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        line.paint(bounds.origin, window.line_height(), window, cx)
-            .ok();
-        if focus.is_focused(window) {
+        let (scroll, caret_visible) = {
+            let input = self.input.read(cx);
+            (input.scroll, !input.caret.hidden)
+        };
+        line.paint(
+            point(bounds.left() - scroll, bounds.top()),
+            window.line_height(),
+            window,
+            cx,
+        )
+        .ok();
+        if caret_visible && focus.is_focused(window) {
             if let Some(cursor) = prepaint.cursor.take() {
                 window.paint_quad(cursor);
             }
@@ -759,6 +835,18 @@ impl RenderOnce for InputField {
     }
 }
 
+fn scroll_to_caret(scroll: Pixels, caret: Pixels, width: Pixels, viewport: Pixels) -> Pixels {
+    let furthest = (width + CARET_WIDTH - viewport).max(Pixels::ZERO);
+    let scroll = if caret < scroll {
+        caret
+    } else if caret + CARET_WIDTH > scroll + viewport {
+        caret + CARET_WIDTH - viewport
+    } else {
+        scroll
+    };
+    scroll.clamp(Pixels::ZERO, furthest)
+}
+
 fn previous_boundary(text: &str, offset: usize) -> usize {
     text[..offset]
         .char_indices()
@@ -823,6 +911,48 @@ fn utf8_to_utf16(text: &str, target: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_text_never_scrolls() {
+        assert_eq!(scroll_to_caret(px(0.), px(40.), px(80.), px(200.)), px(0.));
+        assert_eq!(scroll_to_caret(px(30.), px(80.), px(80.), px(200.)), px(0.));
+    }
+
+    #[test]
+    fn caret_past_the_right_edge_scrolls_it_into_view() {
+        let scroll = scroll_to_caret(px(0.), px(300.), px(300.), px(200.));
+        assert_eq!(scroll, px(300.) + CARET_WIDTH - px(200.));
+        assert_eq!(
+            scroll_to_caret(px(50.), px(260.), px(400.), px(200.)),
+            px(60.) + CARET_WIDTH
+        );
+    }
+
+    #[test]
+    fn caret_left_of_the_view_scrolls_back() {
+        assert_eq!(
+            scroll_to_caret(px(150.), px(0.), px(400.), px(200.)),
+            px(0.)
+        );
+        assert_eq!(
+            scroll_to_caret(px(150.), px(90.), px(400.), px(200.)),
+            px(90.)
+        );
+    }
+
+    #[test]
+    fn caret_in_view_keeps_the_offset() {
+        assert_eq!(
+            scroll_to_caret(px(100.), px(150.), px(400.), px(200.)),
+            px(100.)
+        );
+    }
+
+    #[test]
+    fn deleting_at_the_end_shrinks_the_offset() {
+        let scroll = scroll_to_caret(px(200.), px(250.), px(250.), px(200.));
+        assert_eq!(scroll, px(250.) + CARET_WIDTH - px(200.));
+    }
 
     #[test]
     fn word_boundaries_skip_punctuation() {

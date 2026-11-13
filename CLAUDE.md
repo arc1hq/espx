@@ -231,9 +231,10 @@ crates/espx-desktop/
                    actions; centred on a scrim that dismisses on outside click, or in place for the
                    gallery), Popover (title, rows, footer), Toast
       input.rs     TextInput (an entity implementing EntityInputHandler: IME, selection, word
-                   movement, clipboard, set_text, set_disabled; actions in the `TextInput` key
-                   context, bind_keys), its TextLine element, InputField (border, icon, focus
-                   ring, invalid), InputEvent
+                   movement, clipboard, set_text, set_disabled, the blinking caret, the
+                   horizontal scroll that keeps the caret in view; actions in the `TextInput`
+                   key context, bind_keys), its TextLine element, InputField (border, icon,
+                   focus ring, invalid), InputEvent, scroll_to_caret
       picker.rs    Picker (an entity: query TextInput, scrolled match list, selection, actions
                    in the `Picker` key context, bind_keys, DismissEvent) over a PickerDelegate
     connections.rs Connections: the model entity for MCP clients: a 5 s scan of
@@ -1385,6 +1386,28 @@ segmentation would need a new crate. The text helpers (boundaries, words,
 UTF-16 offsets) are free functions over `&str` with unit tests. A view owns
 the input entity, subscribes to `InputEvent` and renders it inside
 `ui::InputField`.
+
+The caret blinks like Zed's `BlinkManager`: 500 ms shown, 500 ms hidden,
+while the input is focused, enabled, its window active and
+`appearance.reduce_motion` off; otherwise it is steady. Render decides:
+it starts the blink task (`spawn_in`, a loop of timer and `update_in`, so it
+ends with the entity) when blinking should run and none is, and drops it
+when blinking should not run, which a focus change reaches because
+`window.focus` refreshes the window; window activation is observed so it
+reaches render too. Every edit, caret move or selection change
+(`caret_moved`) shows the caret and drops the task, so the cycle restarts
+from visible on the render that follows and typing never hides the caret.
+A tick that finds the input unfocused shows the caret and ends the task, so
+an input that stops being rendered while focused does not keep a timer
+running. Text wider than the field scrolls horizontally: the entity keeps
+`scroll`, `TextLine`'s prepaint recomputes it every frame with
+`scroll_to_caret` (the least change that brings the caret, the selection's
+moving end, fully into view, clamped so the text's end never leaves a gap
+at the right), paints the line, caret and selection shifted by it, and the
+parent's `overflow_hidden` clips. Hit testing (`index_for_position`, so
+clicks and drag selection), `bounds_for_range` (where the IME puts its
+window) and `character_index_for_point` all add or subtract the same
+offset.
 
 **Themes.** `theme::Theme` is a set of semantic tokens (`ThemeColors`:
 background, surfaces, ghost elements, borders, text, chrome text, accent;
