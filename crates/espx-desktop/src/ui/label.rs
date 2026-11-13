@@ -2,8 +2,8 @@ use super::{prelude::*, rems_from_px};
 use crate::theme::{MONO_FONT, UI_FONT};
 use gpui::{
     point, Action, AvailableSpace, Bounds, Element, FocusHandle, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Modifiers, Pixels, Rems, ShapedLine, Size, Style, StyledText,
-    TextAlign, TextRun, TextStyle,
+    InspectorElementId, KeyBinding, LayoutId, Modifiers, Pixels, Rems, ShapedLine, Size, Style,
+    StyledText, TextAlign, TextRun, TextStyle,
 };
 use std::ops::Range;
 use std::panic::Location;
@@ -494,12 +494,17 @@ impl KeyHint {
         window: &Window,
     ) -> Option<KeyHint> {
         let binding = window.highest_precedence_binding_for_action_in(action, focus)?;
-        let keys: Vec<String> = binding
-            .keystrokes()
-            .iter()
-            .map(|keystroke| keystroke_text(*keystroke.modifiers(), keystroke.key()))
-            .collect();
-        Some(KeyHint::new(keys.join(" ")))
+        Some(KeyHint::new(binding_text(&binding)))
+    }
+
+    pub fn for_action(action: &dyn Action, cx: &App) -> Vec<KeyHint> {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        keymap
+            .bindings_for_action(action)
+            .rev()
+            .map(|binding| KeyHint::new(binding_text(binding)))
+            .collect()
     }
 
     #[must_use]
@@ -516,6 +521,15 @@ impl RenderOnce for KeyHint {
             .size(LabelSize::XSmall)
             .color(self.color)
     }
+}
+
+fn binding_text(binding: &KeyBinding) -> String {
+    let keys: Vec<String> = binding
+        .keystrokes()
+        .iter()
+        .map(|keystroke| keystroke_text(*keystroke.modifiers(), keystroke.key()))
+        .collect();
+    keys.join(" ")
 }
 
 fn keystroke_text(modifiers: Modifiers, key: &str) -> String {

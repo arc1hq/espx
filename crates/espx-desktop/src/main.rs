@@ -1,6 +1,7 @@
 mod connections;
 mod console;
 mod creation;
+mod history;
 mod live;
 mod monitor;
 mod session;
@@ -17,8 +18,9 @@ use gpui::{
 };
 use std::io::Write;
 use views::{
-    CheckToolchain, Dismiss, InstallToolchain, NewProject, OpenFolder, OpenSettings, Quit,
-    RunProject, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
+    CheckToolchain, Dismiss, GoBack, GoForward, InstallToolchain, Navigate, NewProject, OpenFolder,
+    OpenSettings, Page, Quit, RunProject, ShowKeyBindings, StopProject, ToggleCommandPalette,
+    ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -55,6 +57,36 @@ fn view_menu() -> Menu {
     }
 }
 
+fn report(opened: gpui::Result<()>) {
+    if let Err(error) = opened {
+        writeln!(
+            std::io::stderr(),
+            "error: could not open the settings window: {error}"
+        )
+        .ok();
+    }
+}
+
+fn go_menu() -> Menu {
+    let items = vec![
+        MenuItem::action("Back", GoBack),
+        MenuItem::action("Forward", GoForward),
+        MenuItem::separator(),
+        MenuItem::action("Home", Navigate { page: Page::Home }),
+        MenuItem::action(
+            "Toolchain",
+            Navigate {
+                page: Page::Toolchain,
+            },
+        ),
+        MenuItem::action("AI Agents", Navigate { page: Page::Agents }),
+    ];
+    Menu {
+        name: "Go".into(),
+        items,
+    }
+}
+
 fn main() {
     Application::new()
         .with_assets(ui::Assets)
@@ -69,15 +101,8 @@ fn main() {
             views::bind_new_project_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
-            cx.on_action(|_: &OpenSettings, cx| {
-                if let Err(error) = settings_ui::open(cx) {
-                    writeln!(
-                        std::io::stderr(),
-                        "error: could not open the settings window: {error}"
-                    )
-                    .ok();
-                }
-            });
+            cx.on_action(|_: &OpenSettings, cx| report(settings_ui::open(cx)));
+            cx.on_action(|_: &ShowKeyBindings, cx| report(settings_ui::open_key_bindings(cx)));
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -86,8 +111,12 @@ fn main() {
                 KeyBinding::new("cmd-o", OpenFolder, None),
                 KeyBinding::new("cmd-r", RunProject, None),
                 KeyBinding::new("cmd-.", StopProject, None),
-                KeyBinding::new("cmd-k", ToggleCommandPalette, None),
                 KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
+                KeyBinding::new("cmd-k", ToggleCommandPalette, None),
+                KeyBinding::new("cmd-left", GoBack, Some("Workspace")),
+                KeyBinding::new("cmd-[", GoBack, Some("Workspace")),
+                KeyBinding::new("cmd-right", GoForward, Some("Workspace")),
+                KeyBinding::new("cmd-]", GoForward, Some("Workspace")),
                 KeyBinding::new("escape", Dismiss, Some("Workspace")),
             ]);
             cx.set_menus(vec![
@@ -95,6 +124,7 @@ fn main() {
                     name: "espx".into(),
                     items: vec![
                         MenuItem::action("Settings…", OpenSettings),
+                        MenuItem::action("Key Bindings", ShowKeyBindings),
                         MenuItem::separator(),
                         MenuItem::action("Quit espx", Quit),
                     ],
@@ -107,6 +137,7 @@ fn main() {
                     ],
                 },
                 view_menu(),
+                go_menu(),
             ]);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {

@@ -1,10 +1,14 @@
 use super::{dispatch, navigate, OpenFolder, Page};
+use crate::live::Setup;
 use crate::store::Store;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, Indicator, Label, LabelSize,
+    ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize, Indicator, Label,
+    LabelSize,
 };
-use gpui::{Entity, Pixels, WindowControlArea};
+use gpui::{Entity, MouseButton, MouseUpEvent, Pixels, WindowControlArea};
+
+const RECENT_ACTIVITY_MS: u64 = 60_000;
 
 #[derive(IntoElement)]
 pub struct Sidebar {
@@ -44,6 +48,66 @@ fn item(
                 .grow()
                 .truncate(),
         )
+}
+
+fn state(text: impl Into<SharedString>, color: Color) -> AnyElement {
+    Label::new(text)
+        .size(LabelSize::XSmall)
+        .color(color)
+        .into_any_element()
+}
+
+fn spinner() -> AnyElement {
+    Icon::new(IconName::Loader)
+        .size(IconSize::XSmall)
+        .color(Color::ChromePlaceholder)
+        .spinning()
+        .into_any_element()
+}
+
+fn toolchain_state(store: &Store) -> Vec<AnyElement> {
+    match (&store.setup, &store.toolchain) {
+        (Setup::Running(_), _) => vec![spinner(), state("Installing", Color::ChromeMuted)],
+        (Setup::Failed(_), _) => vec![state("Failed", Color::Error)],
+        (Setup::Idle, None) if store.checking_toolchain() => vec![spinner()],
+        (Setup::Idle, None) => vec![state("Not checked", Color::ChromePlaceholder)],
+        (Setup::Idle, Some(toolchain)) if toolchain.ready() => {
+            vec![state("Ready", Color::ChromePlaceholder)]
+        }
+        (Setup::Idle, Some(toolchain)) => vec![state(
+            format!("Missing {}", toolchain.missing().len()),
+            Color::Warning,
+        )],
+    }
+}
+
+fn agents_state(store: &Store, cx: &App) -> Vec<AnyElement> {
+    let connected = store.connections.read(cx).connected().count();
+    let active = store
+        .live
+        .activity
+        .last()
+        .is_some_and(|entry| store.now.saturating_sub(entry.ts) < RECENT_ACTIVITY_MS);
+    let text = match connected {
+        0 => state("Connect", Color::ChromePlaceholder),
+        count => state(format!("{count} connected"), Color::ChromePlaceholder),
+    };
+    if active {
+        vec![Indicator::dot(Color::Accent).into_any_element(), text]
+    } else {
+        vec![text]
+    }
+}
+
+fn titlebar_strip() -> Div {
+    div().h(px(42.)).flex_none().on_mouse_up(
+        MouseButton::Left,
+        |event: &MouseUpEvent, window, _| {
+            if event.click_count == 2 {
+                window.titlebar_double_click();
+            }
+        },
+    )
 }
 
 fn heading(text: &'static str) -> Div {
@@ -136,18 +200,39 @@ impl RenderOnce for Sidebar {
         let page = &self.page;
         let projects = project_items(store, page, cx);
         let boards = board_items(store, page);
-        let agent = store.live.activity.last().map(|entry| entry.client.clone());
         v_flex()
             .w(self.width)
             .flex_none()
-            .pt(px(42.))
             .pb(Spacing::Medium.px())
             .pl(Spacing::Medium.px())
             .pr(Spacing::Small.px())
             .window_control_area(WindowControlArea::Drag)
+            .child(titlebar_strip())
             .child(
                 item("home", IconName::Home, "Home", *page == Page::Home, false)
                     .on_click(navigate(Page::Home)),
+            )
+            .child(
+                item(
+                    "toolchain",
+                    IconName::Wrench,
+                    "Toolchain",
+                    *page == Page::Toolchain,
+                    false,
+                )
+                .children(toolchain_state(store))
+                .on_click(navigate(Page::Toolchain)),
+            )
+            .child(
+                item(
+                    "agents",
+                    IconName::Sparkle,
+                    "AI agents",
+                    *page == Page::Agents,
+                    false,
+                )
+                .children(agents_state(store, cx))
+                .on_click(navigate(Page::Agents)),
             )
             .child(
                 heading("Projects").child(
@@ -163,18 +248,5 @@ impl RenderOnce for Sidebar {
                 "Board"
             }))
             .children(boards)
-            .child(heading("AI agents"))
-            .child(
-                item(
-                    "agents",
-                    IconName::Sparkle,
-                    agent
-                        .clone()
-                        .unwrap_or_else(|| "Connect an agent".to_string()),
-                    *page == Page::Agents,
-                    agent.is_none(),
-                )
-                .on_click(navigate(Page::Agents)),
-            )
     }
 }

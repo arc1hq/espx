@@ -158,15 +158,19 @@ crates/espx-desktop/
     lib.rs         the design system as the package's library: fuzzy, settings, theme, ui;
                    the app binary and the gallery example use it as `espx_desktop`
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
-                   ToggleTheme, OpenSettings), key bindings (Cmd-Q, Cmd-N, Cmd-O, Cmd-B,
-                   Cmd-Shift-D, Cmd-,, Cmd-K and Cmd-Shift-P, Escape in the `Workspace` context),
-                   menus (espx with Settings…, File with New Project… and Open Folder…, View),
-                   one window with a transparent titlebar holding the views::Workspace
+                   ToggleTheme, OpenSettings, ShowKeyBindings), key bindings (Cmd-Q, Cmd-N,
+                   Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-Shift-P and Cmd-K; in the `Workspace`
+                   context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
+                   (espx with Settings… and Key Bindings, File with New Project… and Open
+                   Folder…, View, Go with Back, Forward and the fixed pages), one window with a
+                   transparent titlebar holding the views::Workspace
     creation.rs    Creation: the new-project run (Phase, Step, CreationEvent::Created): the
                    core's scaffold::resolve and create on the background executor with a
                    cancel flag, esp-generate's lines drained into the entity; ProjectRequest,
                    TEMPLATE (the dialog's template switches and the esp-generate options each
                    one passes) and options
+    history.rs     History: the workspace's back and forward stacks of pages (at most LIMIT
+                   back), visit, back and forward skipping pages that are gone
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
     settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
@@ -180,10 +184,11 @@ crates/espx-desktop/
     settings_ui.rs SettingsWindow: the separate settings window (Cmd-,): search field and
                    category navigation on the left, the page or the search results on the right,
                    problems with desktop.toml as banners; its key bindings, open (for the
-                   `views::OpenSettings` action)
+                   `views::OpenSettings` action) and open_key_bindings (`ShowKeyBindings`)
     settings_ui/
       page_data.rs Category, SettingItem (title, description, Control), Field and the
-                   SelectField presets: the table of every setting, one function per category
+                   SelectField presets: the table of every setting, one function per category,
+                   the Key bindings category (each action with the keys the keymap has for it)
     theme.rs       Theme (Appearance, ThemeColors, StatusColors), the Stone
                    light and dark palettes, the GlobalTheme and ActiveTheme (`cx.theme()`),
                    init (follows `appearance.theme` in the settings), toggle and system_changed
@@ -194,7 +199,7 @@ crates/espx-desktop/
       label.rs     Label (LabelSize, ui or mono font), HighlightedLabel (matched characters in
                    bold accent), TruncatedText (the one-line element both truncate with,
                    see Gotchas), Headline (HeadlineSize), Tag, KeyHint (text, or
-                   for_action_in read from the keymap)
+                   read from the keymap: for_action_in a focus, or for_action, every binding)
       icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
                    spinning), IconSize, Indicator
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
@@ -254,12 +259,16 @@ crates/espx-desktop/
                    the board monitors, the one shared Hub, board reset, erase and naming
                    (config::name_board), the Connections entity; StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
-                   1px divider, no inset or shadow, crumb bar with Run/Stop), the overlay layers
-                   (popover, erase dialog, toasts), one ProjectView per open project, Page and
-                   PopoverKind, the actions, the navigate/dispatch/on_store handlers, the
-                   command palette layer and the new project layer
+                   1px divider, no inset or shadow, crumb bar with back and forward, Run/Stop
+                   and the search field; a double click on it zooms the window), its History,
+                   the overlay layers (popover, erase dialog, toasts), one ProjectView per open
+                   project, Page, Travel and PopoverKind, the actions, the
+                   navigate/dispatch/on_store handlers, the command palette layer and the new
+                   project layer
     views/
-      sidebar.rs   Sidebar: Home, projects, boards, agents
+      sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
+                   recent activity), then projects and boards; its top strip zooms on a double
+                   click
       new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board and
                    template choices, validation through scaffold::check_name and
                    check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
@@ -267,9 +276,9 @@ crates/espx-desktop/
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
-                   agent, shortcuts, light/dark; the popover items toggle their popover
+                   agent, light/dark; the popover items toggle their popover
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
-                   client's state, Connect), shortcuts
+                   client's state, Connect)
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
                    scrolled stream; reuse keeps one per console), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
@@ -1049,7 +1058,29 @@ implementing `RenderOnce` over that entity; they never hold state of their
 own. A click changes the page by dispatching the `Navigate` action
 (`views::navigate`), runs an app action (`views::dispatch`) or updates the
 store (`views::on_store`); nothing reaches into the workspace directly.
+`ui::ButtonLike` stops a click from propagating, as Zed's does, so a button
+inside a clickable row or the crumb bar does not also trigger its parent.
 Projects are keyed by `ProjectId`, never by index.
+
+**Page history.** Every page change through `Workspace::navigate` pushes
+the page left onto `history::History`'s back stack and clears the forward
+stack; `GoBack` and `GoForward` (the crumb bar's chevrons, Cmd-[ and
+Cmd-Left, Cmd-] and Cmd-Right, the Go menu, the palette) move between the
+stacks without recording a visit. A page that is gone (`Page::exists`: a
+closed project, an unplugged board) is skipped and dropped, and so is the
+page already shown; the chevrons are disabled when nothing is left to go
+to. The Cmd-arrow bindings are in the `Workspace` context, so a focused
+`TextInput`, whose context is deeper, keeps them for moving the caret.
+With a transparent titlebar macOS does not handle a double click on the
+window's top edge, so the crumb bar and the sidebar's top strip call
+`window.titlebar_double_click()` themselves, which follows the system's
+zoom or minimize setting.
+
+**Key bindings.** The Key bindings category of the settings window
+(espx > Key Bindings, the palette's "Show key bindings", `ShowKeyBindings`)
+lists each app action with every binding the keymap has for it
+(`KeyHint::for_action`, newest first), whatever its context, because the
+settings window's focus is not on the workspace's dispatch path.
 
 The store reads `live::Live` on the background executor every second
 (`board::ports(false)`, `config::Names::load`, `audit::read(Some(50))`), so
@@ -1178,18 +1209,20 @@ Ellipsis `DropdownMenu` with Reveal in Finder (`cx.reveal_path`) and Close
 project.
 
 **Overlays.** The workspace owns at most one popover (the status bar's
-toolchain, board, agents and shortcuts items toggle `TogglePopover`), one
+toolchain, board and agents items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
 stack of toasts that expire after `notifications.duration` (board plugged in or unplugged,
 reset and erase results, from `StoreEvent`; agent client connect and
 disconnect results, from `ConnectionsEvent`). A click outside a popover or
 on the dialog's scrim, or Escape (`Dismiss`), closes them.
 
-**The command palette.** Cmd-Shift-P, Cmd-K and View > Command Palette
-dispatch `ToggleCommandPalette`. The workspace builds the list with
-`command_palette::commands(store, page, cx)`, so it holds only what applies
-now (Run and Stop need a project or a busy session, boards and projects
-come from the store, the page shown is left out), creates a
+**The command palette.** Cmd-K, Cmd-Shift-P, View > Command Palette and
+the search field in the crumb bar dispatch `ToggleCommandPalette` (Cmd-K is
+bound last, so it is the hint the keymap gives). The workspace builds the
+list with `command_palette::commands(store, page, travel, cx)`, so it holds
+only what applies now (Run and Stop need a project or a busy session, Go
+back and Go forward a page to go to, boards and projects come from the
+store, the page shown is left out), creates a
 `CommandPalette` entity and subscribes to its `DismissEvent` with
 `cx.subscribe_in`, which drops the palette and focuses the workspace again.
 The palette is Zed's shape: a `ui::Picker` entity owns the query

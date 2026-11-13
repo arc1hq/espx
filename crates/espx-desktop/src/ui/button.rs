@@ -214,7 +214,10 @@ impl RenderOnce for ButtonLike {
             .when_some(
                 self.on_click.filter(|_| !self.disabled),
                 |button, handler| {
-                    button.on_click(move |event, window, cx| handler(event, window, cx))
+                    button.on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        handler(event, window, cx);
+                    })
                 },
             )
             .children(self.children)
@@ -361,6 +364,13 @@ impl IconButton {
 impl Clickable for IconButton {
     fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.base = self.base.on_click(handler);
+        self
+    }
+}
+
+impl Disableable for IconButton {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.base = self.base.disabled(disabled);
         self
     }
 }

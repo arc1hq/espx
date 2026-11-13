@@ -11,6 +11,7 @@ mod status_bar;
 mod toolchain;
 
 use crate::connections::ConnectionsEvent;
+use crate::history::History;
 use crate::live::ProjectId;
 use crate::session::RunSession;
 use crate::store::{Store, StoreEvent};
@@ -19,7 +20,10 @@ use espx_core::clients::Client;
 use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEBAR_WIDTH};
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
-use espx_desktop::ui::{Button, ButtonStyle, IconName, Label, LabelSize, Modal, Toast};
+use espx_desktop::ui::{
+    Button, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize, KeyHint,
+    Label, LabelSize, Modal, Toast,
+};
 use gpui::{
     actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
     MouseButton, MouseUpEvent, Pixels, Subscription, Task, WindowControlArea,
@@ -31,6 +35,7 @@ pub use board::bind_keys as bind_board_keys;
 
 const RESIZE_HANDLE: Pixels = px(6.);
 const CONTENT_MIN_WIDTH: Pixels = px(400.);
+const SEARCH_LABEL_WIDTH: Pixels = px(900.);
 
 #[derive(Clone)]
 struct DraggedSidebar;
@@ -62,12 +67,15 @@ actions!(
         ToggleTheme,
         ToggleCommandPalette,
         OpenSettings,
+        ShowKeyBindings,
         OpenFolder,
         NewProject,
         CheckToolchain,
         InstallToolchain,
         RunProject,
         StopProject,
+        GoBack,
+        GoForward,
         Dismiss
     ]
 );
@@ -88,6 +96,20 @@ impl Page {
             Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents => None,
         }
     }
+
+    fn exists(&self, store: &Store) -> bool {
+        match self {
+            Page::Project(id) => store.project(*id).is_some(),
+            Page::Board(Some(id)) => store.live.board(id).is_some(),
+            Page::Home | Page::Toolchain | Page::Agents | Page::Board(None) => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Travel {
+    pub back: bool,
+    pub forward: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +117,6 @@ pub enum PopoverKind {
     Toolchain,
     Board,
     Agents,
-    Shortcuts,
 }
 
 #[derive(Clone, PartialEq, Action)]
@@ -184,6 +205,7 @@ pub struct Workspace {
     focus: FocusHandle,
     store: Entity<Store>,
     page: Page,
+    history: History<Page>,
     sidebar_open: bool,
     sidebar_resize: Option<u16>,
     popover: Option<PopoverKind>,
@@ -220,6 +242,7 @@ impl Workspace {
             focus,
             store,
             page: Page::Home,
+            history: History::default(),
             sidebar_open: true,
             sidebar_resize: None,
             popover: None,
@@ -237,9 +260,40 @@ impl Workspace {
     fn navigate(&mut self, page: Page, cx: &mut Context<Workspace>) {
         self.popover = None;
         if self.page != page {
-            self.page = page;
+            let left = std::mem::replace(&mut self.page, page);
+            self.history.visit(left);
         }
         cx.notify();
+    }
+
+    fn travel(&self, cx: &App) -> Travel {
+        let store = self.store.read(cx);
+        Travel {
+            back: self
+                .history
+                .can_go_back(&self.page, |page| page.exists(store)),
+            forward: self
+                .history
+                .can_go_forward(&self.page, |page| page.exists(store)),
+        }
+    }
+
+    fn go_back(&mut self, cx: &mut Context<Workspace>) {
+        let store = self.store.read(cx);
+        if let Some(page) = self.history.back(&self.page, |page| page.exists(store)) {
+            self.popover = None;
+            self.page = page;
+            cx.notify();
+        }
+    }
+
+    fn go_forward(&mut self, cx: &mut Context<Workspace>) {
+        let store = self.store.read(cx);
+        if let Some(page) = self.history.forward(&self.page, |page| page.exists(store)) {
+            self.popover = None;
+            self.page = page;
+            cx.notify();
+        }
     }
 
     fn current_project(&self) -> Option<ProjectId> {
@@ -251,7 +305,8 @@ impl Workspace {
             self.close_command_palette(window, cx);
             return;
         }
-        let commands = command_palette::commands(self.store.read(cx), &self.page, cx);
+        let travel = self.travel(cx);
+        let commands = command_palette::commands(self.store.read(cx), &self.page, travel, cx);
         let previous_focus = self.focus.clone();
         let palette = cx.new(|cx| CommandPalette::new(commands, previous_focus, window, cx));
         let dismissed = cx.subscribe_in(
@@ -439,6 +494,52 @@ impl Workspace {
         }
     }
 
+    fn travel_buttons(&self, cx: &App) -> AnyElement {
+        let travel = self.travel(cx);
+        h_flex()
+            .flex_none()
+            .gap(px(2.))
+            .child(
+                IconButton::new("go-back", IconName::ChevronLeft)
+                    .disabled(!travel.back)
+                    .on_click(dispatch(GoBack)),
+            )
+            .child(
+                IconButton::new("go-forward", IconName::ChevronRight)
+                    .disabled(!travel.forward)
+                    .on_click(dispatch(GoForward)),
+            )
+            .into_any_element()
+    }
+
+    fn search_field(&self, window: &Window) -> AnyElement {
+        let labelled = window.viewport_size().width >= SEARCH_LABEL_WIDTH;
+        ButtonLike::new("search")
+            .style(ButtonStyle::Outlined)
+            .size(ButtonSize::Compact)
+            .child(
+                Icon::new(IconName::Search)
+                    .size(IconSize::Small)
+                    .color(Color::Placeholder),
+            )
+            .when(labelled, |field| {
+                field.child(
+                    div().w(px(120.)).child(
+                        Label::new("Search…")
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder),
+                    ),
+                )
+            })
+            .children(KeyHint::for_action_in(
+                &ToggleCommandPalette,
+                &self.focus,
+                window,
+            ))
+            .on_click(dispatch(ToggleCommandPalette))
+            .into_any_element()
+    }
+
     fn crumb_actions(&self, cx: &App) -> Option<AnyElement> {
         let id = self.current_project()?;
         let store = self.store.read(cx);
@@ -511,7 +612,6 @@ impl Workspace {
             PopoverKind::Toolchain => popovers::toolchain(store, &self.store).into_any_element(),
             PopoverKind::Board => popovers::board(store).into_any_element(),
             PopoverKind::Agents => popovers::agents(store, cx).into_any_element(),
-            PopoverKind::Shortcuts => popovers::shortcuts().into_any_element(),
         };
         let anchored_left = matches!(kind, PopoverKind::Toolchain);
         div()
@@ -773,6 +873,8 @@ impl Workspace {
             workspace.sidebar_open = !workspace.sidebar_open;
             cx.notify();
         }))
+        .on_action(cx.listener(|workspace, _: &GoBack, _, cx| workspace.go_back(cx)))
+        .on_action(cx.listener(|workspace, _: &GoForward, _, cx| workspace.go_forward(cx)))
         .on_action(cx.listener(|workspace, _: &RunProject, _, cx| workspace.run_current(cx)))
         .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
         .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
@@ -803,6 +905,8 @@ impl Render for Workspace {
         let popover = self.popover.map(|kind| self.popover_layer(kind, cx));
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
+        let travel = self.travel_buttons(cx);
+        let search = self.search_field(window);
         let root = div().track_focus(&self.focus).key_context("Workspace");
         Workspace::register_actions(root, cx)
             .on_drag_move(cx.listener(Workspace::resize_sidebar))
@@ -836,11 +940,20 @@ impl Render for Workspace {
                                     .flex_none()
                                     .gap(px(7.))
                                     .pr(Spacing::Medium.px())
-                                    .pl(px(if sidebar_left { 12. } else { 80. }))
+                                    .pl(px(if sidebar_left { 8. } else { 80. }))
                                     .border_b_1()
                                     .border_color(colors.border)
                                     .whitespace_nowrap()
                                     .window_control_area(WindowControlArea::Drag)
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        |event: &MouseUpEvent, window, _| {
+                                            if event.click_count == 2 {
+                                                window.titlebar_double_click();
+                                            }
+                                        },
+                                    )
+                                    .child(travel)
                                     .child(
                                         h_flex()
                                             .flex_1()
@@ -849,7 +962,8 @@ impl Render for Workspace {
                                             .overflow_hidden()
                                             .children(self.crumb(cx)),
                                     )
-                                    .children(self.crumb_actions(cx)),
+                                    .children(self.crumb_actions(cx))
+                                    .child(search),
                             )
                             .map(|panel| {
                                 if let Some(scroll_id) = scroll_id {
@@ -891,18 +1005,4 @@ pub fn session_glyph(session: Option<&Entity<RunSession>>, cx: &App) -> Option<A
         Phase::Idle | Phase::Stopped => return None,
     };
     Some(espx_desktop::ui::Indicator::dot(color).into_any_element())
-}
-
-pub fn shortcut_rows() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("Search every command", "⇧⌘P"),
-        ("Settings", "⌘,"),
-        ("Build, flash and watch", "⌘R"),
-        ("Stop watching", "⌘."),
-        ("Create a new project", "⌘N"),
-        ("Open a project folder", "⌘O"),
-        ("Hide or show the sidebar", "⌘B"),
-        ("Light or dark mode", "⇧⌘D"),
-        ("Close a popover or dialog", "esc"),
-    ]
 }

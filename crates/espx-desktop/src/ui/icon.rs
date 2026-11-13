@@ -9,6 +9,8 @@ pub enum IconName {
     ArrowUpRight,
     Check,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     Chip,
     CircleCheck,
     CircleX,
@@ -35,14 +37,17 @@ pub enum IconName {
     Trash,
     Usb,
     Warning,
+    Wrench,
 }
 
 impl IconName {
-    pub const ALL: [IconName; 30] = [
+    pub const ALL: [IconName; 33] = [
         IconName::ArrowDown,
         IconName::ArrowUpRight,
         IconName::Check,
         IconName::ChevronDown,
+        IconName::ChevronLeft,
+        IconName::ChevronRight,
         IconName::Chip,
         IconName::CircleCheck,
         IconName::CircleX,
@@ -69,6 +74,7 @@ impl IconName {
         IconName::Trash,
         IconName::Usb,
         IconName::Warning,
+        IconName::Wrench,
     ];
 
     pub fn path(self) -> &'static str {
@@ -77,6 +83,8 @@ impl IconName {
             IconName::ArrowUpRight => "icons/arrow_up_right.svg",
             IconName::Check => "icons/check.svg",
             IconName::ChevronDown => "icons/chevron_down.svg",
+            IconName::ChevronLeft => "icons/chevron_left.svg",
+            IconName::ChevronRight => "icons/chevron_right.svg",
             IconName::Chip => "icons/chip.svg",
             IconName::CircleCheck => "icons/circle_check.svg",
             IconName::CircleX => "icons/circle_x.svg",
@@ -103,6 +111,7 @@ impl IconName {
             IconName::Trash => "icons/trash.svg",
             IconName::Usb => "icons/usb.svg",
             IconName::Warning => "icons/warning.svg",
+            IconName::Wrench => "icons/wrench.svg",
         }
     }
 
@@ -112,6 +121,8 @@ impl IconName {
             IconName::ArrowUpRight => r#"<path d="M5 11 11 5M6 5h5v5"/>"#,
             IconName::Check => r#"<path d="M3.5 8.5 6.6 11.4 12.5 5.2"/>"#,
             IconName::ChevronDown => r#"<path d="M4.5 6.25 8 9.75l3.5-3.5"/>"#,
+            IconName::ChevronLeft => r#"<path d="M9.75 4.5 6.25 8l3.5 3.5"/>"#,
+            IconName::ChevronRight => r#"<path d="M6.25 4.5 9.75 8l-3.5 3.5"/>"#,
             IconName::Chip => {
                 r#"<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>"#
             }
@@ -178,6 +189,9 @@ impl IconName {
                 r#"<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4.25 4.25l.6 9h6.3l.6-9"/>"#
             }
             IconName::Warning => r#"<path d="M8 2.5 14 13H2z"/><path d="M8 7v2.5M8 11.2v.1"/>"#,
+            IconName::Wrench => {
+                r#"<path d="M10.2 2.1a3.25 3.25 0 0 0-3.9 4.3L2.4 10.3a1.2 1.2 0 0 0 0 1.7l1.6 1.6a1.2 1.2 0 0 0 1.7 0l3.9-3.9a3.25 3.25 0 0 0 4.3-3.9l-2 2-1.9-.4-.4-1.9z"/>"#
+            }
         }
     }
 

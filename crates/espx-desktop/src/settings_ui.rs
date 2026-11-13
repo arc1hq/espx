@@ -6,7 +6,8 @@ use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, EmptyState, Headline, IconName,
-    InputEvent, InputField, Label, LabelSize, Select, SettingGroup, SettingRow, Switch, TextInput,
+    InputEvent, InputField, KeyHint, Label, LabelSize, Select, SettingGroup, SettingRow, Switch,
+    TextInput,
 };
 use gpui::{
     actions, point, size, Action, Bounds, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
@@ -48,6 +49,14 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub fn open(cx: &mut App) -> gpui::Result<()> {
+    open_at(None, cx)
+}
+
+pub fn open_key_bindings(cx: &mut App) -> gpui::Result<()> {
+    open_at(Some(Category::KeyBindings), cx)
+}
+
+fn open_at(category: Option<Category>, cx: &mut App) -> gpui::Result<()> {
     let existing = cx
         .windows()
         .into_iter()
@@ -56,6 +65,9 @@ pub fn open(cx: &mut App) -> gpui::Result<()> {
         return existing.update(cx, |view, window, cx| {
             window.activate_window();
             view.focus_search(window, cx);
+            if let Some(category) = category {
+                view.show(category, cx);
+            }
         });
     }
     let bounds = Bounds::centered(None, size(px(760.), px(560.)), cx);
@@ -70,7 +82,13 @@ pub fn open(cx: &mut App) -> gpui::Result<()> {
         ..Default::default()
     };
     cx.open_window(options, |window, cx| {
-        cx.new(|cx| SettingsWindow::new(window, cx))
+        cx.new(|cx| {
+            let mut view = SettingsWindow::new(window, cx);
+            if let Some(category) = category {
+                view.category = category;
+            }
+            view
+        })
     })?;
     Ok(())
 }
@@ -172,6 +190,11 @@ impl SettingsWindow {
             self.scroll.scroll_to_item(group);
         }
         cx.notify();
+    }
+
+    fn show(&mut self, category: Category, cx: &mut Context<SettingsWindow>) {
+        self.search.update(cx, |search, cx| search.set_text("", cx));
+        self.select(category, cx);
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<SettingsWindow>) {
@@ -458,6 +481,14 @@ fn control(
                 .on_click(move |_, _, cx| cx.open_url(url))
                 .into_any_element()
         }
+        Control::Keys(action) => h_flex()
+            .gap(Spacing::Large.px())
+            .children(
+                KeyHint::for_action(action().as_ref(), cx)
+                    .into_iter()
+                    .map(|hint| hint.color(Color::Default)),
+            )
+            .into_any_element(),
     }
 }
 

@@ -224,17 +224,15 @@ fn agent(store: &Store, parts: Parts, cx: &App) -> Vec<AnyElement> {
         .connected()
         .map(|connection| connection.client().label())
         .collect();
-    match (store.live.activity.last(), connected.as_slice()) {
-        (Some(entry), _) => parts.text(entry.client.clone()).detail(format!(
-            "{} {}",
-            entry.tool,
-            live::ago(entry.ts, store.now)
-        )),
-        (None, []) => parts.text("No agent connected"),
-        (None, [only]) => parts.text(*only).detail("connected"),
-        (None, several) => parts
-            .text(plural(several.len(), "agent", "agents"))
-            .detail("connected"),
+    let parts = match connected.as_slice() {
+        [] => parts.text("No agent connected"),
+        [only] => parts.text(*only),
+        several => parts.text(plural(several.len(), "agent", "agents")),
+    };
+    match store.live.activity.last() {
+        Some(entry) => parts.detail(format!("{} {}", entry.tool, live::ago(entry.ts, store.now))),
+        None if connected.is_empty() => parts,
+        None => parts.detail("connected"),
     }
     .finish()
 }
@@ -299,14 +297,6 @@ impl RenderOnce for StatusBar {
             )
             .child(leading)
             .child(trailing)
-            .child(
-                IconButton::new("shortcuts", IconName::Keyboard)
-                    .color(Color::ChromeMuted)
-                    .toggle_state(open == Some(PopoverKind::Shortcuts))
-                    .on_click(dispatch(TogglePopover {
-                        kind: PopoverKind::Shortcuts,
-                    })),
-            )
             .child(
                 IconButton::new(
                     "toggle-theme",

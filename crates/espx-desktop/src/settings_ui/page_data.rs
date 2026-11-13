@@ -1,11 +1,14 @@
-use crate::views::{CheckToolchain, Navigate, Page};
+use crate::views::{
+    CheckToolchain, Dismiss, GoBack, GoForward, Navigate, NewProject, OpenFolder, OpenSettings,
+    Page, Quit, RunProject, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme,
+};
 use espx_core::paths;
 use espx_core::update;
 use espx_desktop::settings::{
     self, Settings, SettingsStore, SidebarPosition, ThemeMode, ToastDuration, UiFontSize,
     DEFAULT_SIDEBAR_WIDTH,
 };
-use gpui::{App, SharedString, Window};
+use gpui::{Action, App, SharedString, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -18,11 +21,12 @@ pub enum Category {
     Toolchain,
     Boards,
     Agents,
+    KeyBindings,
     About,
 }
 
 impl Category {
-    pub const ALL: [Category; 8] = [
+    pub const ALL: [Category; 9] = [
         Category::Appearance,
         Category::Layout,
         Category::Output,
@@ -30,6 +34,7 @@ impl Category {
         Category::Toolchain,
         Category::Boards,
         Category::Agents,
+        Category::KeyBindings,
         Category::About,
     ];
 
@@ -42,6 +47,7 @@ impl Category {
             Category::Toolchain => "Toolchain",
             Category::Boards => "Boards",
             Category::Agents => "AI agents",
+            Category::KeyBindings => "Key bindings",
             Category::About => "About",
         }
     }
@@ -102,6 +108,7 @@ pub enum Control {
     Value(fn() -> String),
     Path(fn(&App) -> PathBuf),
     Link(&'static str),
+    Keys(fn() -> Box<dyn Action>),
 }
 
 pub struct SettingItem {
@@ -493,6 +500,72 @@ fn agents() -> Vec<SettingItem> {
     ]
 }
 
+fn keys(
+    title: &'static str,
+    description: &'static str,
+    action: fn() -> Box<dyn Action>,
+) -> SettingItem {
+    item(
+        Category::KeyBindings,
+        title,
+        description,
+        Control::Keys(action),
+    )
+}
+
+fn key_bindings() -> Vec<SettingItem> {
+    vec![
+        keys(
+            "Command palette",
+            "Search every command the app can run now.",
+            || Box::new(ToggleCommandPalette),
+        ),
+        keys(
+            "Run the project",
+            "Build, flash and watch the project on its board.",
+            || Box::new(RunProject),
+        ),
+        keys(
+            "Stop the project",
+            "Stop the build or the monitor that is running.",
+            || Box::new(StopProject),
+        ),
+        keys("New project", "Create a project with esp-generate.", || {
+            Box::new(NewProject)
+        }),
+        keys(
+            "Open folder",
+            "Open a project folder that has a Cargo.toml.",
+            || Box::new(OpenFolder),
+        ),
+        keys("Go back", "Return to the page you were on before.", || {
+            Box::new(GoBack)
+        }),
+        keys("Go forward", "Go forward again after going back.", || {
+            Box::new(GoForward)
+        }),
+        keys(
+            "Show or hide the sidebar",
+            "Make room for the page.",
+            || Box::new(ToggleSidebar),
+        ),
+        keys(
+            "Light or dark mode",
+            "Switch to the other appearance.",
+            || Box::new(ToggleTheme),
+        ),
+        keys("Settings", "Open this window.", || Box::new(OpenSettings)),
+        keys(
+            "Close",
+            "Close a popover, a dialog or the command palette.",
+            || Box::new(Dismiss),
+        ),
+        keys("Quit espx", "Stop every run and close the app.", || {
+            Box::new(Quit)
+        }),
+    ]
+}
+
 fn about() -> Vec<SettingItem> {
     vec![
         item(
@@ -549,6 +622,7 @@ pub fn items() -> Vec<SettingItem> {
         toolchain(),
         boards(),
         agents(),
+        key_bindings(),
         about(),
     ]
     .into_iter()

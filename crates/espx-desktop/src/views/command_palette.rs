@@ -1,7 +1,7 @@
 use super::{
-    CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate, NewProject,
-    OpenFolder, OpenMonitor, OpenSettings, Page, PopoverKind, Quit, ResetBoard, RunProject,
-    StopProject, TogglePopover, ToggleSidebar, ToggleTheme,
+    CheckToolchain, ConfirmErase, ConnectClient, GoBack, GoForward, InstallToolchain, Navigate,
+    NewProject, OpenFolder, OpenMonitor, OpenSettings, Page, Quit, ResetBoard, RunProject,
+    ShowKeyBindings, StopProject, ToggleSidebar, ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -29,7 +29,7 @@ impl Command {
     }
 }
 
-pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
+pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Command> {
     let mut commands = Vec::new();
     let current = page.project();
     let phase = |id| store.session(id).map(|session| &session.read(cx).phase);
@@ -54,6 +54,12 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
             format!("Stop {}", opened.project.name),
             StopProject,
         ));
+    }
+    if travel.back {
+        commands.push(Command::new("Go back", GoBack));
+    }
+    if travel.forward {
+        commands.push(Command::new("Go forward", GoForward));
     }
     commands.push(Command::new("New project…", NewProject));
     commands.push(Command::new("Open folder…", OpenFolder));
@@ -92,12 +98,7 @@ pub fn commands(store: &Store, page: &Page, cx: &App) -> Vec<Command> {
         }
         (Setup::Running(_), _) | (Setup::Idle | Setup::Failed(_), None) => {}
     }
-    commands.push(Command::new(
-        "Show shortcuts",
-        TogglePopover {
-            kind: PopoverKind::Shortcuts,
-        },
-    ));
+    commands.push(Command::new("Show key bindings", ShowKeyBindings));
     commands.push(Command::new("Quit espx", Quit));
     commands
 }

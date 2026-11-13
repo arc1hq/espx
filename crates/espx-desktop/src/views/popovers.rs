@@ -1,6 +1,5 @@
 use super::{
-    agents, dispatch, navigate, on_store, shortcut_rows, CheckToolchain, ConfirmErase,
-    ConnectClient, Page,
+    agents, dispatch, navigate, on_store, CheckToolchain, ConfirmErase, ConnectClient, Page,
 };
 use crate::live::{self, Setup};
 use crate::store::{BoardTask, Store};
@@ -8,8 +7,8 @@ use espx_core::audit::Outcome;
 use espx_core::doctor::Status;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Button, ButtonSize, ButtonStyle, Icon, IconName, IconSize, Indicator, KeyHint, Label,
-    LabelSize, Popover, Tag,
+    Button, ButtonSize, ButtonStyle, Icon, IconName, IconSize, Indicator, Label, LabelSize,
+    Popover, Tag,
 };
 use gpui::Entity;
 
@@ -219,15 +218,4 @@ pub fn agents(store: &Store, cx: &App) -> Popover {
                 .size(ButtonSize::Compact)
                 .on_click(navigate(Page::Agents)),
         )
-}
-
-pub fn shortcuts() -> Popover {
-    shortcut_rows().into_iter().fold(
-        Popover::new("Shortcuts").leading(
-            Icon::new(IconName::Keyboard)
-                .size(IconSize::Small)
-                .color(Color::Muted),
-        ),
-        |popover, (label, keys)| popover.row(label, KeyHint::new(keys).color(Color::Default)),
-    )
 }
