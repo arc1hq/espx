@@ -101,8 +101,7 @@ fn project_lifecycle_on_the_board() {
         project.display()
     );
 
-    let flashed = espx_ok(&["flash", "--json"], &project);
-    assert_writes_block_by_block(&stdout(&flashed));
+    espx_ok(&["flash", "--json"], &project);
     let output = monitor_until(&project, &port, HELLO);
     assert!(
         output.contains(HELLO),
@@ -131,7 +130,8 @@ fn project_lifecycle_on_the_board() {
     let info = espx_ok(&["info", "--port", &port], &project);
     assert!(stdout(&info).contains(&chip), "{}", stdout(&info));
 
-    espx_ok(&["flash", "--port", &port], &project);
+    let flashed = espx_ok(&["flash", "--port", &port, "--json"], &project);
+    assert_writes_block_by_block(&stdout(&flashed));
     let output = monitor_until(&project, &port, HELLO);
     assert!(
         output.contains(HELLO),
@@ -301,7 +301,6 @@ fn run_follows_the_board_through_the_flash(project: &Path, port: &str) {
     assert!(events
         .iter()
         .any(|e| e["event"] == "flashing" && e["percent"] == 100));
-    assert_writes_block_by_block(&stdout(&output));
     assert_eq!(events.last().unwrap()["event"], "matched");
 }
 
@@ -318,9 +317,13 @@ fn assert_writes_block_by_block(json_lines: &str) {
             .any(|(_, percent)| *percent > 0 && *percent < 100),
         "no progress inside a segment: {segments:?}"
     );
+    let finished = segments
+        .iter()
+        .filter(|(_, percent)| *percent == 100)
+        .count();
     assert!(
-        segments.iter().any(|(_, percent)| *percent == 100),
-        "no segment finished: {segments:?}"
+        finished >= 2,
+        "an erased board should get every segment: {segments:?}"
     );
 }
 

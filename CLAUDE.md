@@ -388,7 +388,9 @@ tests/
                    cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams;
                    flash-busy-c6.txt is espflash on a port another program held;
                    connect-nosync-debug.txt is espflash with the connection log on a port
-                   with no ESP behind it (the macOS Bluetooth port)
+                   with no ESP behind it (the macOS Bluetooth port);
+                   flash-c6-progress.txt is cargo espflash flash with the connection log
+                   on an erased C6 (three segments), each block's hex cut to four bytes
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```
@@ -809,13 +811,15 @@ done, total }`, one per segment (bootloader, partition table, app, as
 espflash draws one bar per segment): the begin is `done: 0`, a block's
 command means the blocks before it were answered, and the next command of
 any other kind means the last one was. Segments espflash skips because
-their MD5 matches send no begin and show nothing, as in espflash. Every
+their MD5 matches send no begin and show nothing, as in espflash, so
+flashing the image the board already holds shows no bar at all. Every
 debug record is hidden, including pretty-printed ones whose continuation
 lines carry no header (`Failed to reset, error Connection(` ... `),
 retrying`): a record whose brackets do not balance hides the indented or
 closing lines after it until they balance, and any other line ends it, so the miette error after it (`× Error while connecting to
 device`) still reaches the sink and `recover::connection_failed`
-(`tests/fixtures/connect-nosync-debug.txt`). A data command's line holds its
+(`tests/fixtures/connect-nosync-debug.txt`; a whole flash is
+`flash-c6-progress.txt`). A data command's line holds its
 block as hex, about 64 KB per 16 KB block, read and dropped by the hub.
 The CLI draws the bar (`output::flash_output`): on a terminal stderr each
 segment redraws one line, `0x10000   [=====>    ] 2/4`, ended when the

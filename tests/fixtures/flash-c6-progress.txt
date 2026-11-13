@@ -1,0 +1,69 @@
+[2026-11-13T17:14:36Z INFO ] 🚀 A new version of cargo-espflash is available: v4.7.0
+[2026-11-13T17:14:36Z INFO ] Serial port: '/dev/cu.usbmodem2101'
+[2026-11-13T17:14:36Z INFO ] Connecting...
+[2026-11-13T17:14:36Z DEBUG] Using UsbJtagSerial reset strategy
+[2026-11-13T17:14:36Z DEBUG] Writing command: Sync
+[2026-11-13T17:14:36Z DEBUG] Writing command: Sync
+[2026-11-13T17:14:36Z DEBUG] Writing command: GetSecurityInfo
+[2026-11-13T17:14:36Z DEBUG] Writing command: GetSecurityInfo
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 600b0850 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 600b0850 }
+[2026-11-13T17:14:36Z INFO ] Using flash stub
+[2026-11-13T17:14:36Z DEBUG] Writing command: MemBegin { size: e90, blocks: 01, block_size: 1800, offset: 40800000, supports_encryption: false }
+[2026-11-13T17:14:36Z DEBUG] Writing command: MemData { data: [41, 11, b7, f7], pad_to: 04, pad_byte: 00, sequence: 00 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: MemBegin { size: a0, blocks: 01, block_size: 1800, offset: 40852bb4, supports_encryption: false }
+[2026-11-13T17:14:36Z DEBUG] Writing command: MemData { data: [14, 00, 84, 40], pad_to: 04, pad_byte: 00, sequence: 00 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: MemEnd { no_entry: false, entry: 408006c2 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: GetSecurityInfo
+[2026-11-13T17:14:36Z DEBUG] Writing command: SpiAttachStub { spi_params: SpiAttachParams { clk: 00, q: 00, d: 00, hd: 00, cs: 00 } }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003018 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003020 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003018, value: 90000000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003020, value: 7000009f, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003028, value: 17, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003058, value: 00, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003000, value: 40000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003018 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003058 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003018, value: 80000000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003020, value: 70000000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: SpiSetParams { spi_params: SpiSetParams { fl_id: 00, total_size: 800000, block_size: 10000, sector_size: 1000, page_size: 100, status_mask: ffff } }
+[2026-11-13T17:14:36Z DEBUG] Writing command: SpiAttachStub { spi_params: SpiAttachParams { clk: 00, q: 00, d: 00, hd: 00, cs: 00 } }
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.07s
+[2026-11-13T17:14:36Z WARN ] Monitor options were provided, but `--monitor/-M` flag isn't set. These options will be ignored.
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 600b0844 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 600b0848 }
+Chip type:         esp32c6 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        8MB
+Features:          WiFi 6, BT 5
+MAC address:       58:8c:81:53:ad:2c
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003018 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003020 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003018, value: 90000000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003020, value: 7000009f, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003028, value: 17, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003058, value: 00, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003000, value: 40000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003018 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: ReadReg { address: 60003058 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003018, value: 80000000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: WriteReg { address: 60003020, value: 70000000, mask: None }
+[2026-11-13T17:14:36Z DEBUG] Writing command: SpiAttachStub { spi_params: SpiAttachParams { clk: 00, q: 00, d: 00, hd: 00, cs: 00 } }
+App/part. size:    95,776/8,323,072 bytes, 1.15%
+[2026-11-13T17:14:36Z DEBUG] Writing command: FlashMd5 { offset: 00, size: 5840 }
+[2026-11-13T17:14:36Z DEBUG] Writing command: FlashDeflBegin { size: 5840, blocks: 01, block_size: 4000, offset: 00, supports_encryption: false }
+[2026-11-13T17:14:36Z DEBUG] Writing command: FlashDeflData { data: [78, da, a5, 7b], pad_to: 00, pad_byte: ff, sequence: 00 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashMd5 { offset: 00, size: 5840 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashMd5 { offset: 8000, size: c00 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashDeflBegin { size: c00, blocks: 01, block_size: 4000, offset: 8000, supports_encryption: false }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashDeflData { data: [78, da, ed, cb], pad_to: 00, pad_byte: ff, sequence: 00 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashMd5 { offset: 8000, size: c00 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashMd5 { offset: 10000, size: 17620 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashDeflBegin { size: 17620, blocks: 02, block_size: 4000, offset: 10000, supports_encryption: false }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashDeflData { data: [78, da, ed, bd], pad_to: 00, pad_byte: ff, sequence: 00 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashDeflData { data: [ae, 99, 5d, 3a], pad_to: 00, pad_byte: ff, sequence: 01 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashMd5 { offset: 10000, size: 17620 }
+[2026-11-13T17:14:37Z DEBUG] Writing command: FlashDeflEnd { reboot: false }
+[2026-11-13T17:14:37Z DEBUG] Using HardReset reset strategy
+[2026-11-13T17:14:37Z INFO ] Flashing has completed!

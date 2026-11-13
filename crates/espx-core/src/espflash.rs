@@ -537,6 +537,41 @@ mod tests {
     }
 
     #[test]
+    fn a_flash_of_an_erased_c6_writes_each_segment_block_by_block() {
+        let text = include_str!("../../../tests/fixtures/flash-c6-progress.txt");
+        let mut progress = FlashProgress::default();
+        let mut shown = Vec::new();
+        let mut written = Vec::new();
+        for line in text.lines() {
+            match progress.line(line) {
+                None => shown.push(line),
+                Some(FlashLine::Size(bytes)) => assert_eq!(bytes, 95_776),
+                Some(FlashLine::Written(segment)) => {
+                    written.push((segment.offset, segment.done, segment.total));
+                }
+                Some(FlashLine::Debug) => {}
+            }
+        }
+        assert_eq!(
+            written,
+            [
+                (0x0, 0, 1),
+                (0x0, 1, 1),
+                (0x8000, 0, 1),
+                (0x8000, 1, 1),
+                (0x10000, 0, 2),
+                (0x10000, 1, 2),
+                (0x10000, 2, 2),
+            ]
+        );
+        assert!(!shown.iter().any(|line| line.contains("DEBUG")));
+        assert!(shown.iter().any(|line| line.starts_with("Chip type:")));
+        assert!(shown
+            .last()
+            .is_some_and(|line| line.ends_with("Flashing has completed!")));
+    }
+
+    #[test]
     fn a_silent_bootloader_keeps_its_error_and_hides_the_debug_records() {
         let mut progress = FlashProgress::default();
         let text = include_str!("../../../tests/fixtures/connect-nosync-debug.txt");
