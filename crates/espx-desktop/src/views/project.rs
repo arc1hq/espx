@@ -140,7 +140,6 @@ impl ProjectView {
             "Nothing matches this filter",
             cx,
         )
-        .into_any_element()
     }
 
     fn problems(session: Option<&RunSession>, cx: &App) -> AnyElement {

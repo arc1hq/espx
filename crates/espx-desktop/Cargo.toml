@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 espx-core = { workspace = true }
 gpui = { workspace = true }
+gpui_platform = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
 

@@ -4,7 +4,7 @@ use gpui::{
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, Style, Subscription, Task,
-    TextRun, UTF16Selection, UnderlineStyle,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle,
 };
 use std::ops::Range;
 use std::time::Duration;
@@ -394,7 +394,7 @@ impl TextInput {
         if self.disabled {
             return;
         }
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         self.selecting = true;
         let index = self.index_for_position(event.position);
         if event.modifiers.shift {
@@ -585,14 +585,6 @@ struct LinePaint {
     selection: Option<PaintQuad>,
 }
 
-impl IntoElement for TextLine {
-    type Element = TextLine;
-
-    fn into_element(self) -> TextLine {
-        self
-    }
-}
-
 impl Element for TextLine {
     type RequestLayoutState = ();
     type PrepaintState = LinePaint;
@@ -750,6 +742,8 @@ impl Element for TextLine {
         line.paint(
             point(bounds.left() - scroll, bounds.top()),
             window.line_height(),
+            TextAlign::Left,
+            None,
             window,
             cx,
         )

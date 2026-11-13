@@ -266,15 +266,15 @@ impl NewProjectDialog {
     fn cycle_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         for _ in 0..TAB_STOPS {
             if forward {
-                window.focus_next();
+                window.focus_next(cx);
             } else {
-                window.focus_prev();
+                window.focus_prev(cx);
             }
             if self.focus.contains_focused(window, cx) {
                 return;
             }
         }
-        self.name.focus_handle(cx).focus(window);
+        self.name.focus_handle(cx).focus(window, cx);
     }
 
     fn chip_select(&self, view: &WeakEntity<NewProjectDialog>, busy: bool) -> Select {

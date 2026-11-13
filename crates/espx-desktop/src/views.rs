@@ -243,7 +243,7 @@ impl Workspace {
             }),
         ];
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
         Workspace {
             focus,
             store,
@@ -322,7 +322,7 @@ impl Workspace {
                 workspace.close_command_palette(window, cx);
             },
         );
-        palette.focus_handle(cx).focus(window);
+        palette.focus_handle(cx).focus(window, cx);
         self.popover = None;
         self.command_palette = Some(PaletteLayer {
             palette,
@@ -333,14 +333,14 @@ impl Workspace {
 
     fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
         if self.command_palette.take().is_some() {
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
             cx.notify();
         }
     }
 
     fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
         if let Some(layer) = &self.new_project {
-            layer.dialog.focus_handle(cx).focus(window);
+            layer.dialog.focus_handle(cx).focus(window, cx);
             return;
         }
         self.close_command_palette(window, cx);
@@ -353,7 +353,7 @@ impl Workspace {
                 workspace.close_new_project(window, cx);
             },
         );
-        dialog.focus_handle(cx).focus(window);
+        dialog.focus_handle(cx).focus(window, cx);
         self.popover = None;
         self.dialog = None;
         self.new_project = Some(NewProjectLayer {
@@ -365,7 +365,7 @@ impl Workspace {
 
     fn close_new_project(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
         if self.new_project.take().is_some() {
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
             cx.notify();
         }
     }
@@ -454,6 +454,7 @@ impl Workspace {
         let current = |text: SharedString| {
             Label::new(text)
                 .weight(FontWeight::MEDIUM)
+                .truncate()
                 .into_any_element()
         };
         let parent = |text: &'static str| {
@@ -481,6 +482,7 @@ impl Workspace {
                     current(opened.project.name.clone().into()),
                     div()
                         .ml(px(4.))
+                        .flex_1()
                         .min_w_0()
                         .child(
                             Label::new(format!(

@@ -13,7 +13,7 @@ use espx_desktop::ui::{
     ButtonLike, ButtonSize, ButtonStyle, ContextMenu, Icon, IconButton, IconName, IconSize,
     Indicator, Label, LabelSize, MenuEntry,
 };
-use gpui::{anchored, deferred, point, ClipboardItem, Corner, Entity, Pixels};
+use gpui::{anchored, deferred, point, Anchor, ClipboardItem, Entity, Pixels};
 
 pub const HEIGHT: Pixels = px(28.);
 const ITEM_HEIGHT: Pixels = px(22.);
@@ -41,7 +41,13 @@ impl StatusBar {
     }
 }
 
-fn anchor(item: impl IntoElement, popover: Option<AnyElement>, corner: Corner) -> Div {
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
+
+fn anchor(item: impl IntoElement, popover: Option<AnyElement>, side: Side) -> Div {
     let lift = (HEIGHT - ITEM_HEIGHT) / 2. + POPOVER_GAP;
     div()
         .relative()
@@ -49,9 +55,9 @@ fn anchor(item: impl IntoElement, popover: Option<AnyElement>, corner: Corner) -
         .child(item)
         .when_some(popover, |slot, popover| {
             let edge = div().absolute().top_0();
-            let edge = match corner {
-                Corner::BottomLeft | Corner::TopLeft => edge.left_0(),
-                Corner::BottomRight | Corner::TopRight => edge.right_0(),
+            let (edge, corner) = match side {
+                Side::Left => (edge.left_0(), Anchor::BottomLeft),
+                Side::Right => (edge.right_0(), Anchor::BottomRight),
             };
             slot.child(
                 edge.child(
@@ -410,7 +416,7 @@ impl RenderOnce for StatusBar {
                 )
                 .entries(toolchain_menu(store)),
                 popover_for(PopoverKind::Toolchain),
-                Corner::BottomLeft,
+                Side::Left,
             ))
             .child(
                 item("problems")
@@ -435,7 +441,7 @@ impl RenderOnce for StatusBar {
                     )
                     .entries(board_menu(store)),
                     board_popover,
-                    Corner::BottomRight,
+                    Side::Right,
                 ))
                 .when(show_agent, |group| {
                     group.child(anchor(
@@ -446,7 +452,7 @@ impl RenderOnce for StatusBar {
                         )
                         .entries(agent_menu(store, cx)),
                         agent_popover,
-                        Corner::BottomRight,
+                        Side::Right,
                     ))
                 });
         h_flex()

@@ -9,8 +9,8 @@ use espx_desktop::ui::{
     Tag,
 };
 use gpui::{
-    list, AnyView, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement,
-    Subscription, WeakEntity,
+    list, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement, Subscription,
+    WeakEntity,
 };
 use std::collections::VecDeque;
 
@@ -384,7 +384,7 @@ impl OutputView {
         console: &Entity<Console>,
         placeholder: impl Into<SharedString>,
         cx: &mut Context<V>,
-    ) -> AnyView {
+    ) -> AnyElement {
         if let Some(view) = slot
             .as_ref()
             .filter(|view| view.read(cx).console == *console)
@@ -398,8 +398,9 @@ impl OutputView {
         OutputView::cached(view)
     }
 
-    fn cached(view: Entity<OutputView>) -> AnyView {
-        AnyView::from(view).cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+    fn cached(view: Entity<OutputView>) -> AnyElement {
+        view.cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+            .into_any_element()
     }
 
     fn rebuild(&mut self, cx: &App) {

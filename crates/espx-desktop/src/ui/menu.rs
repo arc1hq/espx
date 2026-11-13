@@ -1,6 +1,6 @@
 use super::{prelude::*, Icon, IconButton, IconName, IconSize, Label, LabelSize};
 use gpui::{
-    actions, anchored, deferred, point, relative, Action, AnyElement, Corner, Entity, FocusHandle,
+    actions, anchored, deferred, point, relative, Action, Anchor, AnyElement, Entity, FocusHandle,
     KeyBinding, MouseButton, Pixels, Point, WeakEntity,
 };
 use std::rc::Rc;
@@ -124,7 +124,7 @@ impl MenuState {
         self.open = true;
         self.pointer = None;
         self.highlighted = highlighted;
-        self.menu.focus(window);
+        self.menu.focus(window, cx);
         cx.notify();
     }
 
@@ -149,8 +149,8 @@ impl MenuState {
         }
         self.open = false;
         match self.restore.take() {
-            Some(previous) => previous.focus(window),
-            None => window.blur(),
+            Some(previous) => previous.focus(window, cx),
+            None => window.blur(cx),
         }
         cx.notify();
     }
@@ -338,7 +338,7 @@ pub(super) fn overlay(
     let menu = div().absolute().top(relative(1.)).right_0().child(
         deferred(
             anchored()
-                .anchor(Corner::TopRight)
+                .anchor(Anchor::TopRight)
                 .offset(point(px(0.), px(4.)))
                 .snap_to_window_with_margin(px(8.))
                 .child(surface(state, entries, cx)),

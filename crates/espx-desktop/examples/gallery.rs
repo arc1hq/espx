@@ -16,8 +16,8 @@ use espx_desktop::ui::{
 };
 use espx_desktop::{settings, theme, ui};
 use gpui::{
-    actions, point, size, Application, Bounds, Entity, Hsla, KeyBinding, Menu, MenuItem,
-    Subscription, TitlebarOptions, WindowBounds, WindowControlArea, WindowOptions,
+    actions, point, size, Bounds, Entity, Hsla, KeyBinding, Menu, MenuItem, Subscription,
+    TitlebarOptions, WindowBounds, WindowControlArea, WindowOptions,
 };
 use std::io::Write;
 
@@ -975,7 +975,7 @@ impl GalleryView {
 }
 
 fn main() {
-    Application::new()
+    gpui_platform::application()
         .with_assets(ui::Assets)
         .run(|cx: &mut App| {
             settings::init(cx);
@@ -992,14 +992,16 @@ fn main() {
             cx.set_menus(vec![
                 Menu {
                     name: "espx gallery".into(),
+                    disabled: false,
                     items: vec![MenuItem::action("Quit", Quit)],
                 },
                 Menu {
                     name: "View".into(),
+                    disabled: false,
                     items: vec![MenuItem::action("Toggle Dark Mode", ToggleTheme)],
                 },
             ]);
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }

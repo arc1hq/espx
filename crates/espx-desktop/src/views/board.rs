@@ -10,7 +10,7 @@ use espx_desktop::ui::{
     Indicator, InputEvent, InputField, KeyHint, Label, LabelSize, List, ListItem,
     Page as PageLayout, Section, StatusStrip, Tab, TabBar, Tag, TextInput,
 };
-use gpui::{actions, AnyView, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Task};
+use gpui::{actions, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Task};
 
 actions!(board, [CancelRename]);
 
@@ -134,7 +134,7 @@ impl BoardView {
                 }
             },
         );
-        input.focus_handle(cx).focus(window);
+        input.focus_handle(cx).focus(window, cx);
         self.rename = Some(Rename {
             input,
             error: None,
@@ -198,7 +198,7 @@ impl BoardView {
 
     fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<BoardView>) {
         self.rename = None;
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -451,7 +451,7 @@ impl BoardView {
     fn monitor_body(
         &self,
         monitor: Option<&BoardMonitor>,
-        output: Option<AnyView>,
+        output: Option<AnyElement>,
         cx: &App,
     ) -> AnyElement {
         let (Some(monitor), Some(output)) = (monitor, output) else {

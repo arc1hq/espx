@@ -264,7 +264,7 @@ impl PickerDelegate for CommandPaletteDelegate {
             return;
         };
         let action = command.action.boxed_clone();
-        self.previous_focus.focus(window);
+        self.previous_focus.focus(window, cx);
         cx.emit(DismissEvent);
         window.dispatch_action(action, cx);
     }

@@ -131,7 +131,7 @@ impl RenderOnce for Modal {
                 dialog.child(
                     v_flex()
                         .id("modal-body")
-                        .flex_shrink()
+                        .flex_shrink(1.)
                         .min_h_0()
                         .overflow_y_scroll()
                         .mt(Spacing::XLarge.px())

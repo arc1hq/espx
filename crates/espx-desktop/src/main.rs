@@ -13,8 +13,8 @@ mod views;
 
 use espx_desktop::{settings, theme, ui};
 use gpui::{
-    point, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
-    TitlebarOptions, WindowBounds, WindowOptions,
+    point, px, size, App, AppContext, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions,
+    WindowBounds, WindowOptions,
 };
 use std::io::Write;
 use views::{
@@ -53,6 +53,7 @@ fn view_menu() -> Menu {
     ];
     Menu {
         name: "View".into(),
+        disabled: false,
         items,
     }
 }
@@ -83,12 +84,13 @@ fn go_menu() -> Menu {
     ];
     Menu {
         name: "Go".into(),
+        disabled: false,
         items,
     }
 }
 
 fn main() {
-    Application::new()
+    gpui_platform::application()
         .with_assets(ui::Assets)
         .run(|cx: &mut App| {
             settings::init(cx);
@@ -122,6 +124,7 @@ fn main() {
             cx.set_menus(vec![
                 Menu {
                     name: "espx".into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action("Settings…", OpenSettings),
                         MenuItem::action("Key Bindings", ShowKeyBindings),
@@ -131,6 +134,7 @@ fn main() {
                 },
                 Menu {
                     name: "File".into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action("New Project…", NewProject),
                         MenuItem::action("Open Folder…", OpenFolder),
@@ -139,7 +143,7 @@ fn main() {
                 view_menu(),
                 go_menu(),
             ]);
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }

@@ -12,6 +12,7 @@ const DEPENDENCIES: &[&str] = &[
     "espx-core",
     "espx-mcp",
     "gpui",
+    "gpui_platform",
     "object",
     "regex-lite",
     "rmcp",
@@ -29,7 +30,7 @@ const ASYNC: &[&str] = &["tokio", "rmcp"];
 
 const ASYNC_CRATE: &str = "espx-mcp";
 
-const UI: &[&str] = &["gpui"];
+const UI: &[&str] = &["gpui", "gpui_platform"];
 
 const UI_CRATE: &str = "espx-desktop";
 
@@ -470,7 +471,7 @@ fn the_ui_toolkit_stays_in_the_desktop_crate() {
     let found = outside(UI_CRATE, UI);
     assert!(
         found.is_empty(),
-        "gpui belongs to crates/{UI_CRATE} only (CLAUDE.md, Layout). The core returns data and a UI renders it; move the behavior into espx-core instead:\n{}",
+        "gpui and gpui_platform belong to crates/{UI_CRATE} only (CLAUDE.md, Layout). The core returns data and a UI renders it; move the behavior into espx-core instead:\n{}",
         found.join("\n")
     );
 }

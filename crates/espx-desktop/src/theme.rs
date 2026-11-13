@@ -178,12 +178,14 @@ impl Theme {
                 offset: point(px(0.), px(12.)),
                 blur_radius: px(32.),
                 spread_radius: px(-12.),
+                inset: false,
             },
             BoxShadow {
                 color: gpui::hsla(0., 0., 0., strength / 3.),
                 offset: point(px(0.), px(2.)),
                 blur_radius: px(6.),
                 spread_radius: px(0.),
+                inset: false,
             },
         ]
     }

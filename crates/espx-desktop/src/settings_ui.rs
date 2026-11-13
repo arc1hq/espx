@@ -133,7 +133,7 @@ impl SettingsWindow {
                 theme::system_changed(window.appearance(), cx);
             }),
         ];
-        search.read(cx).focus_handle(cx).focus(window);
+        search.read(cx).focus_handle(cx).focus(window, cx);
         SettingsWindow {
             focus: cx.focus_handle(),
             navigation: cx.focus_handle().tab_stop(true),
@@ -216,7 +216,7 @@ impl SettingsWindow {
     }
 
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<SettingsWindow>) {
-        self.search.read(cx).focus_handle(cx).focus(window);
+        self.search.read(cx).focus_handle(cx).focus(window, cx);
     }
 
     fn next_category(&mut self, _: &NextCategory, _: &mut Window, cx: &mut Context<Self>) {
@@ -520,8 +520,8 @@ impl Render for SettingsWindow {
             .on_action(cx.listener(SettingsWindow::previous_category))
             .on_action(cx.listener(SettingsWindow::on_focus_search))
             .on_action(cx.listener(SettingsWindow::clear_search))
-            .on_action(|_: &FocusNext, window, _| window.focus_next())
-            .on_action(|_: &FocusPrevious, window, _| window.focus_prev())
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .size_full()
             .items_start()

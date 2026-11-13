@@ -203,9 +203,9 @@ crates/espx-desktop/
                    the theme), Spacing (the spacing scale), ClickHandler, the
                    Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
     ui/
-      label.rs     Label (LabelSize, ui or mono font), HighlightedLabel (matched characters in
-                   bold accent), TruncatedText (the one-line element both truncate with,
-                   see Gotchas), Headline (HeadlineSize), Tag, KeyHint (a binding as keys:
+      label.rs     Label (LabelSize, ui or mono font, truncate to one line with an ellipsis),
+                   HighlightedLabel (matched characters in bold accent), Headline
+                   (HeadlineSize), Tag, KeyHint (a binding as keys:
                    modifiers and special keys as icons, the rest in the UI font, uppercase;
                    from a keystroke source such as "cmd-r", a KeyBinding, or the keymap:
                    for_action_in a focus, or for_action, every binding)
@@ -1286,7 +1286,8 @@ lays out only the rows in view (plus 400 px of overdraw), keeps each
 measured height in its `ListState`, and keeps the scroll position on
 the same row when rows are spliced in at the end or out at the front.
 Heights are measured again when the timestamps setting or the rem size
-changes. `reuse` returns the view as a cached `AnyView`, so it renders
+changes. `reuse` returns the view cached (`Entity::cached`, as an
+`AnyElement`), so it renders
 only when its console, the settings or its own state notify it, never
 because the workspace re-rendered for the store's 1 s poll.
 `stream::pump` delivers each 50 ms batch as one `Console::extend`, and
@@ -1528,11 +1529,8 @@ margins and 18 px page titles at the default 1000×680 window. `ui::Page`
 owns the margins (`Page::MARGIN` left, right and top, `Page::BOTTOM` below)
 and every page uses it, so they are uniform; the column is left-aligned and
 at most `Page::MAX_WIDTH` (960 px) wide, laid out as a `flex_1` child of a
-flex row so its width is definite. Inside a column clamped by a max width
-a plain `div()` is `display: block`, and taffy sizes it from an earlier
-intrinsic pass: a row inside one keeps its content width, so its controls
-sit where its text ends or run past the edge. Containers that wrap rows
-(`List`, `SettingGroup`) are therefore `v_flex()`, never `div()`. Rows that
+flex row so its width is definite. Containers that stack rows (`List`,
+`SettingGroup`) are `v_flex()`, as Zed's `List` is. Rows that
 end in an action give it `ListItem::end_width(px(ListItem::ACTION_COLUMN))`
 so the actions of every list on a page share one column. The window
 cannot be made smaller than 720×480 (the settings window 620×400): below that
@@ -1547,9 +1545,12 @@ is `min_w_0`, and so is `ui::Page`; without it one long line widens the
 whole page past the window instead of truncating. A column of text that
 may wrap beside a control (`ListItem`, `SettingRow`, `Banner`, `Callout`,
 `SwitchField`, `ChecklistItem`) is `w_full().min_w_0()` with the control
-in a `flex_none` sibling, the way Zed's settings rows are built, never
-`flex_1()`: with a zero flex basis the text is wrapped against a width
-measured before the row is laid out, and its lines run under the control.
+in a `flex_none` sibling, the way Zed's settings rows are built. A
+truncated label (`Label::truncate`) is Zed's: its container is `min_w_0`,
+`overflow_x_hidden`, `whitespace_nowrap` and `text_ellipsis`, so flexbox
+shrinks it to the room there is and gpui ends the line with `…`. In the
+crumb bar the project's path is `flex_1` (a zero basis), so the project
+name keeps its width first and the path gets what is left.
 The Home guide keeps its descriptions short for the same reason
 (`Toolchain::missing_summary`: "Missing 2 RISC-V targets"); the full list
 is on the Toolchain page.
@@ -1664,6 +1665,19 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 
 ## Gotchas
 
+- gpui is Zed's own, from git, pinned to one commit of Zed's `main`
+  (`rev` in the root `Cargo.toml`); the crates.io release (0.2.2) mis-measured
+  text, so truncated labels painted lines shaped for another width (the
+  whole text clipped without an ellipsis, or only `…`) and wrapping rows
+  got the height of one line. The pinned commit, 58e29b6 (10 November 2026),
+  is the last before a series of renderer rewrites (shader, batching,
+  clipping and depth-buffer changes, #66806 to #66898); move the pin
+  deliberately, check both windows in both themes, and update this line.
+  Zed's gpui is two crates: `gpui` (elements, layout, text) and
+  `gpui_platform` (`gpui_platform::application()` creates the
+  `Application` for the current OS). Its platform features are opt-in, as
+  in Zed's own `crates/zed`: `font-kit` (without it macOS renders no text
+  at all), `wayland` and `x11`, and `runtime_shaders`.
 - gpui is built with `runtime_shaders`: its Metal shaders are compiled when
   the app starts instead of by its build script, which needs the `metal`
   compiler that only a full Xcode install has (the Command Line Tools lack
@@ -1680,22 +1694,6 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   crate: `serde_json::Map` keeps insertion order everywhere, and the schema
   lists properties in declaration order. It also makes `Map` larger, which
   is why `Reply.data` in `espx-mcp` is boxed (`clippy::result_large_err`).
-- gpui 0.2.2 (the newest on crates.io) keeps the lines of a text element's
-  most recent measure call, while taffy may answer the final size from its
-  own cache without calling the measure again; a label truncated by gpui
-  (`truncate()`, or `line_clamp` with `text_ellipsis`) can therefore paint
-  lines shaped for another width: the whole text clipped without an
-  ellipsis, or nothing but `…`. Zed's own gpui has the fix. `Label` and
-  `HighlightedLabel` therefore truncate through `ui::label`'s private
-  `TruncatedText` element: it reports no width for min-content and the full
-  text width otherwise, so flexbox shrinks it to the room there is, and
-  shapes and truncates the line in `prepaint`, against its final bounds.
-  Never call `truncate()` on a text container directly. Its container is
-  not `min_w_0`: as a direct child of a `v_flex` such a container was laid
-  out 0 px wide, and it needs no minimum because the element's own
-  min-content is zero. For the same measuring reason a `flex_wrap` row is
-  `w_full()`, or its height is computed for one line and the wrapped rows
-  spill into whatever follows.
 - Each scrolling page has its own scroll container id (`Workspace::scroll_id`):
   gpui keeps scroll offsets per element id, so one shared id made a page
   open at the previous page's offset.
@@ -1774,11 +1772,12 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   half second or so of output is lost: the chip prints while the host is
   still enumerating it, and esp-println drops USB output nobody drains.
 - No async, no tokio outside `crates/espx-mcp`, which adds `rmcp` and
-  `tokio` and nothing else. `crates/espx-desktop` adds `gpui` (from
-  crates.io), plus the workspace's `serde` and `toml` for its settings
-  file, and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
+  `tokio` and nothing else. `crates/espx-desktop` adds `gpui` and
+  `gpui_platform` (from Zed's repository, see above), plus the workspace's
+  `serde` and `toml` for its settings file, and nothing else. Dependencies stay minimal (`clap`, `colored`, `dirs`,
   `regex-lite`, `serde`, `serde_json`, `schemars`, `sha2`, `thiserror`,
-  `toml` for espx's own config files, `gpui` for the desktop app, and
+  `toml` for espx's own config files, `gpui` and `gpui_platform` for the
+  desktop app, and
   for the owned monitor `serialport` without default features so Linux needs
   no libudev, `defmt-decoder`, `addr2line` and `object`); prefer `std` or a
   hand-rolled parser over a new crate.
