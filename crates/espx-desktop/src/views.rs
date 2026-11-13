@@ -522,7 +522,7 @@ impl Workspace {
         let labelled = window.viewport_size().width >= SEARCH_LABEL_WIDTH;
         ButtonLike::new("search")
             .style(ButtonStyle::Outlined)
-            .size(ButtonSize::Compact)
+            .size(ButtonSize::Default)
             .child(
                 Icon::new(IconName::Search)
                     .size(IconSize::Small)
@@ -537,11 +537,10 @@ impl Workspace {
                     ),
                 )
             })
-            .children(KeyHint::for_action_in(
-                &ToggleCommandPalette,
-                &self.focus,
-                window,
-            ))
+            .children(
+                KeyHint::for_action_in(&ToggleCommandPalette, &self.focus, window)
+                    .map(|hint| hint.size(LabelSize::Small).color(Color::Placeholder)),
+            )
             .on_click(dispatch(ToggleCommandPalette))
             .into_any_element()
     }
