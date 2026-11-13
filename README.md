@@ -10,6 +10,8 @@ repository holds that core, the terminal tool and the start of the desktop
 app (`cargo run -p espx-desktop`: create a project from esp-generate's
 template on Cmd-N, bound to an attached board if you like, or open one, and Run builds, flashes and shows the board's
 output and problems, with Build, Flash and Clean beside it on their own;
+each project's crates, its matching esp-hal examples and the agent context
+to copy;
 open projects come back at the next launch; plus the
 toolchain, attached boards with reset, erase, an inline rename and a live
 serial monitor you can type into, AI agent clients connected or disconnected

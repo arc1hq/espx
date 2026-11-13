@@ -301,7 +301,8 @@ crates/espx-desktop/
                    (config::name_board), the Connections entity, agent policy edits
                    (set_agent, allow_agent, PolicyEdit per project folder), the needs of runs
                    and agents (needs, dismiss_need, cleared when the board is back or a flash
-                   succeeds); StoreEvent, BoardTask
+                   succeeds), gather, fetch_examples and agent_context (core reads on the
+                   background executor for the project's Details); StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Stop, the
                    Run split button with Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
@@ -352,8 +353,9 @@ crates/espx-desktop/
                    agent.log activity per client (the newest five each, Show more, an Allow
                    button on a denied call), all on one ListItem::ACTION_COLUMN grid;
                    connection_tag and connection_action
-      project.rs   ProjectView (an entity: tab, its OutputView): the status strip and the
-                   Output, Problems and Details tabs
+      project.rs   ProjectView (an entity: tab, its OutputView, the gathered context, the
+                   examples download and the context copy): the status strip and the
+                   Output, Problems and Details tabs (crates, esp-hal examples, agent context)
   examples/
     gallery.rs     the component gallery, Zed's storybook: GalleryView (every ui component
                    and theme colour, a live TextInput and chip Picker) in its own window;
@@ -1445,6 +1447,22 @@ because the workspace re-rendered for the store's 1 s poll.
 store and the workspace) only when their phase, problems or state
 changed (a run also when its first output arrives), not for every batch
 of lines.
+
+**Project details.** The Details tab shows what `espx deps`, `espx
+examples` and `espx context` print, read-only. Opening the tab calls
+`Store::gather`, `context::gather` on the background executor (each time
+the tab is chosen, so a build that wrote Cargo.lock shows up): the esp-rs
+crates from Cargo.lock (or Cargo.toml's requirements, said so, before the
+first build) and esp-hal's features as `Details` rows, and the examples:
+`context::Examples` lists them only when the exact release tag is already
+in `~/.espx/cache` (never fetched on render), as a `Disclosure` of rows that
+open the file with the system's editor (`cx.open_with_system`) or reveal
+it. When the tag is known but not cached, Download examples runs
+`Store::fetch_examples` (`examples::read`, which fetches the tag through
+`fetch::source_archive`) off the UI thread and gathers again; no Cargo.lock
+says to build first. Copy agent context is `Store::agent_context`:
+`context::markdown` of the gathered context with the attached boards, the
+exact text `espx context` prints, put on the clipboard.
 
 **The board page.** `BoardView` is an entity per board id, cached by the
 workspace like `ProjectView`; `Page::Board(None)` shows the first board and

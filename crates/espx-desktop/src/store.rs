@@ -4,10 +4,13 @@ use crate::monitor::{BoardMonitor, Watching};
 use crate::session::{Mode, Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
 use espx_core::board::BoardId;
+use espx_core::cargo::Project;
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
+use espx_core::context::{self, Context as ProjectContext};
 use espx_core::doctor;
 use espx_core::espflash;
 use espx_core::event::now_ms;
+use espx_core::examples;
 use espx_core::exec::Sink;
 use espx_core::hub::{self, Hub, Server};
 use espx_core::paths;
@@ -461,6 +464,24 @@ impl Store {
             let named = saved.await?;
             this.update(cx, |store, cx| store.named(&named, cx))?;
             Ok(named)
+        })
+    }
+
+    pub fn gather(dir: PathBuf, cx: &gpui::App) -> Task<Result<ProjectContext, Error>> {
+        cx.background_executor()
+            .spawn(async move { context::gather(&dir, None) })
+    }
+
+    pub fn fetch_examples(project: Project, cx: &gpui::App) -> Task<Result<(), Error>> {
+        cx.background_executor()
+            .spawn(async move { examples::read(&project, None).map(|_| ()) })
+    }
+
+    pub fn agent_context(dir: PathBuf, cx: &gpui::App) -> Task<Result<String, Error>> {
+        cx.background_executor().spawn(async move {
+            let mut gathered = context::gather(&dir, None)?;
+            gathered.attached = Some(context::attached());
+            Ok(context::markdown(&gathered))
         })
     }
 

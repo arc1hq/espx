@@ -3,12 +3,16 @@ use super::{dispatch, mode_action, navigate, on_store, BuildProject, Page, RunPr
 use crate::live::{uptime, Opened, ProjectId};
 use crate::session::{Mode, Phase, RunSession};
 use crate::store::Store;
+use espx_core::context::Context as ProjectContext;
+use espx_core::Error;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Banner, Button, ButtonSize, ButtonStyle, Details, EmptyState, Icon, IconName, IconSize,
-    Indicator, Label, LabelSize, Page as PageLayout, Section, StatusStrip, Tab, TabBar,
+    Banner, Button, ButtonSize, ButtonStyle, Details, Disclosure, EmptyState, Icon, IconButton,
+    IconName, IconSize, Indicator, Label, LabelSize, List, ListItem, Page as PageLayout, Section,
+    StatusStrip, Tab, TabBar,
 };
-use gpui::{Entity, Subscription};
+use gpui::{ClipboardItem, Entity, Subscription, Task};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProjectTab {
@@ -17,11 +21,36 @@ enum ProjectTab {
     Details,
 }
 
+enum Facts {
+    Loading,
+    Ready(Box<ProjectContext>),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Fetch {
+    Idle,
+    Fetching,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Copy {
+    Idle,
+    Copying,
+    Copied,
+    Failed(String),
+}
+
 pub struct ProjectView {
     store: Entity<Store>,
     id: ProjectId,
     tab: ProjectTab,
     output: Option<Entity<OutputView>>,
+    facts: Option<Facts>,
+    fetch: Fetch,
+    copy: Copy,
+    work: Vec<Task<gpui::Result<()>>>,
     _store_changes: Subscription,
 }
 
@@ -33,13 +62,98 @@ impl ProjectView {
             id,
             tab: ProjectTab::Output,
             output: None,
+            facts: None,
+            fetch: Fetch::Idle,
+            copy: Copy::Idle,
+            work: Vec::new(),
             _store_changes: changes,
         }
     }
 
     fn select(&mut self, tab: ProjectTab, cx: &mut Context<ProjectView>) {
         self.tab = tab;
+        if tab == ProjectTab::Details {
+            self.gather(cx);
+        }
         cx.notify();
+    }
+
+    fn dir(&self, cx: &App) -> Option<PathBuf> {
+        self.store
+            .read(cx)
+            .project(self.id)
+            .map(|opened| opened.project.dir.clone())
+    }
+
+    fn gather(&mut self, cx: &mut Context<ProjectView>) {
+        let Some(dir) = self.dir(cx) else {
+            return;
+        };
+        if self.facts.is_none() {
+            self.facts = Some(Facts::Loading);
+        }
+        let gathered = Store::gather(dir, cx);
+        self.work.retain(|task| !task.is_ready());
+        self.work.push(cx.spawn(async move |view, cx| {
+            let result = gathered.await;
+            view.update(cx, |view, cx| {
+                view.facts = Some(match result {
+                    Ok(context) => Facts::Ready(Box::new(context)),
+                    Err(error) => Facts::Failed(error.to_string()),
+                });
+                cx.notify();
+            })
+        }));
+    }
+
+    fn fetch_examples(&mut self, cx: &mut Context<ProjectView>) {
+        let Some(project) = self
+            .store
+            .read(cx)
+            .project(self.id)
+            .map(|opened| opened.project.clone())
+        else {
+            return;
+        };
+        if self.fetch == Fetch::Fetching {
+            return;
+        }
+        self.fetch = Fetch::Fetching;
+        cx.notify();
+        let fetched = Store::fetch_examples(project, cx);
+        self.work.push(cx.spawn(async move |view, cx| {
+            let result = fetched.await;
+            view.update(cx, |view, cx| {
+                view.fetch = match result {
+                    Ok(()) => Fetch::Idle,
+                    Err(error) => Fetch::Failed(error.to_string()),
+                };
+                view.gather(cx);
+                cx.notify();
+            })
+        }));
+    }
+
+    fn copy_context(&mut self, cx: &mut Context<ProjectView>) {
+        let Some(dir) = self.dir(cx) else {
+            return;
+        };
+        self.copy = Copy::Copying;
+        cx.notify();
+        let markdown = Store::agent_context(dir, cx);
+        self.work.push(cx.spawn(async move |view, cx| {
+            let result: Result<String, Error> = markdown.await;
+            view.update(cx, |view, cx| {
+                view.copy = match result {
+                    Ok(text) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        Copy::Copied
+                    }
+                    Err(error) => Copy::Failed(error.to_string()),
+                };
+                cx.notify();
+            })
+        }));
     }
 
     fn status(opened: &Opened, session: Option<&RunSession>, store: &Store) -> StatusStrip {
@@ -194,7 +308,7 @@ impl ProjectView {
             .into_any_element()
     }
 
-    fn details(&self, opened: &Opened, store: &Store) -> AnyElement {
+    fn details(&self, opened: &Opened, store: &Store, facts: Vec<AnyElement>) -> AnyElement {
         let project = &opened.project;
         let dir = project.dir.clone();
         let id = self.id;
@@ -224,6 +338,7 @@ impl ProjectView {
                     .when_some(opened.config.as_ref().err().cloned(), |page, error| {
                         page.child(Banner::new(Severity::Error, error))
                     })
+                    .children(facts)
                     .child(Section::new("Actions"))
                     .child(
                         h_flex()
@@ -249,8 +364,172 @@ impl ProjectView {
     }
 }
 
+impl ProjectView {
+    fn context(&self) -> Option<&ProjectContext> {
+        match &self.facts {
+            Some(Facts::Ready(context)) => Some(context),
+            Some(Facts::Loading | Facts::Failed(_)) | None => None,
+        }
+    }
+
+    fn crates(&self) -> Vec<AnyElement> {
+        let context = match &self.facts {
+            None | Some(Facts::Loading) => {
+                return vec![Section::new("Crates")
+                    .description("Reading Cargo.lock…")
+                    .into_any_element()]
+            }
+            Some(Facts::Failed(error)) => {
+                return vec![
+                    Section::new("Crates").into_any_element(),
+                    Banner::new(Severity::Error, error.clone()).into_any_element(),
+                ]
+            }
+            Some(Facts::Ready(context)) => context,
+        };
+        let description = if context.locked {
+            "The esp-rs crates Cargo.lock resolved, as espx deps lists them."
+        } else {
+            "Not built yet, so these are the requirements in Cargo.toml; a build pins exact versions."
+        };
+        let details = context
+            .crates
+            .iter()
+            .fold(Details::new(), |details, dependency| {
+                details.row(dependency.name.clone(), dependency.version.clone())
+            });
+        let details = if context.hal_features.is_empty() {
+            details
+        } else {
+            details.row("esp-hal features", context.hal_features.join(", "))
+        };
+        vec![
+            Section::new("Crates")
+                .description(description)
+                .into_any_element(),
+            details.into_any_element(),
+        ]
+    }
+
+    fn examples(&self, cx: &mut Context<ProjectView>) -> Vec<AnyElement> {
+        let Some(context) = self.context() else {
+            return Vec::new();
+        };
+        let examples = &context.examples;
+        let Some(tag) = examples.tag.clone() else {
+            return vec![
+                Section::new("esp-hal examples")
+                    .description("Examples match the exact esp-hal version in Cargo.lock. Build the project once to pin it.")
+                    .into_any_element(),
+            ];
+        };
+        let chip = context.chip.map_or("this chip", |chip| chip.name);
+        let mut elements = Vec::new();
+        if let (Some(files), Some(cache)) = (&examples.files, &examples.cache) {
+            elements.push(
+                    Section::new("esp-hal examples")
+                        .description(format!(
+                            "{} examples from {tag} that build for {chip}, as espx examples lists them. Click one to open it.",
+                            files.len()
+                        ))
+                        .into_any_element(),
+                );
+            elements.push(
+                Disclosure::new(
+                    "examples-list",
+                    format!("Show the {} examples", files.len()),
+                )
+                .child(example_list(files, cache))
+                .into_any_element(),
+            );
+        } else {
+            let fetching = self.fetch == Fetch::Fetching;
+            elements.push(
+                    Section::new("esp-hal examples")
+                        .description(format!(
+                            "The {tag} examples are not downloaded yet. espx fetches that release's source from GitHub once and keeps it in its cache."
+                        ))
+                        .end_slot(
+                            Button::new(
+                                "fetch-examples",
+                                if fetching { "Downloading…" } else { "Download examples" },
+                            )
+                            .icon(IconName::ArrowDown)
+                            .size(ButtonSize::Compact)
+                            .disabled(fetching)
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                                view.fetch_examples(cx);
+                            })),
+                        )
+                        .into_any_element(),
+                );
+        }
+        if let Fetch::Failed(error) = &self.fetch {
+            elements.push(Banner::new(Severity::Error, error.clone()).into_any_element());
+        }
+        elements
+    }
+
+    fn agent_context(&self, cx: &mut Context<ProjectView>) -> AnyElement {
+        let label = match &self.copy {
+            Copy::Idle | Copy::Failed(_) => "Copy agent context",
+            Copy::Copying => "Copying…",
+            Copy::Copied => "Copied",
+        };
+        v_flex()
+            .child(
+                Section::new("Agent context")
+                    .description("What espx context prints: the chip, board, crates, examples and attached boards as markdown, for an agent that has no MCP connection.")
+                    .end_slot(
+                        Button::new("copy-context", label)
+                            .icon(if self.copy == Copy::Copied {
+                                IconName::Check
+                            } else {
+                                IconName::Sparkle
+                            })
+                            .size(ButtonSize::Compact)
+                            .disabled(self.copy == Copy::Copying)
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                                view.copy_context(cx);
+                            })),
+                    ),
+            )
+            .when_some(
+                match &self.copy {
+                    Copy::Failed(error) => Some(error.clone()),
+                    Copy::Idle | Copy::Copying | Copy::Copied => None,
+                },
+                |column, error| column.child(Banner::new(Severity::Error, error)),
+            )
+            .into_any_element()
+    }
+}
+
+fn example_list(files: &[String], cache: &Path) -> List {
+    files
+        .iter()
+        .enumerate()
+        .fold(List::new(), |list, (index, file)| {
+            let path = cache.join(file);
+            let reveal = path.clone();
+            let title = file.strip_prefix("examples/").unwrap_or(file).to_string();
+            list.child(
+                ListItem::new(("example", index), title)
+                    .single_line()
+                    .end_slot(
+                        IconButton::new(("reveal-example", index), IconName::FolderOpen)
+                            .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                    )
+                    .on_click(move |_, _, cx| cx.open_with_system(&path)),
+            )
+        })
+}
+
 impl Render for ProjectView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tab == ProjectTab::Details && self.facts.is_none() {
+            self.gather(cx);
+        }
         let store_handle = self.store.clone();
         let store = store_handle.read(cx);
         let Some(opened) = store.project(self.id) else {
@@ -270,9 +549,12 @@ impl Render for ProjectView {
                 ProjectView::problems(session, cx)
             }
             ProjectTab::Details => {
+                let mut facts = self.crates();
+                facts.extend(self.examples(cx));
+                facts.push(self.agent_context(cx));
                 let store = store_handle.read(cx);
                 match store.project(self.id) {
-                    Some(opened) => self.details(opened, store),
+                    Some(opened) => self.details(opened, store, facts),
                     None => div().into_any_element(),
                 }
             }
