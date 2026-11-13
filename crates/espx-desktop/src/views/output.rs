@@ -61,7 +61,7 @@ fn visible(entry: &Entry, filter: LevelFilter) -> bool {
         },
         Entry::Note { note, .. } => filter.admits(match note {
             Note::Failure => Some(Level::Error),
-            Note::Build | Note::Flash | Note::Sent | Note::Stop => None,
+            Note::Build | Note::Clean | Note::Flash | Note::Sent | Note::Stop => None,
         }),
     }
 }
@@ -244,6 +244,7 @@ fn entry(entry: &Entry, stamps: Option<&Stamps>, cx: &App) -> Option<AnyElement>
         } => {
             let tag = match note {
                 Note::Build => Tag::neutral("build"),
+                Note::Clean => Tag::neutral("clean"),
                 Note::Flash => Tag::neutral("flash"),
                 Note::Sent => Tag::new("sent", Severity::Info),
                 Note::Stop => Tag::neutral("stopped"),

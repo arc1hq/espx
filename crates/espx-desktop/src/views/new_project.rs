@@ -328,8 +328,13 @@ impl NewProjectDialog {
 
     fn bind_select(&self, view: &WeakEntity<NewProjectDialog>, busy: bool, cx: &App) -> Select {
         let boards = &self.store.read(cx).live.boards;
-        let label =
-            |board: &crate::live::Board| format!("{} · {}", board.label(), board.short_path());
+        let label = |board: &crate::live::Board| {
+            if board.name.is_some() || board.model.is_some() {
+                format!("{} · {}", board.label(), board.short_path())
+            } else {
+                board.label()
+            }
+        };
         let current = self.bind.as_deref().map_or_else(
             || "Don't bind".to_string(),
             |id| {

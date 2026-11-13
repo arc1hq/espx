@@ -455,7 +455,7 @@ fn clean(
             cancel,
         ),
     )?;
-    note(updates, Note::Build, "Cleaned", removed);
+    note(updates, Note::Clean, "Cleaned", removed);
     Ok("Build artifacts removed".to_string())
 }
 

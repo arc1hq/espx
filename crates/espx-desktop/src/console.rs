@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Note {
     Build,
+    Clean,
     Flash,
     Sent,
     Stop,
