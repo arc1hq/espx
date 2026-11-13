@@ -5,8 +5,8 @@ use crate::views::{
 use espx_core::paths;
 use espx_core::update;
 use espx_desktop::settings::{
-    self, Settings, SettingsStore, SidebarPosition, ThemeMode, ToastDuration, UiFontSize,
-    DEFAULT_SIDEBAR_WIDTH,
+    self, ProjectsView, Settings, SettingsStore, SidebarPosition, ThemeMode, ToastDuration,
+    UiFontSize, DEFAULT_SIDEBAR_WIDTH,
 };
 use gpui::{Action, App, SharedString, Window};
 use std::path::PathBuf;
@@ -196,6 +196,14 @@ fn sidebar_label(position: SidebarPosition) -> String {
     .to_string()
 }
 
+fn projects_view_label(view: ProjectsView) -> String {
+    match view {
+        ProjectsView::List => "List",
+        ProjectsView::Grid => "Grid",
+    }
+    .to_string()
+}
+
 fn reset_sidebar_width(_: &mut Window, cx: &mut App) {
     settings::update(cx, |settings| {
         settings.layout.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
@@ -316,6 +324,17 @@ fn layout() -> Vec<SettingItem> {
             switch(
                 |settings| settings.layout.get_started,
                 |settings, on| settings.layout.get_started = on,
+            ),
+        ),
+        item(
+            Category::Layout,
+            "Projects on Home",
+            "Show open projects as a list or as cards.",
+            presets(
+                |settings| settings.layout.projects_view,
+                |settings, view| settings.layout.projects_view = view,
+                &[ProjectsView::List, ProjectsView::Grid],
+                projects_view_label,
             ),
         ),
         item(

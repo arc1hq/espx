@@ -1,4 +1,5 @@
 use crate::creation::{self, Creation, CreationEvent, Phase, ProjectRequest, Step, TEMPLATE};
+use crate::live;
 use crate::store::Store;
 use espx_core::boards::{Board, BOARDS};
 use espx_core::chips::{self, Arch, Chip, CHIPS};
@@ -26,14 +27,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", FocusNext, Some(CONTEXT)),
         KeyBinding::new("shift-tab", FocusPrevious, Some(CONTEXT)),
     ]);
-}
-
-fn abbreviate(path: &Path) -> String {
-    match paths::user_home().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 fn expand(text: &str, home: Option<&Path>) -> Result<PathBuf, String> {
@@ -94,7 +87,7 @@ impl NewProjectDialog {
                     .boards
                     .iter()
                     .find_map(crate::live::Board::catalog),
-                abbreviate(&store.default_location()),
+                live::abbreviate(&store.default_location()),
             )
         };
         let chip = board
@@ -249,7 +242,7 @@ impl NewProjectDialog {
             this.update(cx, |dialog, cx| {
                 dialog
                     .location
-                    .update(cx, |input, cx| input.set_text(abbreviate(&dir), cx));
+                    .update(cx, |input, cx| input.set_text(live::abbreviate(&dir), cx));
             })
         }));
     }

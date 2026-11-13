@@ -40,7 +40,9 @@ pub struct ListItem {
     title: SharedString,
     description: Option<SharedString>,
     description_color: Color,
+    single_line: bool,
     title_suffix: Option<AnyElement>,
+    start_slot: Option<AnyElement>,
     end_slot: Option<AnyElement>,
     end_width: Option<Pixels>,
     below: Option<AnyElement>,
@@ -56,7 +58,9 @@ impl ListItem {
             title: title.into(),
             description: None,
             description_color: Color::Placeholder,
+            single_line: false,
             title_suffix: None,
+            start_slot: None,
             end_slot: None,
             end_width: None,
             below: None,
@@ -77,8 +81,20 @@ impl ListItem {
     }
 
     #[must_use]
+    pub fn single_line(mut self) -> ListItem {
+        self.single_line = true;
+        self
+    }
+
+    #[must_use]
     pub fn title_suffix(mut self, suffix: impl IntoElement) -> ListItem {
         self.title_suffix = Some(suffix.into_any_element());
+        self
+    }
+
+    #[must_use]
+    pub fn start_slot(mut self, start: impl IntoElement) -> ListItem {
+        self.start_slot = Some(start.into_any_element());
         self
     }
 
@@ -115,28 +131,44 @@ impl RenderOnce for ListItem {
             .id(self.id)
             .min_h(px(42.))
             .px(Spacing::Large.px())
-            .py(Spacing::Medium.px())
-            .gap(Spacing::Large.px())
+            .py(if self.single_line {
+                Spacing::Small.px()
+            } else {
+                Spacing::Medium.px()
+            })
+            .gap(if self.single_line {
+                Spacing::Medium.px()
+            } else {
+                Spacing::Large.px()
+            })
             .when_some(self.on_click, |item, handler| {
                 item.cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
+            .children(self.start_slot.map(|start| div().flex_none().child(start)))
             .child(
                 v_flex()
                     .w_full()
                     .min_w_0()
                     .child(
                         h_flex()
+                            .when(self.single_line, |row| {
+                                row.w_full().min_w_0().overflow_hidden()
+                            })
                             .gap(px(8.))
                             .child(Label::new(self.title).weight(FontWeight::MEDIUM))
-                            .children(self.title_suffix),
+                            .children(
+                                self.title_suffix
+                                    .map(|suffix| div().flex_none().child(suffix)),
+                            ),
                     )
                     .when_some(self.description, |column, description| {
                         column.child(
                             Label::new(description)
                                 .size(LabelSize::Small)
-                                .color(self.description_color),
+                                .color(self.description_color)
+                                .when(self.single_line, Label::truncate),
                         )
                     })
                     .children(

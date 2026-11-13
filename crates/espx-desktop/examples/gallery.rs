@@ -942,17 +942,21 @@ impl GalleryView {
             .child(
                 row()
                     .child(
-                        Card::new("card")
-                            .on_click(|_, _, _| {})
-                            .child(Label::new("blinky").weight(FontWeight::MEDIUM))
-                            .child(Label::new("~/code/blinky").mono().size(LabelSize::XSmall).color(Color::Placeholder)),
+                        div().w(px(196.)).child(
+                            Card::new("card")
+                                .on_click(|_, _, _| {})
+                                .child(Label::new("blinky").weight(FontWeight::MEDIUM))
+                                .child(Label::new("~/code/blinky").mono().size(LabelSize::XSmall).color(Color::Placeholder)),
+                        ),
                     )
                     .child(
-                        Card::new("card-dashed")
-                            .dashed()
-                            .on_click(|_, _, _| {})
-                            .child(Icon::new(IconName::Plus).color(Color::Placeholder))
-                            .child(Label::new("Dashed card").color(Color::Placeholder)),
+                        div().w(px(196.)).child(
+                            Card::new("card-dashed")
+                                .dashed()
+                                .on_click(|_, _, _| {})
+                                .child(Icon::new(IconName::Plus).color(Color::Placeholder))
+                                .child(Label::new("Dashed card").color(Color::Placeholder)),
+                        ),
                     ),
             )
             .child(Section::new("Status and progress"))

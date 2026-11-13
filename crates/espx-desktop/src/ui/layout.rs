@@ -137,7 +137,8 @@ impl RenderOnce for Card {
         let hover = colors.border_strong;
         v_flex()
             .id(self.id)
-            .w(px(196.))
+            .w_full()
+            .min_w_0()
             .min_h(px(64.))
             .gap(px(2.))
             .px(Spacing::Large.px())

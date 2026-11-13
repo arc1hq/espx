@@ -503,12 +503,15 @@ impl OutputView {
             ("Errors", LevelFilter::Errors),
         ]
         .into_iter()
-        .fold(SegmentedControl::new("level"), |control, (label, value)| {
-            let view = view.clone();
-            control.option(label, self.filter == value, move |_, _, cx| {
-                view.update(cx, |view, cx| view.set_filter(value, cx)).ok();
-            })
-        });
+        .fold(
+            SegmentedControl::new("level").size(ButtonSize::Compact),
+            |control, (label, value)| {
+                let view = view.clone();
+                control.option(label, self.filter == value, move |_, _, cx| {
+                    view.update(cx, |view, cx| view.set_filter(value, cx)).ok();
+                })
+            },
+        );
         let console = self.console.clone();
         h_flex()
             .flex_none()

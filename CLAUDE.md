@@ -175,7 +175,7 @@ crates/espx-desktop/
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
     settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
-                   UiFontSize, SidebarPosition, ToastDuration), parse (unknown keys and
+                   UiFontSize, SidebarPosition, ProjectsView, ToastDuration), parse (unknown keys and
                    invalid values become Problems, never errors), text (writes the file back,
                    keeping keys it does not know), the SettingsStore global, ActiveSettings
                    (`cx.settings()`), init and update; ~/.espx/desktop.toml
@@ -228,12 +228,13 @@ crates/espx-desktop/
                    (anchored under the trigger, arrow keys, Enter, Escape), optionally full width
       form.rs      FormField: a label (optionally marked Optional), the control, then an
                    inline error or a muted description
-      list.rs      List, ListItem (description, title suffix, end slot, content below; end_width
+      list.rs      List, ListItem (start slot, description, title suffix, end slot, content
+                   below, single_line for a compact row with a truncated description; end_width
                    and ACTION_COLUMN, the fixed right-hand action column), Disclosure (a chevron
                    and label that show their children, open state per element id), Details,
                    SettingGroup and SettingRow (title, muted description, control slot)
       layout.rs    Page (the page margins, MARGIN and BOTTOM, around a left-aligned column
-                   of at most MAX_WIDTH), Section, Card, Banner, Callout (a bordered note
+                   of at most MAX_WIDTH), Section, Card (fills its container: a grid cell or a sized wrapper), Banner, Callout (a bordered note
                    with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
                    StatusStrip
       overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
@@ -303,9 +304,12 @@ crates/espx-desktop/
                    per console and returns it as a cached view), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
-                   project, agent), the project cards (last run state, a menu
-                   to reveal or close the project) and the New project and Open folder cards
-                   (with no project open, larger cards with a description and key hint), and
+                   project, agent), the open projects as a list (one line each: name, chip
+                   tag, path, run state or binding, a menu to reveal or close it) or a grid of
+                   cards (`layout.projects_view`, a List/Grid toggle in the section header
+                   beside Open folder and New project; the grid's columns follow the window
+                   width), with no project open the New project and Open folder cards (a
+                   description and key hint), and
                    when the guide is hidden a Setup list (toolchain, board, agents, each with
                    its action)
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
@@ -1347,6 +1351,7 @@ output and shows timestamps per `output`; the store's poll lists ports with
 `board::ports(boards.all_ports)` and skips the plug/unplug diff on the poll
 where that flag changed; the toasts check `notifications`;
 `ConfirmErase` erases at once when `boards.confirm_erase` is off;
+Home's Projects section reads `layout.projects_view` (its toggle writes it);
 `layout.reopen_projects` decides whether `Store::new` reopens the recent
 projects;
 `toolchain.check_at_launch` decides whether `Store::new` runs the doctor

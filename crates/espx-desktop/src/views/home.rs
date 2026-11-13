@@ -2,12 +2,12 @@ use super::{dispatch, navigate, on_store, NewProject, OpenFolder, Page};
 use crate::live::{self, Opened, Setup, Toolchain};
 use crate::session::{Phase, RunSession};
 use crate::store::Store;
-use espx_desktop::settings;
+use espx_desktop::settings::{self, ProjectsView};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Card, Checklist, ChecklistItem, DropdownMenu,
     Headline, Icon, IconName, IconSize, Indicator, KeyHint, Label, LabelSize, List, ListItem,
-    MenuEntry, Page as PageLayout, Section, StepState,
+    MenuEntry, Page as PageLayout, Section, SegmentedControl, StepState, Tag,
 };
 use gpui::{Action, Entity};
 
@@ -194,8 +194,10 @@ fn project_menu(opened: &Opened, handle: &Entity<Store>) -> DropdownMenu {
         )
 }
 
-fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App) -> Card {
-    let bound = opened.bound().map_or_else(
+const CARD_WIDTH: f32 = 264.;
+
+fn bound_text(opened: &Opened, store: &Store) -> String {
+    opened.bound().map_or_else(
         || "No board bound".to_string(),
         |id| {
             store.live.board(id).map_or_else(
@@ -203,7 +205,64 @@ fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App
                 |board| format!("Bound to {}", board.label()),
             )
         },
+    )
+}
+
+fn state_line(glyph: AnyElement, text: String) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap(Spacing::Small.px())
+        .child(glyph)
+        .child(
+            Label::new(text)
+                .size(LabelSize::XSmall)
+                .color(Color::Muted)
+                .truncate(),
+        )
+}
+
+fn folder_icon(cx: &App) -> Div {
+    h_flex()
+        .size(px(28.))
+        .justify_center()
+        .rounded(px(6.))
+        .bg(cx.theme().colors().element_background)
+        .child(
+            Icon::new(IconName::Folder)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+}
+
+fn project_row(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App) -> ListItem {
+    let (glyph, text) = store.session(opened.id).map_or_else(
+        || {
+            (
+                Indicator::idle().into_any_element(),
+                bound_text(opened, store),
+            )
+        },
+        |session| run_state(session.read(cx), store.now),
     );
+    ListItem::new(("project-row", opened.id.0), opened.project.name.clone())
+        .start_slot(folder_icon(cx))
+        .single_line()
+        .title_suffix(Tag::neutral(opened.chip()))
+        .description(live::abbreviate(&opened.project.dir))
+        .end_width(px(ListItem::ACTION_COLUMN))
+        .end_slot(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .justify_end()
+                .gap(Spacing::Small.px())
+                .child(state_line(glyph, text))
+                .child(project_menu(opened, handle)),
+        )
+        .on_click(navigate(Page::Project(opened.id)))
+}
+
+fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App) -> Card {
     let state = store
         .session(opened.id)
         .map(|session| run_state(session.read(cx), store.now));
@@ -211,44 +270,32 @@ fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App
         .on_click(navigate(Page::Project(opened.id)))
         .child(
             h_flex()
-                .gap(Spacing::Small.px())
-                .child(
-                    Label::new(opened.project.name.clone())
-                        .weight(FontWeight::MEDIUM)
-                        .grow()
-                        .truncate(),
-                )
+                .gap(Spacing::Medium.px())
+                .mb(Spacing::Medium.px())
+                .child(folder_icon(cx))
+                .child(div().flex_1())
                 .child(project_menu(opened, handle)),
         )
         .child(
-            Label::new(opened.project.dir.display().to_string())
+            Label::new(opened.project.name.clone())
+                .weight(FontWeight::MEDIUM)
+                .truncate(),
+        )
+        .child(
+            Label::new(format!("{} · {}", opened.chip(), bound_text(opened, store)))
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .truncate(),
+        )
+        .child(
+            Label::new(live::abbreviate(&opened.project.dir))
                 .mono()
                 .size(LabelSize::XSmall)
                 .color(Color::Placeholder)
                 .truncate(),
         )
-        .child(
-            div().mt(Spacing::Small.px()).child(
-                Label::new(format!("{} · {bound}", opened.chip()))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
-            ),
-        )
         .when_some(state, |card, (glyph, text)| {
-            card.child(
-                h_flex()
-                    .mt(Spacing::XSmall.px())
-                    .gap(Spacing::Small.px())
-                    .child(glyph)
-                    .child(
-                        Label::new(text)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .grow()
-                            .truncate(),
-                    ),
-            )
+            card.child(div().mt(Spacing::Small.px()).child(state_line(glyph, text)))
         })
 }
 
@@ -286,51 +333,120 @@ fn start_card<A: Action + Clone>(
         )
 }
 
-fn project_cards(store: &Store, handle: &Entity<Store>, cx: &App) -> Vec<AnyElement> {
+fn start_cards(cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_start()
+        .gap(Spacing::Medium.px())
+        .child(div().w(px(CARD_WIDTH)).child(start_card(
+            "new-card",
+            IconName::Plus,
+            "New project",
+            "Start from esp-generate's template for your chip.",
+            NewProject,
+            cx,
+        )))
+        .child(div().w(px(CARD_WIDTH)).child(start_card(
+            "open-card",
+            IconName::Folder,
+            "Open folder",
+            "Open a project you have, any folder with a Cargo.toml.",
+            OpenFolder,
+            cx,
+        )))
+}
+
+fn view_toggle(view: ProjectsView) -> SegmentedControl {
+    let choose = |view: ProjectsView| {
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            settings::update(cx, |settings| settings.layout.projects_view = view);
+        }
+    };
+    SegmentedControl::new("projects-view")
+        .option(
+            "List",
+            view == ProjectsView::List,
+            choose(ProjectsView::List),
+        )
+        .option(
+            "Grid",
+            view == ProjectsView::Grid,
+            choose(ProjectsView::Grid),
+        )
+}
+
+fn projects_header(store: &Store, view: ProjectsView) -> Section {
     if store.projects.is_empty() {
-        return vec![
-            start_card(
-                "new-card",
-                IconName::Plus,
-                "New project",
-                "Start from esp-generate's template for your chip.",
-                NewProject,
-                cx,
-            )
-            .into_any_element(),
-            start_card(
-                "open-card",
-                IconName::Folder,
-                "Open folder",
-                "Open a project you have, any folder with a Cargo.toml.",
-                OpenFolder,
-                cx,
-            )
-            .into_any_element(),
-        ];
+        return Section::new("Projects").description(
+            "Nothing open yet. Projects you open come back the next time espx starts.",
+        );
     }
-    let mut cards: Vec<AnyElement> = store
-        .projects
-        .iter()
-        .map(|opened| project_card(opened, store, handle, cx).into_any_element())
-        .collect();
-    cards.push(
-        Card::new("new-card")
-            .dashed()
-            .on_click(dispatch(NewProject))
-            .child(Icon::new(IconName::Plus).color(Color::Placeholder))
-            .child(Label::new("New project").color(Color::Placeholder))
+    Section::new("Projects").end_slot(
+        h_flex()
+            .gap(Spacing::Small.px())
+            .child(view_toggle(view))
+            .child(
+                Button::new("projects-open", "Open folder")
+                    .icon(IconName::Folder)
+                    .on_click(dispatch(OpenFolder)),
+            )
+            .child(
+                Button::new("projects-new", "New project")
+                    .style(ButtonStyle::Filled)
+                    .icon(IconName::Plus)
+                    .on_click(dispatch(NewProject)),
+            ),
+    )
+}
+
+fn grid_columns(window: &Window, cx: &App) -> u16 {
+    let sidebar = f32::from(cx.settings().layout.sidebar_width);
+    let content = f32::from(window.viewport_size().width) - sidebar - 48.;
+    let fits = (content / CARD_WIDTH).floor();
+    if fits >= 4. {
+        4
+    } else if fits >= 3. {
+        3
+    } else if fits >= 2. {
+        2
+    } else {
+        1
+    }
+}
+
+fn projects(
+    store: &Store,
+    handle: &Entity<Store>,
+    view: ProjectsView,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    if store.projects.is_empty() {
+        return start_cards(cx).into_any_element();
+    }
+    match view {
+        ProjectsView::List => List::new()
+            .children(
+                store
+                    .projects
+                    .iter()
+                    .map(|opened| project_row(opened, store, handle, cx)),
+            )
             .into_any_element(),
-    );
-    cards.push(
-        Card::new("open-card")
-            .dashed()
-            .on_click(dispatch(OpenFolder))
-            .child(Icon::new(IconName::Folder).color(Color::Placeholder))
-            .child(Label::new("Open folder").color(Color::Placeholder))
+        ProjectsView::Grid => div()
+            .w_full()
+            .grid()
+            .grid_cols(grid_columns(window, cx))
+            .gap(Spacing::Medium.px())
+            .children(
+                store
+                    .projects
+                    .iter()
+                    .map(|opened| project_card(opened, store, handle, cx)),
+            )
             .into_any_element(),
-    );
-    cards
+    }
 }
 
 fn toolchain_row(store: &Store, handle: &Entity<Store>) -> ListItem {
@@ -408,7 +524,7 @@ fn agents_row(store: &Store, cx: &App) -> ListItem {
 }
 
 impl RenderOnce for HomePage {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = self.store.clone();
         let store = self.store.read(cx);
         let finished = store.toolchain.as_ref().is_some_and(Toolchain::ready)
@@ -416,6 +532,7 @@ impl RenderOnce for HomePage {
             && !store.projects.is_empty()
             && !store.live.activity.is_empty();
         let show_guide = cx.settings().layout.get_started && !finished;
+        let view = cx.settings().layout.projects_view;
         PageLayout::new()
             .child(Headline::new(if store.projects.is_empty() {
                 "Welcome to espx"
@@ -448,21 +565,8 @@ impl RenderOnce for HomePage {
             .when(show_guide, |page| {
                 page.child(div().mt(Spacing::XLarge.px()).child(guide(store, &handle)))
             })
-            .child(
-                Section::new("Projects").when(store.projects.is_empty(), |section| {
-                    section.description(
-                        "Nothing open yet. Projects you open come back the next time espx starts.",
-                    )
-                }),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(Spacing::Medium.px())
-                    .children(project_cards(store, &handle, cx)),
-            )
+            .child(projects_header(store, view))
+            .child(projects(store, &handle, view, window, cx))
             .when(!show_guide, |page| {
                 page.child(Section::new("Setup")).child(
                     List::new()

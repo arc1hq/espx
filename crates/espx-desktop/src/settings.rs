@@ -42,6 +42,7 @@ pub struct LayoutSettings {
     pub status_bar: bool,
     pub get_started: bool,
     pub reopen_projects: bool,
+    pub projects_view: ProjectsView,
 }
 
 impl Default for LayoutSettings {
@@ -52,6 +53,7 @@ impl Default for LayoutSettings {
             status_bar: true,
             get_started: true,
             reopen_projects: true,
+            projects_view: ProjectsView::List,
         }
     }
 }
@@ -170,6 +172,14 @@ impl UiFontSize {
     pub fn rem_size(self) -> Pixels {
         px(self.text_size() * 16. / UiFontSize::Default.text_size())
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectsView {
+    #[default]
+    List,
+    Grid,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

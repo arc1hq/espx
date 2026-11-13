@@ -9,6 +9,7 @@ use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{Port, Usb};
 use espx_core::event::{self, Event};
 use espx_core::hub::Hub;
+use espx_core::paths;
 use espx_core::setup::Progress;
 use espx_core::Error;
 use gpui::SharedString;
@@ -301,6 +302,14 @@ impl Opened {
         self.project
             .chip
             .map_or_else(|| "unknown chip".to_string(), |chip| chip.id.to_string())
+    }
+}
+
+pub fn abbreviate(path: &Path) -> String {
+    match paths::user_home().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     }
 }
 

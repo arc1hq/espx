@@ -458,6 +458,7 @@ impl RenderOnce for CopyField {
 #[derive(IntoElement)]
 pub struct SegmentedControl {
     id: ElementId,
+    size: ButtonSize,
     options: Vec<(SharedString, bool, ClickHandler)>,
 }
 
@@ -465,8 +466,15 @@ impl SegmentedControl {
     pub fn new(id: impl Into<ElementId>) -> SegmentedControl {
         SegmentedControl {
             id: id.into(),
+            size: ButtonSize::Default,
             options: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ButtonSize) -> SegmentedControl {
+        self.size = size;
+        self
     }
 
     #[must_use]
@@ -484,23 +492,29 @@ impl SegmentedControl {
 
 impl RenderOnce for SegmentedControl {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let label_size = match self.size {
+            ButtonSize::Large => LabelSize::Default,
+            ButtonSize::Default => LabelSize::Small,
+            ButtonSize::Compact => LabelSize::XSmall,
+        };
         let colors = cx.theme().colors();
         let selected_background = colors.surface;
         let hover = colors.ghost_element_hover;
         h_flex()
             .id(self.id)
             .flex_none()
+            .h(self.size.height())
             .p(px(2.))
             .gap(px(2.))
-            .rounded(px(7.))
+            .rounded(self.size.radius())
             .bg(colors.element_background)
             .children(self.options.into_iter().enumerate().map(
                 |(index, (label, selected, handler))| {
                     h_flex()
                         .id(index)
-                        .h(px(20.))
-                        .px(px(9.))
-                        .rounded(px(5.))
+                        .h_full()
+                        .px(px(10.))
+                        .rounded(self.size.radius() - px(2.))
                         .cursor_pointer()
                         .when(selected, |option| option.bg(selected_background))
                         .when(!selected, |option| {
@@ -509,7 +523,7 @@ impl RenderOnce for SegmentedControl {
                         .on_click(move |event, window, cx| handler(event, window, cx))
                         .child(
                             Label::new(label)
-                                .size(LabelSize::XSmall)
+                                .size(label_size)
                                 .weight(FontWeight::MEDIUM)
                                 .color(if selected {
                                     Color::Default
