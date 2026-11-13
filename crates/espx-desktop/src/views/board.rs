@@ -1,9 +1,11 @@
 use super::output::OutputView;
-use super::{dispatch, navigate, ConfirmErase, Page, ResetBoard};
+use super::{dispatch, navigate, ConfirmErase, Page, ReadBoardInfo, ResetBoard};
 use crate::live::{ago, uptime, Board, Opened};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::store::{BoardTask, Store};
+use espx_core::boards;
 use espx_core::config::Action;
+use espx_core::espflash::BoardInfo;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Button, ButtonSize, ButtonStyle, Details, EmptyState, Headline, Icon, IconName, IconSize,
@@ -335,6 +337,12 @@ impl BoardView {
                 PageLayout::new()
                     .child(Section::new("Details"))
                     .child(details(board, store.now))
+                    .children(pins(catalog(board, &bound)))
+                    .children(board_info(
+                        board,
+                        store.info(&board.id),
+                        store.board_tasks.get(&board.id).copied(),
+                    ))
                     .child(Section::new("Actions").description(
                         "Reset restarts the firmware. Erase wipes the firmware and anything it stored.",
                     ))
@@ -616,6 +624,94 @@ fn actions(board: &Board, task: Option<BoardTask>) -> Div {
                 board: board.id.clone(),
             })),
         )
+}
+
+fn catalog(board: &Board, bound: &[&Opened]) -> Option<&'static boards::Board> {
+    board
+        .catalog()
+        .or_else(|| bound.iter().find_map(|opened| opened.catalog))
+}
+
+fn pins(catalog: Option<&'static boards::Board>) -> Vec<AnyElement> {
+    let Some(model) = catalog else {
+        return Vec::new();
+    };
+    let led = model.led.map_or_else(
+        || model.led_kind.to_string(),
+        |pin| format!("GPIO{pin} · {}", model.led_kind),
+    );
+    let usb = model
+        .usb
+        .iter()
+        .map(|usb| format!("{:04X}:{:04X}", usb.vid, usb.pid))
+        .collect::<Vec<_>>()
+        .join(", ");
+    vec![
+        Section::new("Pins")
+            .description(format!(
+                "{} ({}), what espx board {} prints. Check them before driving a GPIO.",
+                model.name, model.id, model.id
+            ))
+            .into_any_element(),
+        Details::new()
+            .row("LED", led)
+            .row("Button", format!("GPIO{} · BOOT, active-low", model.button))
+            .row(
+                "UART",
+                format!("TX GPIO{} · RX GPIO{}", model.uart_tx, model.uart_rx),
+            )
+            .row("USB", usb)
+            .row("Guide", model.link)
+            .into_any_element(),
+    ]
+}
+
+fn board_info(
+    board: &Board,
+    info: Option<&Result<BoardInfo, String>>,
+    task: Option<BoardTask>,
+) -> Vec<AnyElement> {
+    let reading = task == Some(BoardTask::Info);
+    let section = Section::new("Board info")
+        .description("What espflash board-info reads from the chip: revision, crystal, flash size and MAC. Reading it resets the board.")
+        .end_slot(
+            Button::new(
+                "board-info",
+                if reading {
+                    "Reading…"
+                } else if info.is_some() {
+                    "Read again"
+                } else {
+                    "Read board info"
+                },
+            )
+            .icon(IconName::Chip)
+            .size(ButtonSize::Compact)
+            .disabled(task.is_some())
+            .on_click(dispatch(ReadBoardInfo {
+                board: board.id.clone(),
+            })),
+        );
+    let field = |value: &Option<String>| value.clone().unwrap_or_else(|| "—".to_string());
+    let body = match info {
+        None => None,
+        Some(Ok(info)) => Some(
+            Details::new()
+                .row("Chip", info.chip.clone())
+                .row("Revision", field(&info.revision))
+                .row("Crystal", field(&info.crystal))
+                .row("Flash size", field(&info.flash_size))
+                .row("Features", field(&info.features))
+                .row("MAC", field(&info.mac))
+                .into_any_element(),
+        ),
+        Some(Err(error)) => {
+            Some(espx_desktop::ui::Banner::new(Severity::Error, error.clone()).into_any_element())
+        }
+    };
+    std::iter::once(section.into_any_element())
+        .chain(body)
+        .collect()
 }
 
 fn binds(opened: &Opened, board: &Board) -> bool {

@@ -1,7 +1,8 @@
 use super::{
     BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
     GoForward, InstallToolchain, Navigate, NewProject, OpenFolder, OpenMonitor, OpenSettings, Page,
-    Quit, ResetBoard, RunProject, ShowKeyBindings, StopProject, ToggleSidebar, ToggleTheme, Travel,
+    Quit, ReadBoardInfo, ResetBoard, RunProject, ShowKeyBindings, StopProject, ToggleSidebar,
+    ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -153,6 +154,12 @@ fn board_commands(store: &Store, page: &Page, commands: &mut Vec<Command>) {
             commands.push(Command::new(
                 format!("Erase flash on {label}…"),
                 ConfirmErase {
+                    board: board.id.clone(),
+                },
+            ));
+            commands.push(Command::new(
+                format!("Read board info from {label}"),
+                ReadBoardInfo {
                     board: board.id.clone(),
                 },
             ));

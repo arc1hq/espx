@@ -8,7 +8,7 @@ use espx_core::cargo::Project;
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
 use espx_core::context::{self, Context as ProjectContext};
 use espx_core::doctor;
-use espx_core::espflash;
+use espx_core::espflash::{self, BoardInfo};
 use espx_core::event::now_ms;
 use espx_core::examples;
 use espx_core::exec::Sink;
@@ -52,6 +52,7 @@ pub enum PolicyEdit {
 pub enum BoardTask {
     Reset,
     Erase,
+    Info,
 }
 
 struct Running {
@@ -73,6 +74,7 @@ pub struct Store {
     pub notice: Option<String>,
     pub now: u64,
     pub board_tasks: HashMap<String, BoardTask>,
+    pub board_info: HashMap<String, Result<BoardInfo, String>>,
     pub connections: Entity<Connections>,
     pub policy_edits: HashMap<PathBuf, PolicyEdit>,
     agent_needs: Vec<Need>,
@@ -143,6 +145,7 @@ impl Store {
             notice: None,
             now: now_ms(),
             board_tasks: HashMap::new(),
+            board_info: HashMap::new(),
             connections,
             policy_edits: HashMap::new(),
             agent_needs: Vec::new(),
@@ -401,9 +404,47 @@ impl Store {
     pub fn reset_board(&mut self, id: String, cx: &mut Context<Store>) {
         let hub = Arc::clone(&self.hub);
         let board = BoardId(id.clone());
-        self.board_task(id, BoardTask::Reset, cx, move || {
-            hub.reset(&board, Some(HOLDER))
-        });
+        self.board_task(
+            id,
+            BoardTask::Reset,
+            cx,
+            move || hub.reset(&board, Some(HOLDER)),
+            |_, label, result| match result {
+                Ok(()) => format!("{label} was reset"),
+                Err(error) => format!("Could not reset {label}: {error}"),
+            },
+        );
+    }
+
+    pub fn read_board_info(&mut self, id: String, cx: &mut Context<Store>) {
+        let hub = Arc::clone(&self.hub);
+        let board = BoardId(id.clone());
+        let key = id.to_ascii_lowercase();
+        self.board_task(
+            id,
+            BoardTask::Info,
+            cx,
+            move || {
+                tools::ensure(&[Tool::Espflash])?;
+                hub.borrow(&board, Some(HOLDER), |port| {
+                    espflash::board_info(Some(&port.path))
+                })
+            },
+            move |store, label, result| {
+                let message = match &result {
+                    Ok(_) => format!("Read board info from {label}"),
+                    Err(error) => format!("Could not read board info from {label}: {error}"),
+                };
+                store
+                    .board_info
+                    .insert(key, result.map_err(|error| error.to_string()));
+                message
+            },
+        );
+    }
+
+    pub fn info(&self, id: &str) -> Option<&Result<BoardInfo, String>> {
+        self.board_info.get(&id.to_ascii_lowercase())
     }
 
     pub fn erase_board(&mut self, id: String, cx: &mut Context<Store>) {
@@ -412,12 +453,21 @@ impl Store {
         }
         let hub = Arc::clone(&self.hub);
         let board = BoardId(id.clone());
-        self.board_task(id, BoardTask::Erase, cx, move || {
-            tools::ensure(&[Tool::Espflash])?;
-            hub.borrow(&board, Some(HOLDER), |port| {
-                espflash::erase_flash(Some(&port.path), Sink::Lines(&mut |_| {}))
-            })
-        });
+        self.board_task(
+            id,
+            BoardTask::Erase,
+            cx,
+            move || {
+                tools::ensure(&[Tool::Espflash])?;
+                hub.borrow(&board, Some(HOLDER), |port| {
+                    espflash::erase_flash(Some(&port.path), Sink::Lines(&mut |_| {}))
+                })
+            },
+            |_, label, result| match result {
+                Ok(()) => format!("Flash erased on {label}"),
+                Err(error) => format!("Could not erase {label}: {error}"),
+            },
+        );
     }
 
     pub fn monitor(&self, id: &str) -> Option<&Entity<BoardMonitor>> {
@@ -597,12 +647,13 @@ impl Store {
         cx.notify();
     }
 
-    fn board_task(
+    fn board_task<T: Send + 'static>(
         &mut self,
         id: String,
         task: BoardTask,
         cx: &mut Context<Store>,
-        work: impl FnOnce() -> Result<(), Error> + Send + 'static,
+        work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+        finish: impl FnOnce(&mut Store, &str, Result<T, Error>) -> String + 'static,
     ) {
         if self.board_tasks.contains_key(&id) {
             return;
@@ -619,12 +670,7 @@ impl Store {
             let result = done.await;
             this.update(cx, |store, cx| {
                 store.board_tasks.remove(&id);
-                let message = match (task, result) {
-                    (BoardTask::Reset, Ok(())) => format!("{label} was reset"),
-                    (BoardTask::Erase, Ok(())) => format!("Flash erased on {label}"),
-                    (BoardTask::Reset, Err(error)) => format!("Could not reset {label}: {error}"),
-                    (BoardTask::Erase, Err(error)) => format!("Could not erase {label}: {error}"),
-                };
+                let message = finish(store, &label, result);
                 cx.emit(StoreEvent::BoardTaskDone(message));
                 cx.notify();
             })

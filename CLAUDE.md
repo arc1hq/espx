@@ -274,7 +274,8 @@ crates/espx-desktop/
                    poll's Tail and Policies: espx.toml read again only when its modification
                    time changes), Need and Asker (a flash that needs a person) and
                    agent_needs (the rule that reads them from the log), Toolchain (doctor checks), Setup, Opened (its
-                   config, policy and the file's stamp, reload) and ProjectId, the setup step wording
+                   config, policy, the catalog board its AGENTS.md or README.md records, the
+                   file's stamp, reload) and ProjectId, the setup step wording
     session.rs     RunSession: one project's run, build, flash or clean (Mode, Phase,
                    Problem, its Console, the board it resolved, what it needs from a person): a
                    worker thread resolves the board, builds, shares the board's hub session
@@ -297,7 +298,7 @@ crates/espx-desktop/
                    checks, the setup run, the folder picker and open_dir, opened projects and
                    their RunSessions, the recent projects (DesktopState, restored at launch),
                    the board monitors, the one shared Hub and its Server (hub.sock), board
-                   reset, erase and naming
+                   reset, erase, board info (board_task, its result kept per board) and naming
                    (config::name_board), the Connections entity, agent policy edits
                    (set_agent, allow_agent, PolicyEdit per project folder), the needs of runs
                    and agents (needs, dismiss_need, cleared when the board is back or a flash
@@ -344,8 +345,9 @@ crates/espx-desktop/
       toolchain.rs ToolchainPage: required and on-demand doctor checks, install
       board.rs     BoardView (an entity per board: Overview and Monitor tabs, the inline rename
                    in the `BoardRename` key context, the send-line TextInput), bind_keys,
-                   no_board: USB details, lease holder, last boot, bound projects and what
-                   agents may do, reset and erase, the live monitor
+                   no_board: USB details, lease holder, last boot, the catalog's pins, board
+                   info, bound projects and what agents may do, reset and erase, the live
+                   monitor
       agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or Copy command)
                    in the action column, what Connect would change or the line to copy behind a
                    Disclosure, what the last change ran or wrote, each open project's
@@ -1477,6 +1479,17 @@ in the `BoardRename` key context, deeper than the workspace's `Dismiss`.
 The Overview tab adds the lease holder (`hub.holder`) and the last boot
 (`hub.last_boot`), which `Live::read` takes from the store's hub on every
 poll, and the open projects bound to the board (click to open one).
+When the catalog knows the model, from the USB ids (`Board::catalog`) or
+from a bound open project's recorded `Board:` line
+(`context::recorded_board`, read when the project opens), Pins shows what
+`espx board <id>` prints: the LED, the BOOT button, the UART pins, the USB
+ids and the guide. Read board info (`ReadBoardInfo`, also in the palette)
+is `espx info`: `Store::read_board_info` runs `espflash::board_info` inside
+`hub.borrow` under the holder `espx desktop` as a `BoardTask::Info`, so it
+pauses a session reading the board and resumes it at a fresh boot, and the
+store keeps the `BoardInfo` (chip, revision, crystal, flash size, features,
+MAC) or the error per board for the rest of the session. The button says
+that it resets the board, because board-info does.
 
 **The board monitor.** The Monitor tab, and the palette's "Open monitor on
 <board>" (`OpenMonitor`), call `Store::start_monitor`, which keeps one

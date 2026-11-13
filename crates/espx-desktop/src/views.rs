@@ -150,6 +150,12 @@ pub struct ResetBoard {
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = espx, no_json)]
+pub struct ReadBoardInfo {
+    pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
 pub struct RenameBoard {
     pub board: String,
 }
@@ -984,6 +990,14 @@ impl Workspace {
                 allow: action.allow.clone(),
                 label: action.board.clone(),
             });
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, action: &ReadBoardInfo, _, cx| {
+            workspace.popover = None;
+            let board = action.board.clone();
+            workspace
+                .store
+                .update(cx, |store, cx| store.read_board_info(board, cx));
             cx.notify();
         }))
         .on_action(cx.listener(|workspace, action: &ResetBoard, _, cx| {

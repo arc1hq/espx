@@ -13,7 +13,8 @@ output and problems, with Build, Flash and Clean beside it on their own;
 each project's crates, its matching esp-hal examples and the agent context
 to copy;
 open projects come back at the next launch; plus the
-toolchain, attached boards with reset, erase, an inline rename and a live
+toolchain, attached boards with their pins, espflash's board info, reset,
+erase, an inline rename and a live
 serial monitor you can type into, AI agent clients connected or disconnected
 in one click, what each project's agents may do, and their calls as they
 happen with one-click Allow for a denied one, and a prompt when a flash

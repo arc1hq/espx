@@ -5,6 +5,7 @@ use espx_core::boot::BootReason;
 use espx_core::cargo::Project;
 use espx_core::chips;
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Names, ProjectConfig};
+use espx_core::context;
 use espx_core::doctor::{Check, Status};
 use espx_core::espflash::{Port, Usb};
 use espx_core::event::{self, Event};
@@ -507,6 +508,7 @@ pub struct ProjectId(pub u64);
 pub struct Opened {
     pub id: ProjectId,
     pub project: Project,
+    pub catalog: Option<&'static boards::Board>,
     pub config: Result<ProjectConfig, String>,
     pub policy: Result<AgentPolicy, String>,
     pub stamp: Option<SystemTime>,
@@ -517,6 +519,7 @@ impl Opened {
         let project = Project::open(dir)?;
         Ok(Opened {
             id,
+            catalog: context::recorded_board(dir),
             stamp: stamp(dir),
             config: ProjectConfig::load(dir).map_err(|error| error.to_string()),
             policy: AgentPolicy::load(Some(dir)).map_err(|error| error.to_string()),
