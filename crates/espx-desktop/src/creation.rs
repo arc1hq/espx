@@ -65,6 +65,7 @@ pub struct ProjectRequest {
     pub location: PathBuf,
     pub chip: &'static Chip,
     pub board: Option<&'static Board>,
+    pub bind: Option<String>,
     pub options: Vec<String>,
 }
 
@@ -141,7 +142,7 @@ fn run(
             name: &request.name,
             dir: &request.location,
             port: None,
-            board_id: None,
+            board_id: request.bind.as_deref(),
             options: &request.options,
             interactive: false,
         },

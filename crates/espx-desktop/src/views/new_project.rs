@@ -61,6 +61,7 @@ pub struct NewProjectDialog {
     location: Entity<TextInput>,
     chip: &'static Chip,
     board: Option<&'static Board>,
+    bind: Option<String>,
     template: Vec<bool>,
     name_error: Option<String>,
     location_error: Option<String>,
@@ -137,6 +138,7 @@ impl NewProjectDialog {
             location,
             chip,
             board,
+            bind: None,
             template: TEMPLATE.iter().map(|template| template.default).collect(),
             name_error: None,
             location_error: None,
@@ -214,6 +216,7 @@ impl NewProjectDialog {
             location,
             chip: self.chip,
             board: self.board,
+            bind: self.bind.clone(),
             options: creation::options(&self.template),
         };
         self.creation
@@ -312,6 +315,50 @@ impl NewProjectDialog {
                 let selected = self.board.is_some_and(|current| current.id == board.id);
                 select.option(board.name, selected, move |_, cx| {
                     view.update(cx, |dialog, cx| dialog.set_board(Some(board), cx))
+                        .ok();
+                })
+            })
+            .disabled(busy)
+    }
+
+    fn set_bind(&mut self, bind: Option<String>, cx: &mut Context<NewProjectDialog>) {
+        self.bind = bind;
+        cx.notify();
+    }
+
+    fn bind_select(&self, view: &WeakEntity<NewProjectDialog>, busy: bool, cx: &App) -> Select {
+        let boards = &self.store.read(cx).live.boards;
+        let label =
+            |board: &crate::live::Board| format!("{} · {}", board.label(), board.short_path());
+        let current = self.bind.as_deref().map_or_else(
+            || "Don't bind".to_string(),
+            |id| {
+                boards
+                    .iter()
+                    .find(|board| board.id.eq_ignore_ascii_case(id))
+                    .map_or_else(|| id.to_string(), label)
+            },
+        );
+        let none = {
+            let view = view.clone();
+            Select::new("new-project-bind", current)
+                .full_width()
+                .option("Don't bind", self.bind.is_none(), move |_, cx| {
+                    view.update(cx, |dialog, cx| dialog.set_bind(None, cx)).ok();
+                })
+        };
+        boards
+            .iter()
+            .fold(none, |select, board| {
+                let view = view.clone();
+                let id = board.id.clone();
+                let selected = self
+                    .bind
+                    .as_deref()
+                    .is_some_and(|bound| bound.eq_ignore_ascii_case(&id));
+                select.option(label(board), selected, move |_, cx| {
+                    let id = id.clone();
+                    view.update(cx, |dialog, cx| dialog.set_bind(Some(id), cx))
                         .ok();
                 })
             })
@@ -476,6 +523,12 @@ impl Render for NewProjectDialog {
                                 .child(self.board_select(&view, busy)),
                         ),
                     ),
+            )
+            .child(
+                FormField::new("Bind to")
+                    .optional()
+                    .description("Writes [board] id to espx.toml, like espx new --board-id: Run and Flash pick this board, and the project's agents may flash it.")
+                    .child(self.bind_select(&view, busy, cx)),
             )
             .children(self.xtensa_note(cx))
             .child(FormField::new("Template").child(self.template(&view, busy)))

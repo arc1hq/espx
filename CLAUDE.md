@@ -315,8 +315,8 @@ crates/espx-desktop/
       sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
                    recent activity), then projects and boards; its top strip zooms on a double
                    click
-      new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board and
-                   template choices, validation through scaffold::check_name and
+      new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board,
+                   bound board and template choices, validation through scaffold::check_name and
                    check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
                    rendered as a ui::Modal
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
@@ -1487,7 +1487,10 @@ opens the folder picker; it defaults to the parent of the newest recent
 project, else `~/code`), Chip (a `Select` over `chips::CHIPS`, preview
 silicon marked, defaulting to the chip of the first attached board the
 catalog identifies), Board (optional, `boards::BOARDS`; choosing one sets
-its chip, choosing another chip clears it), a Callout for Xtensa chips
+its chip, choosing another chip clears it), Bind to (optional: Don't bind
+or one of the attached boards, by label and port; the chosen board's id
+becomes `NewProject.board_id`, so `scaffold::create` writes `espx.toml`
+with `[board] id` exactly as `espx new --board-id` does), a Callout for Xtensa chips
 (warning unless doctor saw the `esp` toolchain), and the `TEMPLATE`
 switches (panic backtraces on by default, defmt, embassy with
 `unstable-hal`, heap allocation), which become esp-generate options.
