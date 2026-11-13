@@ -328,8 +328,8 @@ espx mcp install --client vscode        # writes .vscode/mcp.json in this direct
 `claude-desktop` and `codex` work the same way; `--print` shows the config
 instead of writing it. The desktop app's AI agents page does the same for
 your whole account: it finds which of these clients are installed and
-whether espx is in each, and Connect or Disconnect runs `claude mcp add -s
-user` / `codex mcp add` (or `remove`) or edits the client's own config file,
+whether espx is in each, and Connect or Disconnect runs `claude mcp add
+--scope user` / `codex mcp add` (or `remove`) or edits the client's own config file,
 touching nothing but espx's entry.
 
 | Tools | |

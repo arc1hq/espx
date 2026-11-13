@@ -42,6 +42,7 @@ const FLAG_OWNERS: &[(&str, &str)] = &[
     ("crates/espx-core/src/tools.rs", "esp-generate and espup"),
     ("crates/espx-core/src/fetch.rs", "curl and tar"),
     ("crates/espx-core/src/update.rs", "espx's own update child"),
+    ("crates/espx-core/src/clients.rs", "claude and codex"),
 ];
 
 const CLAP_FILE: &str = "crates/espx-cli/src/cli.rs";

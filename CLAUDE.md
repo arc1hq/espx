@@ -429,7 +429,8 @@ server.
 - Every external tool has exactly one module that knows its flags: `cargo.rs`
   for cargo and `cargo espflash`, `espflash.rs` for espflash, `rustup.rs` for
   rustup, `tools.rs` for esp-generate and espup, `fetch.rs` for curl and tar,
-  `update.rs` for espx's own update child (`FLAG_OWNERS` in `tests/tidy.rs`).
+  `update.rs` for espx's own update child, `clients.rs` for the `claude` and
+  `codex` CLIs (`FLAG_OWNERS` in `tests/tidy.rs`).
 - Types live next to the module that owns them. `Chip` in `chips.rs`,
   `Project` in `cargo.rs`, `BoardInfo` and `Port` in `espflash.rs`, `Tool` in
   `tools.rs`, `Artifact` in `fetch.rs`, `Check` and `Status` in `doctor.rs`,
@@ -1102,8 +1103,8 @@ project's `.mcp.json`), `~/.codex/config.toml` (`[mcp_servers.espx]`),
 `.vscode/mcp.json`, key `servers`) and Claude Desktop's
 `claude_desktop_config.json`. A file that does not parse is the state's
 `problem`, never a crash. `connect` and `disconnect` return a `Change`:
-for Claude Code and Codex a `Command` for their own CLI (`claude mcp add -s
-user espx -- <espx> mcp` in `Scope::User`, the same without `-s user` in
+for Claude Code and Codex a `Command` for their own CLI (`claude mcp add
+--scope user espx -- <espx> mcp` in `Scope::User`, the same without `--scope user` in
 the project's directory for `Scope::Project`; `codex mcp add`/`remove`),
 because espx never edits files those CLIs own; for the JSON clients a `File`
 with espx's entry merged in or removed and every other key kept in order;
@@ -1114,8 +1115,10 @@ staged as `<file>.new` and renamed. `Machine::espx()` finds the CLI binary
 a client should start: `~/.espx/bin/espx`, then beside the running
 executable, then the search path, else `Error::EspxNotFound`. The unit
 tests lay the `clients-*` fixtures out under a scratch `Machine` with fake
-`claude` and `codex` scripts, so they touch nothing real. `clients.rs`
-spells only short flags (`-s`), so it needs no `FLAG_OWNERS` entry.
+`claude` and `codex` scripts, so they touch nothing real. `clients.rs` is
+the one module that spells the `claude` and `codex` CLIs' flags, and is
+their `FLAG_OWNERS` entry; it spells them long (`--scope`), so tidy sees a
+`claude` flag written anywhere else.
 
 `espx mcp install --client <c>` (`ops/mcp.rs`) is `clients::connect` with
 the running binary and `Scope::Project(cwd)`: it prints the `claude mcp add

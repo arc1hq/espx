@@ -384,7 +384,7 @@ fn claude_code(verb: &str, scope: &Scope, rest: &[&str]) -> Change {
     let mut args = vec!["mcp", verb];
     let dir = match scope {
         Scope::User => {
-            args.extend(["-s", "user"]);
+            args.extend(["--scope", "user"]);
             None
         }
         Scope::Project(dir) => Some(dir.as_path()),
@@ -879,7 +879,7 @@ mod tests {
         };
         assert_eq!(
             shell_line(program, args),
-            "claude mcp add -s user espx -- /Users/me/.espx/bin/espx mcp"
+            "claude mcp add --scope user espx -- /Users/me/.espx/bin/espx mcp"
         );
         assert_eq!(dir, &None);
         apply(&scratch.machine, &user).unwrap();
@@ -887,7 +887,7 @@ mod tests {
         apply(&scratch.machine, &removal).unwrap();
         assert_eq!(
             std::fs::read_to_string(scratch.root.join("bin/claude.log")).unwrap(),
-            "mcp add -s user espx -- /Users/me/.espx/bin/espx mcp\nmcp remove -s user espx\n"
+            "mcp add --scope user espx -- /Users/me/.espx/bin/espx mcp\nmcp remove --scope user espx\n"
         );
 
         let project = connect(
@@ -932,7 +932,9 @@ mod tests {
             matches!(missing, Error::ClientNotFound { .. }),
             "{missing:?}"
         );
-        assert!(missing.to_string().contains("claude mcp add -s user espx"));
+        assert!(missing
+            .to_string()
+            .contains("claude mcp add --scope user espx"));
         assert_eq!(
             disconnect(&bare.machine, Client::ClaudeCode, &Scope::User).unwrap(),
             Change::Unchanged
