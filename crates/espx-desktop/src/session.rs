@@ -145,16 +145,26 @@ impl RunSession {
 
     fn apply(&mut self, updates: Vec<Update>, cx: &mut Context<RunSession>) {
         let mut entries = Vec::new();
+        let mut changed = false;
         for update in updates {
             match update {
-                Update::Phase(phase) => self.phase = phase,
+                Update::Phase(phase) => {
+                    self.phase = phase;
+                    changed = true;
+                }
                 Update::Entry(entry) => entries.push(entry),
-                Update::Problem(problem) => self.problems.push(problem),
+                Update::Problem(problem) => {
+                    self.problems.push(problem);
+                    changed = true;
+                }
             }
         }
+        let first_output = !entries.is_empty() && self.console.read(cx).is_empty();
         self.console
             .update(cx, |console, cx| console.extend(entries, cx));
-        cx.notify();
+        if changed || first_output {
+            cx.notify();
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use espx_desktop::ui::{
     Indicator, InputEvent, InputField, KeyHint, Label, LabelSize, List, ListItem,
     Page as PageLayout, Section, StatusStrip, Tab, TabBar, Tag, TextInput,
 };
-use gpui::{actions, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Task};
+use gpui::{actions, AnyView, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Task};
 
 actions!(board, [CancelRename]);
 
@@ -451,7 +451,7 @@ impl BoardView {
     fn monitor_body(
         &self,
         monitor: Option<&BoardMonitor>,
-        output: Option<Entity<OutputView>>,
+        output: Option<AnyView>,
         cx: &App,
     ) -> AnyElement {
         let (Some(monitor), Some(output)) = (monitor, output) else {

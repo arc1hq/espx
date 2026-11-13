@@ -73,6 +73,7 @@ impl Entry {
 
 pub struct Console {
     entries: VecDeque<Entry>,
+    first: u64,
     revision: u64,
     started: u64,
 }
@@ -81,13 +82,23 @@ impl Console {
     pub fn new() -> Console {
         Console {
             entries: VecDeque::new(),
+            first: 0,
             revision: 0,
             started: now_ms(),
         }
     }
 
-    pub fn entries(&self) -> &VecDeque<Entry> {
-        &self.entries
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
+    pub fn end(&self) -> u64 {
+        self.first + self.entries.len() as u64
+    }
+
+    pub fn get(&self, sequence: u64) -> Option<&Entry> {
+        let index = usize::try_from(sequence.checked_sub(self.first)?).ok()?;
+        self.entries.get(index)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -110,6 +121,7 @@ impl Console {
         self.entries.extend(entries);
         let excess = self.entries.len().saturating_sub(limit);
         self.entries.drain(..excess);
+        self.first += excess as u64;
         self.revision += 1;
         cx.notify();
     }
@@ -119,6 +131,7 @@ impl Console {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Console>) {
+        self.first = self.end();
         self.entries.clear();
         self.started = now_ms();
         self.revision += 1;

@@ -135,6 +135,7 @@ impl BoardMonitor {
 
     fn apply(&mut self, updates: Vec<Update>, cx: &mut Context<BoardMonitor>) {
         let mut entries = Vec::new();
+        let mut changed = false;
         for update in updates {
             match update {
                 Update::Live { shared } => {
@@ -142,11 +143,13 @@ impl BoardMonitor {
                         since: now_ms(),
                         shared,
                     };
+                    changed = true;
                 }
                 Update::Entry(entry) => entries.push(entry),
                 Update::Ended { resume, error } => {
                     self.resume = resume.or(self.resume);
                     self.state = error.map_or(Watching::Stopped, Watching::Failed);
+                    changed = true;
                 }
             }
         }
@@ -156,7 +159,9 @@ impl BoardMonitor {
             self.restart = false;
             self.start(self.baud, cx);
         }
-        cx.notify();
+        if changed {
+            cx.notify();
+        }
     }
 }
 

@@ -1,15 +1,21 @@
 use crate::console::{Console, Entry, Note};
 use crate::session::Problem;
 use espx_core::event::{Event, Frame, Level};
+use espx_desktop::settings::SettingsStore;
 use espx_desktop::theme::MONO_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, SegmentedControl,
     Tag,
 };
-use gpui::{Entity, ScrollHandle, Subscription};
+use gpui::{
+    list, AnyView, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement,
+    Subscription, WeakEntity,
+};
+use std::collections::VecDeque;
 
 const STICK: f32 = 48.;
+const OVERDRAW: f32 = 400.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelFilter {
@@ -32,20 +38,30 @@ fn line_level(text: &str, level: Option<Level>) -> Option<Level> {
     level.or_else(|| Level::of_text(text))
 }
 
-pub fn visible(entry: &Entry, filter: LevelFilter) -> bool {
-    let severity = match entry {
+fn visible(entry: &Entry, filter: LevelFilter) -> bool {
+    match entry {
         Entry::Device { event, .. } => match event {
-            Event::Line { text, level, .. } => line_level(text, *level),
-            Event::Panic { .. } | Event::Exception { .. } => Some(Level::Error),
-            Event::Warning { .. } | Event::Detached { .. } => Some(Level::Warn),
-            _ => None,
+            Event::Line { text, level, .. } => filter.admits(line_level(text, *level)),
+            Event::Panic { .. } | Event::Exception { .. } => filter.admits(Some(Level::Error)),
+            Event::Warning { .. } | Event::Detached { .. } => filter.admits(Some(Level::Warn)),
+            Event::Boot { .. } | Event::Reset | Event::Reconnected { .. } => filter.admits(None),
+            Event::Bytes { .. }
+            | Event::Diagnostic(_)
+            | Event::Size(_)
+            | Event::Expected { .. }
+            | Event::Rejected { .. }
+            | Event::Matched { .. }
+            | Event::Timeout { .. }
+            | Event::Done
+            | Event::Attached { .. }
+            | Event::Flashing { .. }
+            | Event::Flashed { .. } => false,
         },
-        Entry::Note { note, .. } => match note {
+        Entry::Note { note, .. } => filter.admits(match note {
             Note::Failure => Some(Level::Error),
             Note::Build | Note::Flash | Note::Sent | Note::Stop => None,
-        },
-    };
-    filter.admits(severity)
+        }),
+    }
 }
 
 fn elapsed(ts: u64, start: u64) -> String {
@@ -200,7 +216,7 @@ fn line(
         .into_any_element()
 }
 
-pub fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> {
+fn entry(entry: &Entry, start: Option<u64>, cx: &App) -> Option<AnyElement> {
     Some(match entry {
         Entry::Note {
             ts,
@@ -328,10 +344,13 @@ pub struct OutputView {
     console: Entity<Console>,
     filter: LevelFilter,
     follow: bool,
-    scroll: ScrollHandle,
-    seen: u64,
+    list: ListState,
+    rows: VecDeque<u64>,
+    revision: u64,
+    end: u64,
+    measured: Option<(bool, Pixels)>,
     placeholder: SharedString,
-    _console_changes: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl OutputView {
@@ -340,16 +359,24 @@ impl OutputView {
         placeholder: impl Into<SharedString>,
         cx: &mut Context<OutputView>,
     ) -> OutputView {
-        let changes = cx.observe(&console, |_, _, cx| cx.notify());
-        OutputView {
+        let subscriptions = [
+            cx.observe(&console, |_, _, cx| cx.notify()),
+            cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+        ];
+        let mut view = OutputView {
             console,
             filter: LevelFilter::All,
             follow: cx.settings().output.follow,
-            scroll: ScrollHandle::new(),
-            seen: 0,
+            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            rows: VecDeque::new(),
+            revision: 0,
+            end: 0,
+            measured: None,
             placeholder: placeholder.into(),
-            _console_changes: changes,
-        }
+            _subscriptions: subscriptions,
+        };
+        view.rebuild(cx);
+        view
     }
 
     pub fn reuse<V: 'static>(
@@ -357,42 +384,115 @@ impl OutputView {
         console: &Entity<Console>,
         placeholder: impl Into<SharedString>,
         cx: &mut Context<V>,
-    ) -> Entity<OutputView> {
+    ) -> AnyView {
         if let Some(view) = slot
             .as_ref()
             .filter(|view| view.read(cx).console == *console)
         {
-            return view.clone();
+            return OutputView::cached(view.clone());
         }
         let console = console.clone();
         let placeholder = placeholder.into();
         let view = cx.new(|cx| OutputView::new(console, placeholder, cx));
         *slot = Some(view.clone());
-        view
+        OutputView::cached(view)
+    }
+
+    fn cached(view: Entity<OutputView>) -> AnyView {
+        AnyView::from(view).cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+    }
+
+    fn rebuild(&mut self, cx: &App) {
+        let console = self.console.read(cx);
+        let filter = self.filter;
+        self.rows = (console.first()..console.end())
+            .filter(|sequence| {
+                console
+                    .get(*sequence)
+                    .is_some_and(|entry| visible(entry, filter))
+            })
+            .collect();
+        self.revision = console.revision();
+        self.end = console.end();
+        self.list.reset(self.rows.len());
+        if self.follow {
+            self.scroll_to_end();
+        }
+    }
+
+    fn sync(&mut self, cx: &App) -> bool {
+        let console = self.console.read(cx);
+        if console.revision() == self.revision {
+            return false;
+        }
+        self.revision = console.revision();
+        let first = console.first();
+        let gone = self
+            .rows
+            .iter()
+            .take_while(|sequence| **sequence < first)
+            .count();
+        if gone > 0 {
+            self.rows.drain(..gone);
+            self.list.splice(0..gone, 0);
+        }
+        let filter = self.filter;
+        let shown = self.rows.len();
+        self.rows
+            .extend((self.end.max(first)..console.end()).filter(|sequence| {
+                console
+                    .get(*sequence)
+                    .is_some_and(|entry| visible(entry, filter))
+            }));
+        self.list.splice(shown..shown, self.rows.len() - shown);
+        self.end = console.end();
+        true
+    }
+
+    fn remeasure(&mut self, key: (bool, Pixels)) {
+        if self.measured == Some(key) {
+            return;
+        }
+        if self.measured.is_some() {
+            let top = self.list.logical_scroll_top();
+            let count = self.rows.len();
+            self.list.splice(0..count, count);
+            self.list.scroll_to(top);
+        }
+        self.measured = Some(key);
+    }
+
+    fn at_bottom(&self) -> bool {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return true;
+        };
+        let viewport = self.list.viewport_bounds();
+        self.list
+            .bounds_for_item(last)
+            .is_some_and(|item| item.bottom() - viewport.bottom() < px(STICK))
+    }
+
+    fn scroll_to_end(&self) {
+        self.list.scroll_to(ListOffset {
+            item_ix: self.rows.len(),
+            offset_in_item: px(0.),
+        });
     }
 
     fn set_filter(&mut self, filter: LevelFilter, cx: &mut Context<OutputView>) {
-        self.filter = filter;
+        if self.filter != filter {
+            self.filter = filter;
+            self.rebuild(cx);
+        }
         cx.notify();
     }
 
     fn toggle_follow(&mut self, cx: &mut Context<OutputView>) {
         self.follow = !self.follow;
         if self.follow {
-            self.scroll.scroll_to_bottom();
+            self.scroll_to_end();
         }
         cx.notify();
-    }
-
-    fn stick(&mut self, revision: u64) {
-        if revision == self.seen {
-            return;
-        }
-        let distance = self.scroll.max_offset().height + self.scroll.offset().y;
-        if self.follow && (self.seen == 0 || distance < px(STICK)) {
-            self.scroll.scroll_to_bottom();
-        }
-        self.seen = revision;
     }
 
     fn toolbar(&self, cx: &mut Context<OutputView>) -> Div {
@@ -436,23 +536,32 @@ impl OutputView {
     }
 }
 
+fn row(view: &WeakEntity<OutputView>, index: usize, start: Option<u64>, cx: &App) -> AnyElement {
+    let drawn = view.upgrade().and_then(|view| {
+        let view = view.read(cx);
+        let shown = view.console.read(cx).get(*view.rows.get(index)?)?;
+        entry(shown, start, cx)
+    });
+    v_flex().w_full().children(drawn).into_any_element()
+}
+
 impl Render for OutputView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<OutputView>) -> impl IntoElement {
-        let console = self.console.read(cx);
-        let revision = console.revision();
-        let start = cx.settings().output.timestamps.then_some(console.started());
-        let filter = self.filter;
-        let entries: Vec<AnyElement> = console
-            .entries()
-            .iter()
-            .filter(|entry| visible(entry, filter))
-            .filter_map(|entry| self::entry(entry, start, cx))
-            .collect();
-        self.stick(revision);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<OutputView>) -> impl IntoElement {
+        let stuck = self.follow && self.at_bottom();
+        if self.sync(cx) && stuck {
+            self.scroll_to_end();
+        }
+        let start = cx
+            .settings()
+            .output
+            .timestamps
+            .then_some(self.console.read(cx).started());
+        self.remeasure((start.is_some(), window.rem_size()));
         let toolbar = self.toolbar(cx);
-        let placeholder = entries.is_empty().then(|| {
+        let body = if self.rows.is_empty() {
             h_flex()
                 .flex_1()
+                .items_start()
                 .justify_center()
                 .pt(Spacing::XXLarge.px())
                 .child(
@@ -460,18 +569,74 @@ impl Render for OutputView {
                         .size(LabelSize::Small)
                         .color(Color::Placeholder),
                 )
-        });
-        v_flex().flex_1().min_h_0().child(toolbar).child(
-            div()
-                .id("stream")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .pt(Spacing::XSmall.px())
-                .pb(Spacing::Medium.px())
-                .children(placeholder)
-                .children(entries),
-        )
+                .into_any_element()
+        } else {
+            let view = cx.entity().downgrade();
+            list(self.list.clone(), move |index, _, cx| {
+                row(&view, index, start, cx)
+            })
+            .flex_1()
+            .min_h_0()
+            .pt(Spacing::XSmall.px())
+            .pb(Spacing::Medium.px())
+            .into_any_element()
+        };
+        v_flex().size_full().min_h_0().child(toolbar).child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{visible, LevelFilter};
+    use crate::console::{Entry, Note};
+    use espx_core::event::{Event, Level};
+
+    fn line(text: &str, level: Option<Level>) -> Entry {
+        Entry::Device {
+            ts: 0,
+            event: Event::Line {
+                text: text.to_string(),
+                level,
+                module: None,
+                location: None,
+            },
+        }
+    }
+
+    #[test]
+    fn filters_lines_by_level() {
+        let warning = line("careful", Some(Level::Warn));
+        let plain = line("hello", None);
+        let prefixed = line("ERROR - broke", None);
+        assert!(visible(&plain, LevelFilter::All));
+        assert!(!visible(&plain, LevelFilter::Warnings));
+        assert!(visible(&warning, LevelFilter::Warnings));
+        assert!(!visible(&warning, LevelFilter::Errors));
+        assert!(visible(&prefixed, LevelFilter::Errors));
+    }
+
+    #[test]
+    fn leaves_out_events_it_does_not_draw() {
+        let flashing = Entry::Device {
+            ts: 0,
+            event: Event::Flashing { percent: 50 },
+        };
+        let done = Entry::Device {
+            ts: 0,
+            event: Event::Done,
+        };
+        assert!(!visible(&flashing, LevelFilter::All));
+        assert!(!visible(&done, LevelFilter::All));
+        assert!(visible(
+            &Entry::Device {
+                ts: 0,
+                event: Event::Reset
+            },
+            LevelFilter::All
+        ));
+        assert!(visible(
+            &Entry::note(Note::Failure, "failed", None),
+            LevelFilter::Errors
+        ));
     }
 }

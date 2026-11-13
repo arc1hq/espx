@@ -253,8 +253,9 @@ crates/espx-desktop/
                    resolves the board, builds, shares the board's hub session, flashes and
                    reads its events; stream::pump drains the worker's channel into the entity
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
-                   output.max_lines, with a revision and a start time; Entry::of turns a hub
-                   event into an entry; kilobytes
+                   output.max_lines, each with a sequence number (first, end, get), with a
+                   revision and a start time; Entry::of turns a hub event into an entry;
+                   kilobytes
     stream.rs      what RunSession and BoardMonitor share: pump (a worker's channel into an
                    entity every 50 ms), follow (read a hub session until cancelled or
                    closed), since_boot
@@ -291,7 +292,8 @@ crates/espx-desktop/
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
                    client's state, Connect)
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
-                   scrolled stream; reuse keeps one per console), the entries (lines, boots,
+                   stream as a virtualized gpui list over the filtered rows; reuse keeps one
+                   per console and returns it as a cached view), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
                    project, agent), the project cards (last run state, a menu
@@ -1138,10 +1140,28 @@ one `Arc<Hub>` for every session and for board reset (`hub.reset`) and
 erase (`hub.borrow` around `espflash::erase_flash`, after stopping the
 sessions), so nothing in the app opens a port twice. Output is one
 component: a `Console` model per stream and a `views::output::OutputView`
-over it (level filter, Follow, Clear, the scrolled list), which follows the
+over it (level filter, Follow, Clear, the list), which follows the
 output to the bottom while Follow is on (it starts at `output.follow`) and
-the user is within 48 px of it. `ProjectView` and `BoardView` each keep one
-through `OutputView::reuse`.
+the bottom of the last row is within 48 px of the bottom of the view.
+`ProjectView` and `BoardView` each keep one through `OutputView::reuse`.
+A console holds up to `output.max_lines` entries (at most 20,000), so
+the view never lays them all out. It keeps the sequence numbers of the entries the filter admits, and
+on each console revision it drops those the console has evicted and
+filters only the entries added since; a filter change rebuilds the list.
+It renders them with gpui's `list`, not `uniform_list`, because a panic
+block or a boot marker is taller than a line and long lines wrap: `list`
+lays out only the rows in view (plus 400 px of overdraw), keeps each
+measured height in its `ListState`, and keeps the scroll position on
+the same row when rows are spliced in at the end or out at the front.
+Heights are measured again when the timestamps setting or the rem size
+changes. `reuse` returns the view as a cached `AnyView`, so it renders
+only when its console, the settings or its own state notify it, never
+because the workspace re-rendered for the store's 1 s poll.
+`stream::pump` delivers each 50 ms batch as one `Console::extend`, and
+`RunSession` and `BoardMonitor` notify their observers (and so the
+store and the workspace) only when their phase, problems or state
+changed (a run also when its first output arrives), not for every batch
+of lines.
 
 **The board page.** `BoardView` is an entity per board id, cached by the
 workspace like `ProjectView`; `Page::Board(None)` shows the first board and
