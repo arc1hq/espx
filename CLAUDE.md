@@ -282,7 +282,8 @@ crates/espx-desktop/
                    the "ago" times), doctor
                    checks, the setup run, the folder picker and open_dir, opened projects and
                    their RunSessions, the recent projects (DesktopState, restored at launch),
-                   the board monitors, the one shared Hub, board reset, erase and naming
+                   the board monitors, the one shared Hub and its Server (hub.sock), board
+                   reset, erase and naming
                    (config::name_board), the Connections entity; StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Run/Stop
@@ -1265,7 +1266,11 @@ flag: cargo's process group is killed, the read loop ends and drops its
 A failure carries `recover::diagnose`'s message as a hint. The store holds
 one `Arc<Hub>` for every session and for board reset (`hub.reset`) and
 erase (`hub.borrow` around `espflash::erase_flash`, after stopping the
-sessions), so nothing in the app opens a port twice. Output is one
+sessions), so nothing in the app opens a port twice. The store also serves
+that hub (`hub::serve` under the holder `espx desktop`), so `espx mcp` and
+CLI commands in other processes reach a board the app has open through it;
+when another espx process already serves, `serve` fails and the store tries
+again on each poll, taking over once that process exits. Output is one
 component: a `Console` model per stream and a `views::output::OutputView`
 over it (level filter, Follow, Clear, the list), which follows the
 output to the bottom while Follow is on (it starts at `output.follow`) and

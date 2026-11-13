@@ -9,7 +9,7 @@ use espx_core::doctor;
 use espx_core::espflash;
 use espx_core::event::now_ms;
 use espx_core::exec::Sink;
-use espx_core::hub::Hub;
+use espx_core::hub::{self, Hub, Server};
 use espx_core::paths;
 use espx_core::setup;
 use espx_core::tools::{self, Tool};
@@ -60,6 +60,7 @@ pub struct Store {
     pub board_tasks: HashMap<String, BoardTask>,
     pub connections: Entity<Connections>,
     hub: Arc<Hub>,
+    server: Option<Server>,
     sessions: HashMap<ProjectId, Running>,
     monitors: HashMap<String, Monitoring>,
     listed_all: Option<bool>,
@@ -77,6 +78,10 @@ pub struct Store {
 }
 
 impl EventEmitter<StoreEvent> for Store {}
+
+fn serve(hub: &Arc<Hub>) -> Option<Server> {
+    hub::serve(Arc::clone(hub), &paths::hub_socket(), HOLDER).ok()
+}
 
 impl Store {
     pub fn new(cx: &mut Context<Store>) -> Store {
@@ -105,6 +110,7 @@ impl Store {
             now: now_ms(),
             board_tasks: HashMap::new(),
             connections,
+            server: serve(&hub),
             hub,
             sessions: HashMap::new(),
             monitors: HashMap::new(),
@@ -467,6 +473,9 @@ impl Store {
     }
 
     fn refresh(&mut self, live: Live, all: bool, cx: &mut Context<Store>) {
+        if self.server.is_none() {
+            self.server = serve(&self.hub);
+        }
         if self.listed_all == Some(all) {
             let before: HashSet<&str> = self
                 .live
