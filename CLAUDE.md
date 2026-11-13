@@ -1330,7 +1330,14 @@ the poll's reading of that folder) already allows the call, the row says
 **Needs you.** A flash that only a person can rescue (`recover::NeedsHuman`:
 `download_mode` or `replug`) shows as a warning banner under the crumb bar,
 on every page, until it is resolved, and raises a toast when it first
-appears. There are two sources and no new protocol. A desktop Run flashes
+appears (`StoreEvent::NeedsYou`, for a run when its session first fails with
+a need, for an agent when its entry first shows up). The same event calls
+gpui's `Window::request_attention`, which on macOS is
+`NSApplication requestUserAttention:` with the informational request: the
+Dock icon bounces once, and only when the window is not the key window, so
+a person in another app sees that the board needs them; the critical
+request, which bounces until the app is activated, would be too insistent
+for a prompt that also waits on screen. There are two sources and no new protocol. A desktop Run flashes
 through `recover::flash_with_retry`, like the MCP server, and keeps the
 diagnosis in `Phase::Failed { needs }` with the board id it resolved
 (`RunSession::board`); errors before the flash (no board, `BoardNotAttached`)

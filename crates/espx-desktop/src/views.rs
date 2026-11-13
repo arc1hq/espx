@@ -241,7 +241,10 @@ impl Workspace {
         let connections = store.read(cx).connections.clone();
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.subscribe(&store, |workspace, _, event, cx| {
+            cx.subscribe_in(&store, window, |workspace, _, event, window, cx| {
+                if matches!(event, StoreEvent::NeedsYou(_)) {
+                    window.request_attention();
+                }
                 workspace.handle_store_event(event, cx);
             }),
             cx.observe_window_appearance(window, |_, window, cx| {

@@ -53,6 +53,7 @@ pub enum BoardTask {
 
 struct Running {
     session: Entity<RunSession>,
+    announced: Option<HumanAction>,
     _changes: Subscription,
 }
 
@@ -599,14 +600,15 @@ impl Store {
             return running.session.clone();
         }
         let session = cx.new(RunSession::new);
-        let changes = cx.observe(&session, |store, session, cx| {
-            store.session_changed(&session, cx);
+        let changes = cx.observe(&session, move |store, session, cx| {
+            store.session_changed(id, &session, cx);
             cx.notify();
         });
         self.sessions.insert(
             id,
             Running {
                 session: session.clone(),
+                announced: None,
                 _changes: changes,
             },
         );
@@ -646,9 +648,23 @@ impl Store {
         cx.notify();
     }
 
-    fn session_changed(&mut self, session: &Entity<RunSession>, cx: &mut Context<Store>) {
+    fn session_changed(
+        &mut self,
+        id: ProjectId,
+        session: &Entity<RunSession>,
+        cx: &mut Context<Store>,
+    ) {
         let session = session.read(cx);
-        if let (Phase::Running { .. }, Some(board)) = (&session.phase, session.board.clone()) {
+        let need = session.needs().map(|needs| Need {
+            board: session.board.clone(),
+            action: needs.action,
+            asker: Asker::Run(id),
+            since: 0,
+        });
+        let running = matches!(session.phase, Phase::Running { .. });
+        let board = session.board.clone();
+        self.announce(id, need.as_ref(), cx);
+        if let (true, Some(board)) = (running, board) {
             let before = self.resolved.len();
             self.resolved.extend(
                 self.agent_needs
@@ -659,6 +675,20 @@ impl Store {
             if self.resolved.len() != before {
                 self.update_agent_needs(cx);
             }
+        }
+    }
+
+    fn announce(&mut self, id: ProjectId, need: Option<&Need>, cx: &mut Context<Store>) {
+        let action = need.map(|need| need.action);
+        let Some(running) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        if running.announced == action {
+            return;
+        }
+        running.announced = action;
+        if let Some(need) = need {
+            cx.emit(StoreEvent::NeedsYou(self.need_title(need)));
         }
     }
 
