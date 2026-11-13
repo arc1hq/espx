@@ -166,6 +166,8 @@ fn run_state(session: &RunSession, now: u64) -> (AnyElement, String) {
                 live::uptime(now.saturating_sub(*since))
             ),
         ),
+        Phase::Cleaning => (spinner(), "Cleaning".to_string()),
+        Phase::Done { summary } => (Indicator::idle().into_any_element(), summary.clone()),
         Phase::Stopped => (Indicator::idle().into_any_element(), "Stopped".to_string()),
         Phase::Failed { message, .. } => (
             Indicator::dot(Color::Error).into_any_element(),

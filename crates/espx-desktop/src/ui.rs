@@ -24,7 +24,7 @@ pub use layout::{
     Banner, Callout, Card, EmptyState, Page, ProgressBar, Section, StatusStrip, Tab, TabBar,
 };
 pub use list::{Details, Disclosure, List, ListItem, SettingGroup, SettingRow};
-pub use menu::{bind_keys as bind_menu_keys, ContextMenu, DropdownMenu, MenuEntry};
+pub use menu::{bind_keys as bind_menu_keys, ContextMenu, DropdownMenu, MenuEntry, SplitButton};
 pub use overlay::{Modal, ModalSize, Popover, Toast};
 pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
 pub use select::Select;

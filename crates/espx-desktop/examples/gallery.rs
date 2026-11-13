@@ -12,7 +12,7 @@ use espx_desktop::ui::{
 };
 use espx_desktop::ui::{
     Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, FormField, InputEvent,
-    InputField, MenuEntry, Modal, ModalSize, StepState, SwitchField, TextInput,
+    InputField, MenuEntry, Modal, ModalSize, SplitButton, StepState, SwitchField, TextInput,
 };
 use espx_desktop::{settings, theme, ui};
 use gpui::{
@@ -331,6 +331,23 @@ fn menu_samples() -> Div {
                         .icon(IconName::Trash)
                         .color(Color::Error),
                 ),
+        )
+        .child(
+            SplitButton::new(
+                "gallery-split",
+                Button::new("gallery-split-run", "Run")
+                    .icon(IconName::Play)
+                    .key_hint(KeyHint::new("cmd-r"))
+                    .on_click(|_, _, _| {}),
+            )
+            .style(ButtonStyle::Filled)
+            .entry(MenuEntry::new("Build", |_, _| {}).icon(IconName::Wrench))
+            .entry(MenuEntry::new("Flash", |_, _| {}).icon(IconName::Chip))
+            .entry(
+                MenuEntry::new("Clean", |_, _| {})
+                    .icon(IconName::Trash)
+                    .disabled(true),
+            ),
         )
         .child(
             ContextMenu::new(
@@ -927,7 +944,7 @@ impl GalleryView {
             .child(callouts())
             .child(Section::new("Forms and dialogs").description("Modal in place with a body of form fields; in the app it sits on a scrim."))
             .child(self.form_sample(cx))
-            .child(Section::new("Menus").description("DropdownMenu: an IconButton that opens a menu of entries. ContextMenu: any element whose entries open at the pointer on a right click."))
+            .child(Section::new("Menus").description("DropdownMenu: an IconButton that opens a menu of entries. ContextMenu: any element whose entries open at the pointer on a right click. SplitButton: a primary button with a chevron that opens the other actions; an entry can be disabled."))
             .child(menu_samples())
             .child(Section::new("List").description("List, ListItem, slots, descriptions, a fixed action column and a Disclosure."))
             .child(list_sample())

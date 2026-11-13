@@ -1,7 +1,7 @@
 use crate::connections::Connections;
 use crate::live::{self, Asker, Live, Need, Opened, ProjectId, Readers, Reading, Setup, Toolchain};
 use crate::monitor::{BoardMonitor, Watching};
-use crate::session::{Phase, RunOptions, RunSession, HOLDER};
+use crate::session::{Mode, Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
 use espx_core::board::BoardId;
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
@@ -355,12 +355,26 @@ impl Store {
     }
 
     pub fn run(&mut self, id: ProjectId, cx: &mut Context<Store>) {
+        self.start(id, Mode::Run, cx);
+    }
+
+    pub fn busy(&self, id: ProjectId, cx: &gpui::App) -> bool {
+        self.session(id)
+            .is_some_and(|session| session.read(cx).phase.busy())
+    }
+
+    pub fn start(&mut self, id: ProjectId, mode: Mode, cx: &mut Context<Store>) {
         let Some(project) = self.project(id).map(|opened| opened.project.clone()) else {
             return;
         };
-        for (other, running) in &self.sessions {
-            if *other != id {
-                running.session.update(cx, RunSession::stop);
+        if mode == Mode::Clean && self.busy(id, cx) {
+            return;
+        }
+        if matches!(mode, Mode::Run | Mode::Flash) {
+            for (other, running) in &self.sessions {
+                if *other != id {
+                    running.session.update(cx, RunSession::stop);
+                }
             }
         }
         let hub = Arc::clone(&self.hub);
@@ -370,7 +384,9 @@ impl Store {
             monitor_baud: settings.boards.monitor_baud,
         };
         let session = self.session_for(id, cx);
-        session.update(cx, |session, cx| session.start(project, hub, options, cx));
+        session.update(cx, |session, cx| {
+            session.start(mode, project, hub, options, cx);
+        });
     }
 
     pub fn stop(&mut self, id: ProjectId, cx: &mut Context<Store>) {

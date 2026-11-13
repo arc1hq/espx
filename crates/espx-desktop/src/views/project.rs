@@ -1,7 +1,7 @@
 use super::output::{self, OutputView};
-use super::{dispatch, navigate, on_store, Page, RunProject};
+use super::{dispatch, mode_action, navigate, on_store, BuildProject, Page, RunProject};
 use crate::live::{uptime, Opened, ProjectId};
-use crate::session::{Phase, RunSession};
+use crate::session::{Mode, Phase, RunSession};
 use crate::store::Store;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
@@ -45,12 +45,16 @@ impl ProjectView {
     fn status(opened: &Opened, session: Option<&RunSession>, store: &Store) -> StatusStrip {
         let board = store.live.boards.first().map(crate::live::Board::label);
         let phase = session.map_or(&Phase::Idle, |session| &session.phase);
+        let mode = session.map_or(Mode::Run, |session| session.mode);
         match phase {
             Phase::Idle | Phase::Stopped => {
                 let message = match (board, phase) {
-                    (_, Phase::Stopped) => {
-                        "Stopped. The board keeps running its firmware.".to_string()
-                    }
+                    (_, Phase::Stopped) => match mode {
+                        Mode::Run => "Stopped. The board keeps running its firmware.".to_string(),
+                        Mode::Build => "Build stopped.".to_string(),
+                        Mode::Flash => "Stopped before flashing.".to_string(),
+                        Mode::Clean => "Clean stopped.".to_string(),
+                    },
                     (Some(board), _) => format!(
                         "Ready. Run builds {}, flashes it to {board} and shows what it prints here.",
                         opened.project.name
@@ -79,6 +83,21 @@ impl ProjectView {
                 .tone(Some(Severity::Success))
                 .leading(Indicator::dot(Color::Success))
                 .detail(format!("up {}", uptime(store.now.saturating_sub(*since)))),
+            Phase::Cleaning => StatusStrip::new("Cleaning")
+                .leading(
+                    Icon::new(IconName::Loader)
+                        .spinning()
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .detail("cargo clean: removing the build artifacts"),
+            Phase::Done { summary } => StatusStrip::new(summary.clone())
+                .tone(Some(Severity::Success))
+                .leading(
+                    Icon::new(IconName::CircleCheck)
+                        .size(IconSize::Small)
+                        .color(Color::Success),
+                ),
             Phase::Failed { message, needs } => StatusStrip::new(message.clone())
                 .tone(Some(Severity::Error))
                 .leading(
@@ -93,7 +112,9 @@ impl ProjectView {
                 .end_slot(
                     Button::new("retry-run", "Try again")
                         .size(ButtonSize::Compact)
-                        .on_click(dispatch(RunProject)),
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(mode_action(mode), cx);
+                        }),
                 ),
         }
     }
@@ -281,19 +302,28 @@ fn blank_output(cx: &App) -> AnyElement {
                 )
                 .child(Label::new("No output yet").weight(FontWeight::SEMIBOLD))
                 .child(
-                    Label::new("Run builds the project, flashes it to the board and shows what the firmware prints.")
+                    Label::new("Run builds the project, flashes it to the board and shows what the firmware prints. Build only compiles it.")
                         .size(LabelSize::Small)
                         .color(Color::Muted)
                         .text_center(),
                 )
                 .child(
-                    div().mt(Spacing::Large.px()).child(
-                        Button::new("blank-run", "Run")
-                            .style(ButtonStyle::Filled)
-                            .icon(IconName::Play)
-                            .key_binding(RunProject)
-                            .on_click(dispatch(RunProject)),
-                    ),
+                    h_flex()
+                        .mt(Spacing::Large.px())
+                        .gap(Spacing::Small.px())
+                        .child(
+                            Button::new("blank-run", "Run")
+                                .style(ButtonStyle::Filled)
+                                .icon(IconName::Play)
+                                .key_binding(RunProject)
+                                .on_click(dispatch(RunProject)),
+                        )
+                        .child(
+                            Button::new("blank-build", "Build")
+                                .icon(IconName::Wrench)
+                                .key_binding(BuildProject)
+                                .on_click(dispatch(BuildProject)),
+                        ),
                 ),
         )
         .into_any_element()

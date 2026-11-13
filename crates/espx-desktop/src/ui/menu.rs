@@ -1,4 +1,8 @@
-use super::{prelude::*, Icon, IconButton, IconName, IconSize, Label, LabelSize};
+use super::button::{foreground, Corners};
+use super::{
+    prelude::*, Button, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize,
+    KeyHint, Label, LabelSize,
+};
 use gpui::{
     actions, anchored, deferred, point, relative, Action, Anchor, AnyElement, Entity, FocusHandle,
     KeyBinding, MouseButton, Pixels, Point, WeakEntity,
@@ -36,6 +40,8 @@ pub struct MenuEntry {
     label: SharedString,
     leading: Option<Leading>,
     color: Color,
+    disabled: bool,
+    binding: Option<Box<dyn Action>>,
     on_select: EntryHandler,
 }
 
@@ -48,15 +54,26 @@ impl MenuEntry {
             label: label.into(),
             leading: None,
             color: Color::Default,
+            disabled: false,
+            binding: None,
             on_select: Rc::new(on_select),
         }
     }
 
     pub fn action(label: impl Into<SharedString>, action: impl Action) -> MenuEntry {
         let action: Box<dyn Action> = Box::new(action);
-        MenuEntry::new(label, move |window, cx| {
+        let binding = Some(action.boxed_clone());
+        let mut entry = MenuEntry::new(label, move |window, cx| {
             window.dispatch_action(action.boxed_clone(), cx);
-        })
+        });
+        entry.binding = binding;
+        entry
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> MenuEntry {
+        self.disabled = disabled;
+        self
     }
 
     #[must_use]
@@ -196,7 +213,7 @@ fn choose(state: &WeakEntity<MenuState>, entries: &[MenuEntry], window: &mut Win
     }) else {
         return;
     };
-    if let Some(entry) = entries.get(index) {
+    if let Some(entry) = entries.get(index).filter(|entry| !entry.disabled) {
         (entry.on_select)(window, cx);
     }
 }
@@ -223,7 +240,12 @@ fn leading(leading: Option<Leading>, aligned: bool) -> Option<AnyElement> {
     }
 }
 
-fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> impl IntoElement {
+fn surface(
+    state: &Entity<MenuState>,
+    entries: &Rc<[MenuEntry]>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme().clone();
     let colors = theme.colors();
     let highlight = colors.ghost_element_hover;
@@ -275,6 +297,16 @@ fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> im
             let hover = weak.clone();
             let click = weak.clone();
             let entries = Rc::clone(entries);
+            let enabled = !entry.disabled;
+            let hint = entry
+                .binding
+                .as_ref()
+                .and_then(|action| window.highest_precedence_binding_for_action(action.as_ref()))
+                .map(|binding| {
+                    KeyHint::for_binding(&binding)
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder)
+                });
             h_flex()
                 .id(index)
                 .h(px(26.))
@@ -282,27 +314,35 @@ fn surface(state: &Entity<MenuState>, entries: &Rc<[MenuEntry]>, cx: &App) -> im
                 .pr(Spacing::Large.px())
                 .gap(Spacing::Small.px())
                 .rounded(px(5.))
-                .cursor_pointer()
-                .when(index == highlighted, |row| row.bg(highlight))
-                .on_hover(move |hovered, _, cx| {
-                    if *hovered {
-                        hover
-                            .update(cx, |state, cx| state.highlight(index, cx))
-                            .ok();
-                    }
-                })
-                .on_click(move |_, window, cx| {
-                    click
-                        .update(cx, |state, cx| state.highlight(index, cx))
-                        .ok();
-                    choose(&click, &entries, window, cx);
+                .when(enabled, |row| {
+                    row.cursor_pointer()
+                        .when(index == highlighted, |row| row.bg(highlight))
+                        .on_hover(move |hovered, _, cx| {
+                            if *hovered {
+                                hover
+                                    .update(cx, |state, cx| state.highlight(index, cx))
+                                    .ok();
+                            }
+                        })
+                        .on_click(move |_, window, cx| {
+                            click
+                                .update(cx, |state, cx| state.highlight(index, cx))
+                                .ok();
+                            choose(&click, &entries, window, cx);
+                        })
                 })
                 .children(leading(entry.leading, aligned))
                 .child(
                     Label::new(entry.label.clone())
                         .size(LabelSize::Small)
-                        .color(entry.color),
+                        .color(if enabled {
+                            entry.color
+                        } else {
+                            Color::Disabled
+                        })
+                        .grow(),
                 )
+                .children(hint.map(|hint| div().pl(Spacing::XLarge.px()).child(hint)))
         }))
 }
 
@@ -341,7 +381,7 @@ pub(super) fn overlay(
                 .anchor(Anchor::TopRight)
                 .offset(point(px(0.), px(4.)))
                 .snap_to_window_with_margin(px(8.))
-                .child(surface(state, entries, cx)),
+                .child(surface(state, entries, window, cx)),
         )
         .with_priority(2),
     );
@@ -359,7 +399,7 @@ fn at_pointer(
         anchored()
             .position(pointer)
             .offset(point(px(2.), px(2.)))
-            .child(surface(state, entries, cx)),
+            .child(surface(state, entries, window, cx)),
     )
     .with_priority(2);
     [backdrop(state, window), menu.into_any_element()]
@@ -431,6 +471,92 @@ impl RenderOnce for DropdownMenu {
             .child(on_open(div(), &state, 0, true).child(trigger))
             .when(open, |dropdown| {
                 dropdown.children(overlay(&state, &entries, window, cx))
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SplitButton {
+    id: ElementId,
+    primary: Button,
+    style: ButtonStyle,
+    size: ButtonSize,
+    entries: Vec<MenuEntry>,
+}
+
+impl SplitButton {
+    pub fn new(id: impl Into<ElementId>, primary: Button) -> SplitButton {
+        SplitButton {
+            id: id.into(),
+            primary,
+            style: ButtonStyle::default(),
+            size: ButtonSize::default(),
+            entries: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn style(mut self, style: ButtonStyle) -> SplitButton {
+        self.style = style;
+        self
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ButtonSize) -> SplitButton {
+        self.size = size;
+        self
+    }
+
+    #[must_use]
+    pub fn entry(mut self, entry: MenuEntry) -> SplitButton {
+        self.entries.push(entry);
+        self
+    }
+}
+
+impl RenderOnce for SplitButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| MenuState::new(cx));
+        let entries: Rc<[MenuEntry]> = self.entries.into();
+        let (open, trigger_focus) = {
+            let state = state.read(cx);
+            (state.is_open(), state.trigger().clone())
+        };
+        let weak = state.downgrade();
+        let chevron = ButtonLike::new("split-menu")
+            .style(self.style)
+            .size(self.size)
+            .square()
+            .corners(Corners::Right)
+            .track_focus(&trigger_focus)
+            .toggle_state(open)
+            .on_click(move |event, window, cx| {
+                if event.is_keyboard() {
+                    return;
+                }
+                weak.update(cx, |state, cx| state.toggle(0, window, cx))
+                    .ok();
+            })
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(IconSize::XSmall)
+                    .color(foreground(self.style)),
+            );
+        h_flex()
+            .id(self.id)
+            .relative()
+            .flex_none()
+            .gap(px(1.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                self.primary
+                    .style(self.style)
+                    .size(self.size)
+                    .corners(Corners::Left),
+            )
+            .child(on_open(div(), &state, 0, !entries.is_empty()).child(chevron))
+            .when(open, |split| {
+                split.children(overlay(&state, &entries, window, cx))
             })
     }
 }

@@ -1,7 +1,7 @@
 use super::{
-    CheckToolchain, ConfirmErase, ConnectClient, GoBack, GoForward, InstallToolchain, Navigate,
-    NewProject, OpenFolder, OpenMonitor, OpenSettings, Page, Quit, ResetBoard, RunProject,
-    ShowKeyBindings, StopProject, ToggleSidebar, ToggleTheme, Travel,
+    BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
+    GoForward, InstallToolchain, Navigate, NewProject, OpenFolder, OpenMonitor, OpenSettings, Page,
+    Quit, ResetBoard, RunProject, ShowKeyBindings, StopProject, ToggleSidebar, ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -44,6 +44,11 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
             },
             RunProject,
         ));
+        commands.push(Command::new(format!("Build {name}"), BuildProject));
+        commands.push(Command::new(format!("Flash {name}"), FlashProject));
+        if !store.busy(opened.id, cx) {
+            commands.push(Command::new(format!("Clean {name}"), CleanProject));
+        }
     }
     let stoppable = current
         .or_else(|| store.running(cx))

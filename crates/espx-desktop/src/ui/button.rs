@@ -60,6 +60,14 @@ enum ButtonWidth {
     Square,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Corners {
+    #[default]
+    All,
+    Left,
+    Right,
+}
+
 #[derive(IntoElement)]
 pub struct ButtonLike {
     id: ElementId,
@@ -68,6 +76,7 @@ pub struct ButtonLike {
     disabled: bool,
     selected: bool,
     width: ButtonWidth,
+    corners: Corners,
     focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
     children: Vec<AnyElement>,
@@ -82,6 +91,7 @@ impl ButtonLike {
             disabled: false,
             selected: false,
             width: ButtonWidth::Auto,
+            corners: Corners::All,
             focus: None,
             on_click: None,
             children: Vec::new(),
@@ -113,9 +123,24 @@ impl ButtonLike {
     }
 
     #[must_use]
-    fn square(mut self) -> ButtonLike {
+    pub(super) fn square(mut self) -> ButtonLike {
         self.width = ButtonWidth::Square;
         self
+    }
+
+    #[must_use]
+    pub(super) fn corners(mut self, corners: Corners) -> ButtonLike {
+        self.corners = corners;
+        self
+    }
+}
+
+pub(super) fn foreground(style: ButtonStyle) -> Color {
+    match style {
+        ButtonStyle::Filled => Color::Inverse,
+        ButtonStyle::Destructive => Color::Custom(gpui::white()),
+        ButtonStyle::Outlined => Color::Default,
+        ButtonStyle::Subtle => Color::Muted,
     }
 }
 
@@ -193,7 +218,11 @@ impl RenderOnce for ButtonLike {
                 ButtonWidth::Square => button.w(self.size.height()).justify_center(),
             })
             .gap(px(6.))
-            .rounded(self.size.radius())
+            .map(|button| match self.corners {
+                Corners::All => button.rounded(self.size.radius()),
+                Corners::Left => button.rounded_l(self.size.radius()),
+                Corners::Right => button.rounded_r(self.size.radius()),
+            })
             .border_1()
             .border_color(border)
             .bg(background)
@@ -281,6 +310,12 @@ impl Button {
         self.color = Some(color);
         self
     }
+
+    #[must_use]
+    pub(super) fn corners(mut self, corners: Corners) -> Button {
+        self.base = self.base.corners(corners);
+        self
+    }
 }
 
 impl Clickable for Button {
@@ -306,12 +341,7 @@ impl Toggleable for Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let color = self.color.unwrap_or(match self.base.style {
-            ButtonStyle::Filled => Color::Inverse,
-            ButtonStyle::Destructive => Color::Custom(gpui::white()),
-            ButtonStyle::Outlined => Color::Default,
-            ButtonStyle::Subtle => Color::Muted,
-        });
+        let color = self.color.unwrap_or(foreground(self.base.style));
         let hint = match self.base.style {
             ButtonStyle::Filled | ButtonStyle::Destructive => Color::Disabled,
             ButtonStyle::Outlined | ButtonStyle::Subtle => Color::Placeholder,

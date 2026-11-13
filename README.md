@@ -9,7 +9,8 @@ the espx desktop app, and espx.dev in the browser. They share one core. This
 repository holds that core, the terminal tool and the start of the desktop
 app (`cargo run -p espx-desktop`: create a project from esp-generate's
 template on Cmd-N or open one, and Run builds, flashes and shows the board's
-output and problems; open projects come back at the next launch; plus the
+output and problems, with Build, Flash and Clean beside it on their own;
+open projects come back at the next launch; plus the
 toolchain, attached boards with reset, erase, an inline rename and a live
 serial monitor you can type into, AI agent clients connected or disconnected
 in one click, what each project's agents may do, and their calls as they

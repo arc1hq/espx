@@ -18,9 +18,9 @@ use gpui::{
 };
 use std::io::Write;
 use views::{
-    CheckToolchain, Dismiss, GoBack, GoForward, InstallToolchain, Navigate, NewProject, OpenFolder,
-    OpenSettings, Page, Quit, RunProject, ShowKeyBindings, StopProject, ToggleCommandPalette,
-    ToggleSidebar, ToggleTheme, Workspace,
+    BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward,
+    InstallToolchain, Navigate, NewProject, OpenFolder, OpenSettings, Page, Quit, RunProject,
+    ShowKeyBindings, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -65,6 +65,22 @@ fn report(opened: gpui::Result<()>) {
             "error: could not open the settings window: {error}"
         )
         .ok();
+    }
+}
+
+fn project_menu() -> Menu {
+    let items = vec![
+        MenuItem::action("Run", RunProject),
+        MenuItem::action("Stop", StopProject),
+        MenuItem::separator(),
+        MenuItem::action("Build", BuildProject),
+        MenuItem::action("Flash", FlashProject),
+        MenuItem::action("Clean", CleanProject),
+    ];
+    Menu {
+        name: "Project".into(),
+        disabled: false,
+        items,
     }
 }
 
@@ -117,6 +133,9 @@ fn main() {
                 KeyBinding::new("cmd-o", OpenFolder, None),
                 KeyBinding::new("cmd-r", RunProject, None),
                 KeyBinding::new("cmd-.", StopProject, None),
+                KeyBinding::new("cmd-shift-b", BuildProject, None),
+                KeyBinding::new("cmd-u", FlashProject, None),
+                KeyBinding::new("cmd-shift-k", CleanProject, None),
                 KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
                 KeyBinding::new("cmd-k", ToggleCommandPalette, None),
                 KeyBinding::new("cmd-left", GoBack, Some("Workspace")),
@@ -145,6 +164,7 @@ fn main() {
                     ],
                 },
                 view_menu(),
+                project_menu(),
                 go_menu(),
             ]);
             cx.on_window_closed(|cx, _| {

@@ -13,7 +13,7 @@ mod toolchain;
 use crate::connections::ConnectionsEvent;
 use crate::history::History;
 use crate::live::{Allow, Asker, Need, ProjectId};
-use crate::session::RunSession;
+use crate::session::{Mode, RunSession};
 use crate::store::{Store, StoreEvent};
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
@@ -24,7 +24,7 @@ use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize,
-    KeyHint, Label, LabelSize, Modal, Toast,
+    KeyHint, Label, LabelSize, MenuEntry, Modal, SplitButton, Toast,
 };
 use gpui::{
     actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
@@ -75,6 +75,9 @@ actions!(
         CheckToolchain,
         InstallToolchain,
         RunProject,
+        BuildProject,
+        FlashProject,
+        CleanProject,
         StopProject,
         GoBack,
         GoForward,
@@ -180,6 +183,15 @@ pub use new_project::bind_keys as bind_new_project_keys;
 
 pub fn navigate(page: Page) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     dispatch(Navigate { page })
+}
+
+pub fn mode_action(mode: Mode) -> Box<dyn Action> {
+    match mode {
+        Mode::Run => Box::new(RunProject),
+        Mode::Build => Box::new(BuildProject),
+        Mode::Flash => Box::new(FlashProject),
+        Mode::Clean => Box::new(CleanProject),
+    }
 }
 
 pub fn dispatch(
@@ -450,9 +462,9 @@ impl Workspace {
             .clone()
     }
 
-    fn run_current(&mut self, cx: &mut Context<Workspace>) {
+    fn start_current(&mut self, mode: Mode, cx: &mut Context<Workspace>) {
         if let Some(id) = self.current_project() {
-            self.store.update(cx, |store, cx| store.run(id, cx));
+            self.store.update(cx, |store, cx| store.start(id, mode, cx));
         }
     }
 
@@ -566,15 +578,17 @@ impl Workspace {
     fn crumb_actions(&self, cx: &App) -> Option<AnyElement> {
         let id = self.current_project()?;
         let store = self.store.read(cx);
-        let busy = store
-            .session(id)
-            .is_some_and(|session| session.read(cx).phase.busy());
+        let busy = store.busy(id, cx);
         let running = store.session(id).is_some_and(|session| {
             matches!(
                 session.read(cx).phase,
                 crate::session::Phase::Running { .. }
             )
         });
+        let run = Button::new("run", if running { "Run again" } else { "Run" })
+            .icon(IconName::Play)
+            .key_binding(RunProject)
+            .on_click(dispatch(RunProject));
         Some(
             h_flex()
                 .flex_none()
@@ -587,11 +601,15 @@ impl Workspace {
                     )
                 })
                 .child(
-                    Button::new("run", if running { "Run again" } else { "Run" })
+                    SplitButton::new("run-split", run)
                         .style(ButtonStyle::Filled)
-                        .icon(IconName::Play)
-                        .key_binding(RunProject)
-                        .on_click(dispatch(RunProject)),
+                        .entry(MenuEntry::action("Build", BuildProject).icon(IconName::Wrench))
+                        .entry(MenuEntry::action("Flash", FlashProject).icon(IconName::Chip))
+                        .entry(
+                            MenuEntry::action("Clean", CleanProject)
+                                .icon(IconName::Trash)
+                                .disabled(busy),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -1031,7 +1049,18 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &GoBack, _, cx| workspace.go_back(cx)))
             .on_action(cx.listener(|workspace, _: &GoForward, _, cx| workspace.go_forward(cx)))
-            .on_action(cx.listener(|workspace, _: &RunProject, _, cx| workspace.run_current(cx)))
+            .on_action(cx.listener(|workspace, _: &RunProject, _, cx| {
+                workspace.start_current(Mode::Run, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &BuildProject, _, cx| {
+                workspace.start_current(Mode::Build, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &FlashProject, _, cx| {
+                workspace.start_current(Mode::Flash, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &CleanProject, _, cx| {
+                workspace.start_current(Mode::Clean, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &StopProject, _, cx| workspace.stop_current(cx)))
             .on_action(cx.listener(|workspace, _: &OpenFolder, _, cx| {
                 workspace.store.update(cx, Store::open_folder);
@@ -1156,9 +1185,9 @@ pub fn session_glyph(session: Option<&Entity<RunSession>>, cx: &App) -> Option<A
     let phase = &session?.read(cx).phase;
     let color = match phase {
         Phase::Running { .. } => Color::Success,
-        Phase::Building { .. } | Phase::Flashing { .. } => Color::Accent,
+        Phase::Building { .. } | Phase::Flashing { .. } | Phase::Cleaning => Color::Accent,
         Phase::Failed { .. } => Color::Error,
-        Phase::Idle | Phase::Stopped => return None,
+        Phase::Idle | Phase::Done { .. } | Phase::Stopped => return None,
     };
     Some(espx_desktop::ui::Indicator::dot(color).into_any_element())
 }

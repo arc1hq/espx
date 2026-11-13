@@ -333,7 +333,13 @@ fn work(store: &Store, detailed: bool, cx: &App) -> Option<(Page, Vec<AnyElement
                     format!("running {:02}:{:02}", seconds / 60, seconds % 60),
                 )
             }
-            Phase::Idle | Phase::Stopped | Phase::Failed { .. } => return None,
+            Phase::Cleaning => (
+                parts.icon(IconName::Loader, Color::ChromeMuted),
+                "cleaning".to_string(),
+            ),
+            Phase::Idle | Phase::Done { .. } | Phase::Stopped | Phase::Failed { .. } => {
+                return None
+            }
         };
         Some((
             Page::Project(opened.id),

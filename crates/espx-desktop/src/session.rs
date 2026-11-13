@@ -3,6 +3,7 @@ use crate::stream;
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Diagnostic, Project};
 use espx_core::config::{self, ProjectConfig};
+use espx_core::espflash::{self, FlashLine};
 use espx_core::event::{now_ms, Event, Frame};
 use espx_core::exec::Sink;
 use espx_core::hub::{FlashOptions, Hub, MonitorOptions, Sequenced};
@@ -19,6 +20,42 @@ use std::time::Instant;
 
 pub const HOLDER: &str = "espx desktop";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Run,
+    Build,
+    Flash,
+    Clean,
+}
+
+impl Mode {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Mode::Run => "Run",
+            Mode::Build => "Build",
+            Mode::Flash => "Flash",
+            Mode::Clean => "Clean",
+        }
+    }
+
+    fn stopped(self) -> &'static str {
+        match self {
+            Mode::Run => "Stopped watching. The board keeps running its firmware.",
+            Mode::Build => "Build stopped.",
+            Mode::Flash => "Stopped before flashing.",
+            Mode::Clean => "Clean stopped.",
+        }
+    }
+
+    fn touches_board(self) -> bool {
+        match self {
+            Mode::Run | Mode::Flash => true,
+            Mode::Build | Mode::Clean => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
@@ -33,6 +70,10 @@ pub enum Phase {
         board: String,
         since: u64,
     },
+    Cleaning,
+    Done {
+        summary: String,
+    },
     Stopped,
     Failed {
         message: String,
@@ -43,8 +84,11 @@ pub enum Phase {
 impl Phase {
     pub fn busy(&self) -> bool {
         match self {
-            Phase::Building { .. } | Phase::Flashing { .. } | Phase::Running { .. } => true,
-            Phase::Idle | Phase::Stopped | Phase::Failed { .. } => false,
+            Phase::Building { .. }
+            | Phase::Flashing { .. }
+            | Phase::Running { .. }
+            | Phase::Cleaning => true,
+            Phase::Idle | Phase::Done { .. } | Phase::Stopped | Phase::Failed { .. } => false,
         }
     }
 }
@@ -81,6 +125,7 @@ enum Update {
 }
 
 pub struct RunSession {
+    pub mode: Mode,
     pub phase: Phase,
     pub board: Option<String>,
     pub console: Entity<Console>,
@@ -92,6 +137,7 @@ pub struct RunSession {
 impl RunSession {
     pub fn new(cx: &mut Context<RunSession>) -> RunSession {
         RunSession {
+            mode: Mode::Run,
             phase: Phase::Idle,
             board: None,
             console: cx.new(|_| Console::new()),
@@ -103,6 +149,7 @@ impl RunSession {
 
     pub fn start(
         &mut self,
+        mode: Mode,
         project: Project,
         hub: Arc<Hub>,
         options: RunOptions,
@@ -111,22 +158,32 @@ impl RunSession {
         self.cancel.store(true, Ordering::SeqCst);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Arc::clone(&cancel);
-        self.problems.clear();
+        if mode != Mode::Clean {
+            self.problems.clear();
+        }
         if options.clear_output || self.console.read(cx).is_empty() {
             self.console.update(cx, Console::clear);
         }
-        self.phase = Phase::Building {
-            crates: 0,
-            current: "Starting cargo".to_string(),
+        self.mode = mode;
+        self.phase = match mode {
+            Mode::Clean => Phase::Cleaning,
+            Mode::Run | Mode::Build | Mode::Flash => Phase::Building {
+                crates: 0,
+                current: "Starting cargo".to_string(),
+            },
         };
         cx.notify();
         let (sender, receiver) = mpsc::channel();
         let spawned = thread::Builder::new()
-            .name(format!("espx-run-{}", project.name))
-            .spawn(move || work(&project, &hub, options.monitor_baud, &cancel, &sender));
+            .name(format!(
+                "espx-{}-{}",
+                mode.verb().to_lowercase(),
+                project.name
+            ))
+            .spawn(move || work(mode, &project, &hub, options.monitor_baud, &cancel, &sender));
         if let Err(error) = spawned {
             self.phase = Phase::Failed {
-                message: format!("Could not start the run: {error}"),
+                message: format!("Could not start: {error}"),
                 needs: None,
             };
             return;
@@ -146,6 +203,8 @@ impl RunSession {
             | Phase::Building { .. }
             | Phase::Flashing { .. }
             | Phase::Running { .. }
+            | Phase::Cleaning
+            | Phase::Done { .. }
             | Phase::Stopped => None,
         }
     }
@@ -209,25 +268,32 @@ fn note(updates: &Sender<Update>, note: Note, text: impl Into<String>, detail: O
 }
 
 fn work(
+    mode: Mode,
     project: &Project,
     hub: &Arc<Hub>,
-    baud: u32,
+    monitor_baud: u32,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
 ) {
     let mut needs = None;
-    match run(project, hub, baud, cancel, updates, &mut needs) {
-        Ok(()) | Err(Error::Interrupted) => {
-            note(
-                updates,
-                Note::Stop,
-                "Stopped watching. The board keeps running its firmware.",
-                None,
-            );
+    let result = match mode {
+        Mode::Run => run(project, hub, monitor_baud, cancel, updates, &mut needs).map(|()| None),
+        Mode::Build => build(project, cancel, updates).map(Some),
+        Mode::Flash => flash_only(project, hub, cancel, updates, &mut needs).map(Some),
+        Mode::Clean => clean(project, cancel, updates).map(Some),
+    };
+    match result {
+        Ok(Some(summary)) => send(updates, Update::Phase(Phase::Done { summary })),
+        Ok(None) | Err(Error::Interrupted) => {
+            note(updates, Note::Stop, mode.stopped(), None);
             send(updates, Update::Phase(Phase::Stopped));
         }
         Err(error) => {
-            let needs = needs.or_else(|| recover::diagnose(&error, &[], false));
+            let needs = needs.or_else(|| {
+                mode.touches_board()
+                    .then(|| recover::diagnose(&error, &[], false))
+                    .flatten()
+            });
             let hint = needs.as_ref().map(|needs| needs.message.clone());
             note(updates, Note::Failure, error.to_string(), hint);
             send(
@@ -241,42 +307,33 @@ fn work(
     }
 }
 
-fn run(
-    project: &Project,
-    hub: &Arc<Hub>,
-    monitor_baud: u32,
-    cancel: &AtomicBool,
-    updates: &Sender<Update>,
-    needs: &mut Option<NeedsHuman>,
-) -> Result<(), Error> {
+struct Target {
+    board: BoardId,
+    label: String,
+    baud: Option<u32>,
+}
+
+fn target(project: &Project, updates: &Sender<Update>) -> Result<Target, Error> {
     tools::ensure(&[Tool::CargoEspflash])?;
     let target = config::resolve_board(Some(&project.dir), None)?;
     send(updates, Update::Board(target.id.clone()));
-    let label = target.name.clone().unwrap_or_else(|| target.port.clone());
-    let board = BoardId(target.id.clone());
-    let baud = ProjectConfig::load(&project.dir)?.baud();
-    build(project, cancel, updates)?;
-    if cancel.load(Ordering::SeqCst) {
-        return Err(Error::Interrupted);
-    }
-    send(
-        updates,
-        Update::Phase(Phase::Flashing {
-            board: label.clone(),
-        }),
-    );
-    let attachment = hub.share(
-        &board,
-        MonitorOptions {
-            baud: Some(monitor_baud),
-            reset: false,
-            ..MonitorOptions::default()
-        },
-    )?;
-    let session = attachment.session();
-    let mut cursor = hub.end(session)?;
+    Ok(Target {
+        label: target.name.clone().unwrap_or_else(|| target.port.clone()),
+        board: BoardId(target.id),
+        baud: ProjectConfig::load(&project.dir)?.baud(),
+    })
+}
+
+fn flash(
+    project: &Project,
+    hub: &Hub,
+    target: &Target,
+    cancel: &AtomicBool,
+    updates: &Sender<Update>,
+    needs: &mut Option<NeedsHuman>,
+) -> Result<Vec<String>, Error> {
     let flashed = recover::flash_with_retry(
-        baud,
+        target.baud,
         || {
             if cancel.load(Ordering::SeqCst) {
                 return false;
@@ -291,7 +348,7 @@ fn run(
         },
         |baud, lines| {
             hub.flash(
-                &board,
+                &target.board,
                 project,
                 FlashOptions {
                     baud,
@@ -303,11 +360,48 @@ fn run(
         },
     );
     *needs = flashed.needs_human();
-    flashed.result?;
+    flashed.result.map(|()| flashed.lines)
+}
+
+fn flashing(target: &Target, cancel: &AtomicBool, updates: &Sender<Update>) -> Result<(), Error> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Error::Interrupted);
+    }
+    send(
+        updates,
+        Update::Phase(Phase::Flashing {
+            board: target.label.clone(),
+        }),
+    );
+    Ok(())
+}
+
+fn run(
+    project: &Project,
+    hub: &Arc<Hub>,
+    monitor_baud: u32,
+    cancel: &AtomicBool,
+    updates: &Sender<Update>,
+    needs: &mut Option<NeedsHuman>,
+) -> Result<(), Error> {
+    let target = target(project, updates)?;
+    build(project, cancel, updates)?;
+    flashing(&target, cancel, updates)?;
+    let attachment = hub.share(
+        &target.board,
+        MonitorOptions {
+            baud: Some(monitor_baud),
+            reset: false,
+            ..MonitorOptions::default()
+        },
+    )?;
+    let session = attachment.session();
+    let mut cursor = hub.end(session)?;
+    flash(project, hub, &target, cancel, updates, needs)?;
     send(
         updates,
         Update::Phase(Phase::Running {
-            board: label,
+            board: target.label,
             since: now_ms(),
         }),
     );
@@ -316,7 +410,60 @@ fn run(
     })
 }
 
-fn build(project: &Project, cancel: &AtomicBool, updates: &Sender<Update>) -> Result<(), Error> {
+fn flash_only(
+    project: &Project,
+    hub: &Hub,
+    cancel: &AtomicBool,
+    updates: &Sender<Update>,
+    needs: &mut Option<NeedsHuman>,
+) -> Result<String, Error> {
+    let target = target(project, updates)?;
+    build(project, cancel, updates)?;
+    flashing(&target, cancel, updates)?;
+    let started = Instant::now();
+    let lines = flash(project, hub, &target, cancel, updates, needs)?;
+    let bytes = lines
+        .iter()
+        .find_map(|line| match espflash::parse_flash_line(line) {
+            Some(FlashLine::Size(bytes)) => Some(bytes),
+            Some(FlashLine::Progress(_)) | None => None,
+        });
+    let seconds = started.elapsed().as_secs_f32();
+    let detail = match bytes {
+        Some(bytes) => format!("{} in {seconds:.1} s", kilobytes(bytes)),
+        None => format!("in {seconds:.1} s"),
+    };
+    note(updates, Note::Flash, "Flashed", Some(detail));
+    Ok(format!("Flashed to {}", target.label))
+}
+
+fn clean(
+    project: &Project,
+    cancel: &AtomicBool,
+    updates: &Sender<Update>,
+) -> Result<String, Error> {
+    let mut removed = None;
+    cargo::clean(
+        project,
+        Sink::Cancellable(
+            &mut |line| {
+                let line = line.trim();
+                if line.starts_with("Removed") {
+                    removed = Some(line.to_string());
+                }
+            },
+            cancel,
+        ),
+    )?;
+    note(updates, Note::Build, "Cleaned", removed);
+    Ok("Build artifacts removed".to_string())
+}
+
+fn build(
+    project: &Project,
+    cancel: &AtomicBool,
+    updates: &Sender<Update>,
+) -> Result<String, Error> {
     let started = Instant::now();
     let mut crates = 0;
     let mut warnings = 0;
@@ -354,8 +501,12 @@ fn build(project: &Project, cancel: &AtomicBool, updates: &Sender<Update>) -> Re
         1 => format!("Built in {seconds:.1} s, 1 warning"),
         count => format!("Built in {seconds:.1} s, {count} warnings"),
     };
-    note(updates, Note::Build, text, size.as_ref().map(describe_size));
-    Ok(())
+    let detail = size.as_ref().map(describe_size);
+    note(updates, Note::Build, text.clone(), detail.clone());
+    Ok(match detail {
+        Some(detail) => format!("{text} · {detail}"),
+        None => text,
+    })
 }
 
 fn forward(item: Sequenced, updates: &Sender<Update>) {

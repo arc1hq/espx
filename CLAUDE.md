@@ -169,10 +169,12 @@ crates/espx-desktop/
                    the app binary and the gallery example use it as `espx_desktop`
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
                    ToggleTheme, OpenSettings, ShowKeyBindings), key bindings (Cmd-Q, Cmd-N,
-                   Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-Shift-P and Cmd-K; in the `Workspace`
+                   Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
+                   Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-P and Cmd-K; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
                    (espx with Settings… and Key Bindings, File with New Project… and Open
-                   Folder…, View, Go with Back, Forward and the fixed pages), one window with a
+                   Folder…, View, Project with Run, Stop, Build, Flash and Clean, Go with
+                   Back, Forward and the fixed pages), one window with a
                    transparent titlebar holding the views::Workspace
     creation.rs    Creation: the new-project run (Phase, Step, CreationEvent::Created): the
                    core's scaffold::resolve and create on the background executor with a
@@ -228,9 +230,11 @@ crates/espx-desktop/
                    MenuEntry (label, icon or check, colour; `action` dispatches an Action),
                    the deferred backdrop (a left or right click closes), the surface anchored
                    under a trigger or at the pointer (labels aligned when any entry has an icon
-                   or check), actions in the `MenuTrigger` and `Menu` key contexts,
+                   or check; an `action` entry shows the keymap's binding, and an entry can
+                   be disabled), actions in the `MenuTrigger` and `Menu` key contexts,
                    bind_keys; DropdownMenu (an IconButton that opens a menu of entries and
-                   keeps its clicks from reaching what it sits on);
+                   keeps its clicks from reaching what it sits on); SplitButton (a Button
+                   and a chevron joined, the chevron opening the menu under both);
                    ContextMenu (wraps any element, opens its entries at the pointer on a
                    right mouse down)
       select.rs    Select: a button showing the current value that opens a menu of options
@@ -271,10 +275,12 @@ crates/espx-desktop/
                    time changes), Need and Asker (a flash that needs a person) and
                    agent_needs (the rule that reads them from the log), Toolchain (doctor checks), Setup, Opened (its
                    config, policy and the file's stamp, reload) and ProjectId, the setup step wording
-    session.rs     RunSession: one project's run (Phase, Problem, its Console, the board it
-                   resolved, what it needs from a person): a worker thread resolves the board,
-                   builds, shares the board's hub session, flashes (recover::flash_with_retry)
-                   and reads its events; stream::pump drains the worker's channel into the entity
+    session.rs     RunSession: one project's run, build, flash or clean (Mode, Phase,
+                   Problem, its Console, the board it resolved, what it needs from a person): a
+                   worker thread resolves the board, builds, shares the board's hub session
+                   (Run only), flashes (recover::flash_with_retry) and reads its events, or
+                   stops after the build or the flash, or runs cargo clean; stream::pump
+                   drains the worker's channel into the entity
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
                    output.max_lines, each with a sequence number (first, end, get), with a
                    revision and a start time; Entry::of turns a hub event into an entry;
@@ -297,8 +303,8 @@ crates/espx-desktop/
                    and agents (needs, dismiss_need, cleared when the board is back or a flash
                    succeeds); StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
-                   1px divider, no inset or shadow, crumb bar with back and forward, Run/Stop
-                   and the search field; a double click on it zooms the window), its History,
+                   1px divider, no inset or shadow, crumb bar with back and forward, Stop, the
+                   Run split button with Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
                    the overlay layers (the popover handed to the status bar and its backdrop,
                    erase and allow dialogs, toasts, the "needs you" banners under the crumb
                    bar), one ProjectView per open
@@ -1378,6 +1384,28 @@ and then `stream::follow`. Device events become `console::Entry`s
 `Exception` also become problems. Stop (Cmd-.) sets the session's cancel
 flag: cargo's process group is killed, the read loop ends and drops its
 `Attachment`, and a flash in progress finishes first.
+
+Build, Flash and Clean are the same `RunSession` in another
+`session::Mode`, started by `Store::start(id, mode)` from the Run split
+button's chevron in the crumb bar, the Project menu, the palette and their
+keys (Cmd-Shift-B, Cmd-U, Cmd-Shift-K; Xcode's and the Arduino IDE's, and
+Cmd-B stays the sidebar). Build runs the same `cargo::build` and ends in
+`Phase::Done` with the build note (time, warnings, the image size against
+the app partition) as its summary, the problems in the Problems tab. Flash
+resolves the board, builds and flashes through `hub.flash` and
+`recover::flash_with_retry` exactly like Run, so the retry and the needs-you
+prompts are the same, but never calls `hub.share`: with no session of its
+own the hub just pauses whatever reader has the board, so an open board
+monitor shows the new boot, and otherwise nothing keeps the port. Its note
+is the image size from espflash's `App/part. size` line
+(`espflash::parse_flash_line`) and the time. Run and Flash stop the other
+projects' sessions, because they take over the board; Build and Clean leave
+them running. Clean is `cargo::clean` with `Sink::Cancellable` and notes
+cargo's `Removed …` line; the store refuses it, and the menu entry and the
+palette command are disabled or absent, while the project's session is busy,
+so it never deletes artifacts a build or a flash is using. Starting any mode
+while the session is busy cancels the old worker first, like Run again.
+`Phase::Stopped` and the failed strip's Try again follow the session's mode.
 A failure carries `recover::diagnose`'s `NeedsHuman` (see Needs you), whose
 message is the status strip's hint; a bootloader that does not answer is
 tried once more at `recover::RETRY_BAUD` first, with a note in the output. The store holds
@@ -1614,7 +1642,7 @@ an `IconName`, `Button`/`IconButton`/`ButtonLike` (`ButtonStyle` filled,
 outlined or subtle; `ButtonSize` large, default or compact), `List` and
 `ListItem`, `Details`, `Card`, `Banner` with a `Severity` (pages) and
 `Callout` (dialogs, no outer margin), `EmptyState`, `CopyField`,
-`Indicator`, `FormField`, `SwitchField`, `Select` and `DropdownMenu` (one
+`Indicator`, `FormField`, `SwitchField`, `Select`, `DropdownMenu` and `SplitButton` (one
 menu implementation in `ui/menu.rs`), `Modal`, `Checklist`, and `KeyHint`
 for a shortcut. A shortcut is never a glyph string: `KeyHint` draws it the
 way macOS menus and Zed's `KeyBinding` do, Control, Option, Shift and

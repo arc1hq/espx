@@ -1,6 +1,7 @@
 use crate::views::{
-    CheckToolchain, Dismiss, GoBack, GoForward, Navigate, NewProject, OpenFolder, OpenSettings,
-    Page, Quit, RunProject, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme,
+    BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward, Navigate,
+    NewProject, OpenFolder, OpenSettings, Page, Quit, RunProject, StopProject,
+    ToggleCommandPalette, ToggleSidebar, ToggleTheme,
 };
 use espx_core::paths;
 use espx_core::update;
@@ -562,6 +563,21 @@ fn key_bindings() -> Vec<SettingItem> {
             "Run the project",
             "Build, flash and watch the project on its board.",
             || Box::new(RunProject),
+        ),
+        keys(
+            "Build the project",
+            "Compile it and show the problems and the image size, nothing else.",
+            || Box::new(BuildProject),
+        ),
+        keys(
+            "Flash the project",
+            "Build it and write it to its board without watching the output.",
+            || Box::new(FlashProject),
+        ),
+        keys(
+            "Clean the project",
+            "Remove its build artifacts with cargo clean.",
+            || Box::new(CleanProject),
         ),
         keys(
             "Stop the project",
