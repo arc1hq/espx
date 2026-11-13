@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod boards;
 pub mod build;
 pub mod clean;

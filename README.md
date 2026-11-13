@@ -101,6 +101,9 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx context [--dir .] [--board B] [--json]` | what an agent needs to write firmware here: chip, board pins, bound board, esp-hal version and features, matching examples, attached boards. The same text `espx new` writes to `AGENTS.md` |
 | `espx mcp` | the Model Context Protocol server for AI agents, on stdio (see [AI agents over MCP](#ai-agents-over-mcp)) |
 | `espx mcp install --client claude-code\|claude-desktop\|cursor\|codex\|vscode [--print]` | add espx to an MCP client: prints the `claude mcp add` / `codex mcp add` command, or writes the client's config file |
+| `espx agent [--dir .] [--json]` | what AI agents may do to boards in the project: the `[agent]` policy in `espx.toml`, boards resolved to ids |
+| `espx agent set [--boards B,..\|--no-boards\|--bound-board] [--flash on\|off] [--erase on\|off]` | change that policy in place, keeping the rest of `espx.toml` and its comments; `--bound-board` goes back to the project's `[board] id` |
+| `espx agent allow flash\|erase\|reset [--board B]` | the smallest change that lets agents do that to the board (default: the project's board, else the one attached), what the desktop app's Allow does |
 | `espx log [--json] [--tail N]` | the agent audit log, `~/.espx/agent.log`: every tool call an agent made, with its board, outcome and duration |
 | `espx info [--port P] [--json]` | `espflash board-info` |
 | `espx chips [--json]` | the chip table: id, name, architecture, Rust target, stable or preview |

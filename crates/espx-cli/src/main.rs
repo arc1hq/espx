@@ -3,7 +3,7 @@ mod ops;
 mod output;
 
 use clap::Parser;
-use cli::{BoardsAction, Cli, Command};
+use cli::{AgentAction, BoardsAction, Cli, Command};
 use espx_core::uninstall;
 use espx_core::watch::Watch;
 use espx_core::Error;
@@ -173,6 +173,32 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Log { json, tail } => ops::log::run(json, tail),
+        Command::Agent {
+            dir,
+            json,
+            action: None,
+        } => ops::agent::show(&dir, json),
+        Command::Agent {
+            dir,
+            json,
+            action:
+                Some(AgentAction::Set {
+                    boards,
+                    no_boards,
+                    bound_board,
+                    flash,
+                    erase,
+                }),
+        } => ops::agent::set(
+            &dir,
+            json,
+            &ops::agent::change(boards, no_boards, bound_board, flash, erase),
+        ),
+        Command::Agent {
+            dir,
+            json,
+            action: Some(AgentAction::Allow { action, board }),
+        } => ops::agent::allow(&dir, json, action, board.as_deref()),
         Command::Board { id, json } => ops::grounding::board(&id, json),
         Command::Deps { dir, json } => ops::grounding::deps(&dir, json),
         Command::Examples { dir, name } => ops::grounding::examples(&dir, name.as_deref()),

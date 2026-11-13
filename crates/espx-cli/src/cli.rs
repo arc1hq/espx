@@ -278,6 +278,17 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         tail: Option<usize>,
     },
+    /// Show what AI agents may do to boards in a project (`[agent]` in espx.toml), or change it
+    Agent {
+        /// Project directory
+        #[arg(long, default_value = ".", global = true)]
+        dir: String,
+        /// One JSON document on stdout: the resulting policy
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        action: Option<AgentAction>,
+    },
     /// Print the shell exports that put espx's tools on the PATH: eval "$(espx env)"
     Env,
     /// Print what an agent needs to write firmware here: chip, board pins, esp-hal version and features, matching examples, attached boards
@@ -331,6 +342,51 @@ pub enum McpClient {
     Cursor,
     Codex,
     Vscode,
+}
+
+#[derive(Subcommand)]
+pub enum AgentAction {
+    /// Change the policy; keys you leave out stay as they are, comments in espx.toml are kept
+    #[command(group(clap::ArgGroup::new("change").required(true).multiple(true).args(["boards", "no_boards", "bound_board", "flash", "erase"])))]
+    Set {
+        /// The boards agents may touch, by id, name or port, comma-separated
+        #[arg(long, value_delimiter = ',', value_name = "BOARDS", conflicts_with_all = ["no_boards", "bound_board"])]
+        boards: Option<Vec<String>>,
+        /// Let agents touch no board at all
+        #[arg(long, conflicts_with = "bound_board")]
+        no_boards: bool,
+        /// Let agents touch only the project's `[board] id` (the default without `boards`)
+        #[arg(long)]
+        bound_board: bool,
+        /// Whether agents may flash the allowed boards
+        #[arg(long, value_enum)]
+        flash: Option<Switch>,
+        /// Whether agents may erase the allowed boards
+        #[arg(long, value_enum)]
+        erase: Option<Switch>,
+    },
+    /// The smallest change that lets agents do one thing to one board
+    Allow {
+        /// What to allow
+        #[arg(value_enum)]
+        action: AgentPermission,
+        /// The board, by id, name or port; default: the project's board, else the one attached
+        #[arg(long)]
+        board: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum AgentPermission {
+    Flash,
+    Erase,
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -394,6 +450,61 @@ mod tests {
         ));
         let cli = Cli::try_parse_from(["espx", "new", "x", "--board-id", "bench"]).unwrap();
         assert!(matches!(cli.command, Command::New { board_id: Some(id), .. } if id == "bench"));
+    }
+
+    #[test]
+    fn agent_policy_flags_parse_and_board_lists_split_on_commas() {
+        let cli = Cli::try_parse_from(["espx", "agent", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Agent {
+                json: true,
+                action: None,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from([
+            "espx",
+            "agent",
+            "--dir",
+            "x",
+            "set",
+            "--boards",
+            "bench,lab",
+            "--flash",
+            "off",
+        ])
+        .unwrap();
+        let Command::Agent {
+            dir,
+            action:
+                Some(AgentAction::Set {
+                    boards: Some(boards),
+                    flash: Some(Switch::Off),
+                    erase: None,
+                    no_boards: false,
+                    bound_board: false,
+                }),
+            ..
+        } = cli.command
+        else {
+            panic!("not agent set");
+        };
+        assert_eq!(
+            (dir.as_str(), boards),
+            ("x", vec!["bench".to_string(), "lab".to_string()])
+        );
+        assert!(
+            Cli::try_parse_from(["espx", "agent", "set", "--boards", "a", "--no-boards"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["espx", "agent", "set"]).is_err());
+        let cli =
+            Cli::try_parse_from(["espx", "agent", "allow", "erase", "--board", "bench"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Agent { action: Some(AgentAction::Allow { action: AgentPermission::Erase, board: Some(board) }), .. }
+                if board == "bench"
+        ));
     }
 
     #[test]

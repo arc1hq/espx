@@ -86,6 +86,35 @@ impl AgentConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardsChange {
+    Keep,
+    Bound,
+    Listed(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentChange {
+    pub boards: BoardsChange,
+    pub flash: Option<bool>,
+    pub erase: Option<bool>,
+}
+
+impl AgentConfig {
+    #[must_use]
+    pub fn changed(&self, change: &AgentChange) -> AgentConfig {
+        AgentConfig {
+            boards: match &change.boards {
+                BoardsChange::Keep => self.boards.clone(),
+                BoardsChange::Bound => None,
+                BoardsChange::Listed(boards) => Some(boards.clone()),
+            },
+            flash: change.flash.unwrap_or(self.flash),
+            erase: change.erase.unwrap_or(self.erase),
+        }
+    }
+}
+
 impl ProjectConfig {
     pub fn path(dir: &Path) -> PathBuf {
         dir.join(PROJECT_FILE)
@@ -475,6 +504,35 @@ pub fn allow_agent(
         .agent_config()
         .allowing(&project, &Names::load()?, action, board);
     set_agent(project_dir, &agent)
+}
+
+pub fn change_agent(project_dir: &Path, change: &AgentChange) -> Result<ProjectConfig, Error> {
+    let project = ProjectConfig::load(project_dir)?;
+    set_agent(project_dir, &project.agent_config().changed(change))
+}
+
+pub fn agent_board(project_dir: &Path, explicit: Option<&str>) -> Result<String, Error> {
+    let project = ProjectConfig::load(project_dir)?;
+    let pinned = espflash::pinned_port(project_dir);
+    let names = Names::load()?;
+    let attached = attached()?;
+    policy_board(&Sources {
+        explicit,
+        project: &project,
+        pinned: pinned.as_deref(),
+        names: &names,
+        attached: &attached,
+    })
+}
+
+pub fn policy_board(sources: &Sources) -> Result<String, Error> {
+    match resolve(sources) {
+        Ok(target) => Ok(target.id),
+        Err(Error::BoardNotAttached(value)) => {
+            Ok(sources.names.id_of(&value).unwrap_or(&value).to_string())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn edit_agent(
@@ -1021,5 +1079,74 @@ mod tests {
         assert!(by_name.check(Action::Erase, C6).is_ok());
         assert!(by_name.check(Action::Flash, C6).is_err());
         assert!(by_name.check(Action::Reset, C6).is_ok());
+    }
+
+    #[test]
+    fn a_change_keeps_what_it_does_not_name() {
+        let agent = AgentConfig {
+            boards: Some(vec!["bench".into()]),
+            erase: true,
+            flash: true,
+        };
+        let keep = AgentChange {
+            boards: BoardsChange::Keep,
+            flash: None,
+            erase: None,
+        };
+        assert_eq!(agent.changed(&keep), agent);
+        let off = AgentChange {
+            flash: Some(false),
+            ..keep.clone()
+        };
+        assert_eq!(
+            agent.changed(&off),
+            AgentConfig {
+                flash: false,
+                ..agent.clone()
+            }
+        );
+        let bound = AgentChange {
+            boards: BoardsChange::Bound,
+            ..keep.clone()
+        };
+        assert_eq!(agent.changed(&bound).boards, None);
+        let none = AgentChange {
+            boards: BoardsChange::Listed(Vec::new()),
+            ..keep
+        };
+        assert_eq!(agent.changed(&none).boards, Some(Vec::new()));
+        assert!(AgentConfig::default().changed(&none).flash);
+    }
+
+    #[test]
+    fn the_board_a_policy_names_need_not_be_plugged_in() {
+        let names = names("[names]\n\"58:8C:81:53:AD:2C\" = \"bench\"\n");
+        let bound = project("[board]\nid = \"58:8C:81:53:AD:2C\"\n");
+        let empty = ProjectConfig::default();
+        let attached = [board("AA:BB", "/dev/cu.usbmodem1")];
+        let sources = |explicit, project, attached| Sources {
+            explicit,
+            project,
+            pinned: None,
+            names: &names,
+            attached,
+        };
+        assert_eq!(
+            policy_board(&sources(Some("bench"), &empty, &[])).unwrap(),
+            C6
+        );
+        assert_eq!(policy_board(&sources(None, &bound, &[])).unwrap(), C6);
+        assert_eq!(
+            policy_board(&sources(Some("/dev/cu.usbmodem1"), &empty, &attached)).unwrap(),
+            "AA:BB"
+        );
+        assert_eq!(
+            policy_board(&sources(None, &empty, &attached)).unwrap(),
+            "AA:BB"
+        );
+        assert!(matches!(
+            policy_board(&sources(None, &empty, &[])),
+            Err(Error::PortRequired { .. })
+        ));
     }
 }

@@ -106,7 +106,8 @@ crates/espx-core/
                    hub.sock, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
                    set_agent and edit_agent (the [agent] table rewritten in place),
-                   AgentConfig::allowing and allow_agent (the change that lets a denied call through)
+                   AgentConfig::allowing and allow_agent (the change that lets a denied call through),
+                   AgentChange and change_agent (`espx agent set`), agent_board (a policy's board)
     audit.rs       the agent audit log: Entry (and its arguments as text), Outcome, Call, record,
                    read, Tail (reads only what was appended since the last poll)
     clients.rs     MCP clients (Claude Code, Codex, Cursor, VS Code, Claude Desktop): Machine
@@ -371,6 +372,7 @@ crates/espx-cli/
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
       boards.rs (`boards name`) log.rs mcp.rs (`mcp install`, `context`)
+      agent.rs (`agent`, `agent set`, `agent allow`: the `[agent]` policy)
   tests/
     e2e.rs         ignored-by-default hardware suite
     mcp.rs         `espx mcp` over a pipe against shell-script tools and replayed recordings
@@ -988,6 +990,19 @@ already lists it, and `flash` or `erase` is turned on for those actions;
 `reset` needs only the board. `config::allow_agent(project_dir, action,
 board)` loads the file, applies it and writes it through `set_agent`.
 `Action::named` reads the action back from `Error::PolicyDenied`'s string.
+
+`espx agent` is the CLI's view of the same file (`ops/agent.rs`): it prints
+the `AgentPolicy` (`--json`: that one document) after `Project::open`, so it
+never writes an `espx.toml` outside a project. `agent set` turns its flags
+into a `config::AgentChange` (`BoardsChange::Keep`, `Bound` for
+`--bound-board`, `Listed` for `--boards` or `--no-boards`; `flash` and
+`erase` only when given) and `config::change_agent` applies it to the loaded
+`AgentConfig` and writes it through `set_agent`; clap requires at least one
+of the flags. `agent allow` is `config::allow_agent`. Every board on these
+paths goes through `config::agent_board` (`policy_board` over `Sources`):
+the `resolve` order, but a board that is not plugged in is still a policy
+entry, its name turned into its id, so a binding can be allowed before the
+board is attached.
 
 **The MCP server.** `espx mcp` is `espx_mcp::run()`: rmcp (the official
 Rust SDK) over stdio on a multi-threaded tokio runtime, the only place tokio

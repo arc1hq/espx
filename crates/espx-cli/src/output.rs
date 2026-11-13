@@ -5,7 +5,7 @@ use espx_core::audit::{self, Outcome};
 use espx_core::boot::BootReason;
 use espx_core::chips::Chip;
 use espx_core::clients::{self, Change};
-use espx_core::config::{self, Named, Names};
+use espx_core::config::{self, AgentPolicy, Named, Names};
 use espx_core::doctor::{Check, Status};
 use espx_core::error::Error;
 use espx_core::espflash::{BoardInfo, Device, Port, Usb};
@@ -280,6 +280,46 @@ fn named(port: &Port, names: &Names, rest: &str) -> String {
         Some(name) => format!("{} {}", name.green().bold(), rest.dimmed()),
         None => rest.dimmed().to_string(),
     }
+}
+
+pub fn print_agent_policy(file: &Path, policy: &AgentPolicy, bound: bool, names: &Names) {
+    println!("agents working in {} may:", file.display());
+    let label = |id: &String| match names.name_of(id) {
+        Some(name) => format!("{id} ({name})"),
+        None => id.clone(),
+    };
+    let boards = if policy.boards.is_empty() {
+        "none".dimmed().to_string()
+    } else {
+        policy
+            .boards
+            .iter()
+            .map(label)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let from = match (bound, policy.boards.is_empty()) {
+        (true, false) => " (the project's [board] id)",
+        (true, true) => " (no boards list, and no [board] id to default to)",
+        (false, _) => "",
+    };
+    let yes = |allowed: bool| {
+        if allowed {
+            "yes".green().to_string()
+        } else {
+            "no".yellow().to_string()
+        }
+    };
+    println!("  boards: {boards}{from}");
+    println!(
+        "  flash:  {}",
+        yes(policy.flash && !policy.boards.is_empty())
+    );
+    println!(
+        "  erase:  {}",
+        yes(policy.erase && !policy.boards.is_empty())
+    );
+    println!("  reset:  {}", yes(!policy.boards.is_empty()));
 }
 
 pub fn print_named(named: &Named) {
