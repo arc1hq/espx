@@ -237,7 +237,7 @@ impl GalleryView {
             .child(
                 InputField::new(&self.input)
                     .icon(IconName::Search)
-                    .end_slot(KeyHint::new("↵")),
+                    .end_slot(KeyHint::new("enter")),
             )
             .child(
                 Label::new(match &self.submitted {
@@ -481,6 +481,76 @@ fn buttons() -> Div {
         )
 }
 
+fn key_hints() -> Div {
+    let keys = [
+        "cmd-k",
+        "cmd-shift-p",
+        "cmd-o",
+        "cmd-0",
+        "cmd-.",
+        "cmd-[",
+        "ctrl-alt-delete",
+        "alt-backspace",
+        "shift-tab",
+        "enter",
+        "escape",
+        "space",
+        "cmd-up",
+        "cmd-down",
+        "cmd-left",
+        "cmd-right",
+        "f5",
+        "cmd-k cmd-s",
+    ];
+    let sizes = [
+        LabelSize::Large,
+        LabelSize::Default,
+        LabelSize::Small,
+        LabelSize::XSmall,
+    ];
+    v_flex()
+        .gap(px(10.))
+        .child(row().gap(px(16.)).children(keys.map(|source| {
+            h_flex()
+                .gap(px(6.))
+                .child(
+                    Label::new(source)
+                        .mono()
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .child(KeyHint::new(source).color(Color::Default))
+        })))
+        .child(row().gap(px(16.)).children(sizes.map(|size| {
+            h_flex()
+                .gap(px(6.))
+                .child(Label::new("Open folder").size(size))
+                .child(KeyHint::new("cmd-shift-o").size(size))
+        })))
+        .child(
+            row()
+                .child(
+                    Button::new("gallery-hint-filled", "Run")
+                        .style(ButtonStyle::Filled)
+                        .icon(IconName::Play)
+                        .key_hint(KeyHint::new("cmd-r"))
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Button::new("gallery-hint-outlined", "Create project")
+                        .key_hint(KeyHint::new("enter"))
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Button::new("gallery-hint-compact", "Stop")
+                        .size(ButtonSize::Compact)
+                        .style(ButtonStyle::Subtle)
+                        .key_hint(KeyHint::new("cmd-."))
+                        .on_click(|_, _, _| {}),
+                ),
+        )
+}
+
 fn colors_section(cx: &App) -> Div {
     let theme = cx.theme();
     let colors = theme.colors();
@@ -579,7 +649,7 @@ fn navigation_samples() -> Div {
                 .child(Tag::new("boot", Severity::Success))
                 .child(Tag::new("warning", Severity::Warning))
                 .child(Tag::new("panic", Severity::Error).strong())
-                .child(KeyHint::new("⌘R")),
+                .child(KeyHint::new("cmd-r")),
         )
 }
 
@@ -808,6 +878,8 @@ impl GalleryView {
             .child(typography())
             .child(Section::new("Buttons"))
             .child(buttons())
+            .child(Section::new("Key hints").description("KeyHint: modifiers and special keys as icons, other keys in the UI font, read from a keystroke or the keymap."))
+            .child(key_hints())
             .child(Section::new("Icons"))
             .child(row().gap(px(16.)).children(IconName::ALL.map(|name| {
                 h_flex()

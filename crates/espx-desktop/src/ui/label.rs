@@ -1,9 +1,9 @@
-use super::{prelude::*, rems_from_px};
+use super::{prelude::*, rems_from_px, IconName};
 use crate::theme::{MONO_FONT, UI_FONT};
 use gpui::{
-    point, Action, AvailableSpace, Bounds, Element, FocusHandle, GlobalElementId, HighlightStyle,
-    InspectorElementId, KeyBinding, LayoutId, Modifiers, Pixels, Rems, ShapedLine, Size, Style,
-    StyledText, TextAlign, TextRun, TextStyle,
+    point, relative, svg, Action, AvailableSpace, Bounds, Element, FocusHandle, GlobalElementId,
+    HighlightStyle, InspectorElementId, KeyBinding, Keystroke, LayoutId, Modifiers, Pixels, Rems,
+    ShapedLine, Size, Style, StyledText, TextAlign, TextRun, TextStyle,
 };
 use std::ops::Range;
 use std::panic::Location;
@@ -474,18 +474,34 @@ impl RenderOnce for Tag {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Key {
+    Icon(IconName),
+    Text(SharedString),
+}
+
 #[derive(IntoElement)]
 pub struct KeyHint {
-    keys: SharedString,
+    strokes: Vec<Vec<Key>>,
+    size: LabelSize,
     color: Color,
 }
 
 impl KeyHint {
-    pub fn new(keys: impl Into<SharedString>) -> KeyHint {
+    pub fn new(source: &str) -> KeyHint {
+        KeyHint::of(parse_keys(source))
+    }
+
+    fn of(strokes: Vec<Vec<Key>>) -> KeyHint {
         KeyHint {
-            keys: keys.into(),
+            strokes,
+            size: LabelSize::Default,
             color: Color::Placeholder,
         }
+    }
+
+    pub fn for_binding(binding: &KeyBinding) -> KeyHint {
+        KeyHint::of(binding_keys(binding))
     }
 
     pub fn for_action_in(
@@ -494,7 +510,7 @@ impl KeyHint {
         window: &Window,
     ) -> Option<KeyHint> {
         let binding = window.highest_precedence_binding_for_action_in(action, focus)?;
-        Some(KeyHint::new(binding_text(&binding)))
+        Some(KeyHint::for_binding(&binding))
     }
 
     pub fn for_action(action: &dyn Action, cx: &App) -> Vec<KeyHint> {
@@ -503,8 +519,14 @@ impl KeyHint {
         keymap
             .bindings_for_action(action)
             .rev()
-            .map(|binding| KeyHint::new(binding_text(binding)))
+            .map(KeyHint::for_binding)
             .collect()
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: LabelSize) -> KeyHint {
+        self.size = size;
+        self
     }
 
     #[must_use]
@@ -514,55 +536,116 @@ impl KeyHint {
     }
 }
 
+fn key_rems(size: LabelSize) -> Rems {
+    rems_from_px(match size {
+        LabelSize::Large => 13.,
+        LabelSize::Default => 12.,
+        LabelSize::Small => 11.5,
+        LabelSize::XSmall => 11.,
+    })
+}
+
 impl RenderOnce for KeyHint {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        Label::new(self.keys)
-            .mono()
-            .size(LabelSize::XSmall)
-            .color(self.color)
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = key_rems(self.size);
+        let color = self.color.color(cx);
+        h_flex()
+            .flex_none()
+            .gap(Spacing::XSmall.px())
+            .children(self.strokes.into_iter().map(|stroke| {
+                h_flex().flex_none().children(stroke.into_iter().map(|key| {
+                    match key {
+                        Key::Icon(name) => svg()
+                            .path(name.path())
+                            .size(size)
+                            .flex_none()
+                            .text_color(color)
+                            .into_any_element(),
+                        Key::Text(text) => h_flex()
+                            .flex_none()
+                            .justify_center()
+                            .h(size)
+                            .min_w(size)
+                            .font_family(UI_FONT)
+                            .text_size(size)
+                            .line_height(relative(1.))
+                            .text_color(color)
+                            .child(text)
+                            .into_any_element(),
+                    }
+                }))
+            }))
     }
 }
 
-fn binding_text(binding: &KeyBinding) -> String {
-    let keys: Vec<String> = binding
+fn binding_keys(binding: &KeyBinding) -> Vec<Vec<Key>> {
+    binding
         .keystrokes()
         .iter()
-        .map(|keystroke| keystroke_text(*keystroke.modifiers(), keystroke.key()))
-        .collect();
-    keys.join(" ")
+        .map(|keystroke| keystroke_keys(*keystroke.modifiers(), keystroke.key()))
+        .collect()
 }
 
-fn keystroke_text(modifiers: Modifiers, key: &str) -> String {
+fn parse_keys(source: &str) -> Vec<Vec<Key>> {
+    source
+        .split_whitespace()
+        .map(|part| match Keystroke::parse(part) {
+            Ok(keystroke) => keystroke_keys(keystroke.modifiers, &keystroke.key),
+            Err(_) => vec![Key::Text(part.to_uppercase().into())],
+        })
+        .collect()
+}
+
+fn keystroke_keys(modifiers: Modifiers, key: &str) -> Vec<Key> {
     let held = [
-        (modifiers.function, "fn "),
-        (modifiers.control, "⌃"),
-        (modifiers.alt, "⌥"),
-        (modifiers.shift, "⇧"),
-        (modifiers.platform, "⌘"),
+        (modifiers.function, Key::Text("fn".into())),
+        (modifiers.control, Key::Icon(IconName::Control)),
+        (modifiers.alt, Key::Icon(IconName::Option)),
+        (modifiers.shift, Key::Icon(IconName::Shift)),
+        (modifiers.platform, Key::Icon(IconName::Command)),
     ];
-    let mut text: String = held
+    let mut keys: Vec<Key> = held
         .into_iter()
-        .filter_map(|(down, glyph)| down.then_some(glyph))
+        .filter_map(|(down, key)| down.then_some(key))
         .collect();
-    text.push_str(&key_text(key));
-    text
+    keys.push(key_cap(key));
+    keys
+}
+
+fn key_cap(key: &str) -> Key {
+    let icon = match key {
+        "cmd" | "platform" => IconName::Command,
+        "shift" => IconName::Shift,
+        "alt" => IconName::Option,
+        "control" => IconName::Control,
+        "enter" => IconName::Return,
+        "escape" => IconName::Escape,
+        "backspace" => IconName::Backspace,
+        "delete" => IconName::Delete,
+        "tab" => IconName::Tab,
+        "space" => IconName::Space,
+        "up" => IconName::ArrowUp,
+        "down" => IconName::ArrowDown,
+        "left" => IconName::ArrowLeft,
+        "right" => IconName::ArrowRight,
+        other => return Key::Text(key_text(other).into()),
+    };
+    Key::Icon(icon)
 }
 
 fn key_text(key: &str) -> String {
-    let glyph = match key {
-        "escape" => "esc",
-        "enter" => "↵",
-        "backspace" => "⌫",
-        "delete" => "⌦",
-        "tab" => "⇥",
-        "space" => "␣",
-        "up" => "↑",
-        "down" => "↓",
-        "left" => "←",
-        "right" => "→",
-        other => return other.to_uppercase(),
-    };
-    glyph.to_string()
+    match key {
+        "pageup" => "PgUp".to_string(),
+        "pagedown" => "PgDn".to_string(),
+        "function" => "fn".to_string(),
+        other if other.chars().count() == 1 => other.to_uppercase(),
+        other => {
+            let mut characters = other.chars();
+            characters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(characters).collect()
+            })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -586,25 +669,88 @@ mod tests {
         assert_eq!(kept[0], 0..1);
     }
 
+    fn icon(name: IconName) -> Key {
+        Key::Icon(name)
+    }
+
+    fn text(text: &str) -> Key {
+        Key::Text(text.to_string().into())
+    }
+
     #[test]
     fn keystrokes_read_like_a_mac_menu() {
         let command = Modifiers {
             platform: true,
             ..Modifiers::default()
         };
-        let command_shift = Modifiers {
+        let everything = Modifiers {
             platform: true,
             shift: true,
-            ..Modifiers::default()
-        };
-        let control = Modifiers {
+            alt: true,
             control: true,
-            ..Modifiers::default()
+            function: false,
         };
-        assert_eq!(keystroke_text(command_shift, "p"), "⇧⌘P");
-        assert_eq!(keystroke_text(command, "."), "⌘.");
-        assert_eq!(keystroke_text(control, "n"), "⌃N");
-        assert_eq!(keystroke_text(Modifiers::default(), "escape"), "esc");
-        assert_eq!(keystroke_text(command, "up"), "⌘↑");
+        assert_eq!(
+            keystroke_keys(everything, "p"),
+            [
+                icon(IconName::Control),
+                icon(IconName::Option),
+                icon(IconName::Shift),
+                icon(IconName::Command),
+                text("P"),
+            ]
+        );
+        assert_eq!(
+            keystroke_keys(command, "o"),
+            [icon(IconName::Command), text("O")]
+        );
+        assert_eq!(
+            keystroke_keys(command, "."),
+            [icon(IconName::Command), text(".")]
+        );
+        assert_eq!(
+            keystroke_keys(Modifiers::default(), "escape"),
+            [icon(IconName::Escape)]
+        );
+        assert_eq!(
+            keystroke_keys(command, "up"),
+            [icon(IconName::Command), icon(IconName::ArrowUp)]
+        );
+    }
+
+    #[test]
+    fn named_keys_are_capitalised() {
+        assert_eq!(key_cap("f12"), text("F12"));
+        assert_eq!(key_cap("home"), text("Home"));
+        assert_eq!(key_cap("pageup"), text("PgUp"));
+        assert_eq!(key_cap("é"), text("É"));
+        assert_eq!(key_cap("enter"), icon(IconName::Return));
+        assert_eq!(key_cap("space"), icon(IconName::Space));
+    }
+
+    #[test]
+    fn sources_parse_like_the_keymap() {
+        assert_eq!(
+            parse_keys("cmd-shift-p"),
+            [vec![
+                icon(IconName::Shift),
+                icon(IconName::Command),
+                text("P")
+            ]]
+        );
+        assert_eq!(parse_keys("enter"), [vec![icon(IconName::Return)]]);
+        assert_eq!(
+            parse_keys("cmd-k cmd-s"),
+            [
+                vec![icon(IconName::Command), text("K")],
+                vec![icon(IconName::Command), text("S")]
+            ]
+        );
+        assert_eq!(
+            parse_keys("cmd--"),
+            [vec![icon(IconName::Command), text("-")]]
+        );
+        assert_eq!(parse_keys("ctrl"), [vec![icon(IconName::Control)]]);
+        assert!(parse_keys("").is_empty());
     }
 }

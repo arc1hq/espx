@@ -567,7 +567,7 @@ impl Workspace {
                     Button::new("run", if running { "Run again" } else { "Run" })
                         .style(ButtonStyle::Filled)
                         .icon(IconName::Play)
-                        .key_hint("⌘R")
+                        .key_binding(RunProject)
                         .on_click(dispatch(RunProject)),
                 )
                 .into_any_element(),

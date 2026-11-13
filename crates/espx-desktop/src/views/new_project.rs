@@ -8,7 +8,7 @@ use espx_core::Error;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Button, ButtonStyle, Callout, FormField, Icon, IconName, IconSize, InputEvent, InputField,
-    Label, LabelSize, Modal, ModalSize, Select, SwitchField, TextInput,
+    KeyHint, Label, LabelSize, Modal, ModalSize, Select, SwitchField, TextInput,
 };
 use gpui::{
     actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -495,7 +495,7 @@ impl Render for NewProjectDialog {
             .action(
                 Button::new("new-project-create", "Create project")
                     .style(ButtonStyle::Filled)
-                    .key_hint("↵")
+                    .key_hint(KeyHint::new("enter"))
                     .disabled(!can_create)
                     .on_click(cx.listener(|dialog, _: &ClickEvent, _, cx| dialog.create(cx))),
             );

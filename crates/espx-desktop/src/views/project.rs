@@ -289,7 +289,7 @@ fn blank_output(cx: &App) -> AnyElement {
                         Button::new("blank-run", "Run")
                             .style(ButtonStyle::Filled)
                             .icon(IconName::Play)
-                            .key_hint("⌘R")
+                            .key_binding(RunProject)
                             .on_click(dispatch(RunProject)),
                     ),
                 ),

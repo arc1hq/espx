@@ -198,13 +198,15 @@ crates/espx-desktop/
     ui/
       label.rs     Label (LabelSize, ui or mono font), HighlightedLabel (matched characters in
                    bold accent), TruncatedText (the one-line element both truncate with,
-                   see Gotchas), Headline (HeadlineSize), Tag, KeyHint (text, or
-                   read from the keymap: for_action_in a focus, or for_action, every binding)
-      icon.rs      IconName (inline SVG shapes), Assets (the AssetSource), Icon (optionally
-                   spinning), IconSize, Indicator
+                   see Gotchas), Headline (HeadlineSize), Tag, KeyHint (a binding as keys:
+                   modifiers and special keys as icons, the rest in the UI font, uppercase;
+                   from a keystroke source such as "cmd-r", a KeyBinding, or the keymap:
+                   for_action_in a focus, or for_action, every binding)
+      icon.rs      IconName (inline SVG shapes, the key symbols among them), Assets (the
+                   AssetSource), Icon (optionally spinning), IconSize, Indicator
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
-                   Button (icon, key hint), IconButton (optionally focus-tracked), CopyField,
-                   SegmentedControl
+                   Button (icon, a KeyHint, or the keymap's binding for an action),
+                   IconButton (optionally focus-tracked), CopyField, SegmentedControl
       checklist.rs Checklist (title, "N of M", a ProgressBar, end slot) and ChecklistItem
                    (StepState Done, Busy, Waiting or Todo; numbered by position; the first
                    unfinished one is current and highlighted; done ones collapse to one
@@ -1309,7 +1311,16 @@ outlined or subtle; `ButtonSize` large, default or compact), `List` and
 `ListItem`, `Details`, `Card`, `Banner` with a `Severity` (pages) and
 `Callout` (dialogs, no outer margin), `EmptyState`, `CopyField`,
 `Indicator`, `FormField`, `SwitchField`, `Select` and `DropdownMenu` (one
-menu implementation in `ui/menu.rs`), `Modal`, `Checklist`. Components are builders: `new` takes what is
+menu implementation in `ui/menu.rs`), `Modal`, `Checklist`, and `KeyHint`
+for a shortcut. A shortcut is never a glyph string: `KeyHint` draws it the
+way macOS menus and Zed's `KeyBinding` do, Control, Option, Shift and
+Command in that order as icons, then the key (Return, Escape, Backspace,
+Delete, Tab, Space and the arrows as icons, anything else as uppercase UI
+text), every key in a box of one size so they share a baseline, the
+keystrokes of a chord a small gap apart. Take it from the keymap where there
+is an action (`KeyHint::for_action_in`, `Button::key_binding`), so the hint
+cannot drift from the binding; `KeyHint::new("enter")` is for keys that are
+not actions. Components are builders: `new` takes what is
 required, `#[must_use]` methods set the rest, shared behaviour comes from
 the `Clickable`, `Disableable` and `Toggleable` traits, and several
 booleans become an enum (`ButtonWidth`, `LabelFont`). Text and icon colours

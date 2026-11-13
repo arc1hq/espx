@@ -6,7 +6,11 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
     ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
     ArrowUpRight,
+    Backspace,
     Check,
     ChevronDown,
     ChevronLeft,
@@ -15,7 +19,11 @@ pub enum IconName {
     CircleCheck,
     CircleX,
     Close,
+    Command,
+    Control,
+    Delete,
     Ellipsis,
+    Escape,
     Folder,
     FolderOpen,
     Home,
@@ -23,16 +31,21 @@ pub enum IconName {
     LightBulb,
     Loader,
     Moon,
+    Option,
     Pencil,
     Play,
     Plus,
     Refresh,
+    Return,
     Search,
     Settings,
+    Shift,
     Sidebar,
+    Space,
     Sparkle,
     Stop,
     Sun,
+    Tab,
     Terminal,
     Trash,
     Usb,
@@ -41,9 +54,13 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 33] = [
+    pub const ALL: [IconName; 46] = [
         IconName::ArrowDown,
+        IconName::ArrowLeft,
+        IconName::ArrowRight,
+        IconName::ArrowUp,
         IconName::ArrowUpRight,
+        IconName::Backspace,
         IconName::Check,
         IconName::ChevronDown,
         IconName::ChevronLeft,
@@ -52,7 +69,11 @@ impl IconName {
         IconName::CircleCheck,
         IconName::CircleX,
         IconName::Close,
+        IconName::Command,
+        IconName::Control,
+        IconName::Delete,
         IconName::Ellipsis,
+        IconName::Escape,
         IconName::Folder,
         IconName::FolderOpen,
         IconName::Home,
@@ -60,16 +81,21 @@ impl IconName {
         IconName::LightBulb,
         IconName::Loader,
         IconName::Moon,
+        IconName::Option,
         IconName::Pencil,
         IconName::Play,
         IconName::Plus,
         IconName::Refresh,
+        IconName::Return,
         IconName::Search,
         IconName::Settings,
+        IconName::Shift,
         IconName::Sidebar,
+        IconName::Space,
         IconName::Sparkle,
         IconName::Stop,
         IconName::Sun,
+        IconName::Tab,
         IconName::Terminal,
         IconName::Trash,
         IconName::Usb,
@@ -112,6 +138,19 @@ impl IconName {
             IconName::Usb => "icons/usb.svg",
             IconName::Warning => "icons/warning.svg",
             IconName::Wrench => "icons/wrench.svg",
+            IconName::ArrowLeft => "icons/arrow_left.svg",
+            IconName::ArrowRight => "icons/arrow_right.svg",
+            IconName::ArrowUp => "icons/arrow_up.svg",
+            IconName::Backspace => "icons/backspace.svg",
+            IconName::Command => "icons/command.svg",
+            IconName::Control => "icons/control.svg",
+            IconName::Delete => "icons/delete.svg",
+            IconName::Escape => "icons/escape.svg",
+            IconName::Option => "icons/option.svg",
+            IconName::Return => "icons/return.svg",
+            IconName::Shift => "icons/shift.svg",
+            IconName::Space => "icons/space.svg",
+            IconName::Tab => "icons/tab.svg",
         }
     }
 
@@ -189,6 +228,27 @@ impl IconName {
                 r#"<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4.25 4.25l.6 9h6.3l.6-9"/>"#
             }
             IconName::Warning => r#"<path d="M8 2.5 14 13H2z"/><path d="M8 7v2.5M8 11.2v.1"/>"#,
+            IconName::ArrowLeft => r#"<path d="M13.25 8H2.75M7 3.75 2.75 8 7 12.25"/>"#,
+            IconName::ArrowRight => r#"<path d="M2.75 8h10.5M9 3.75 13.25 8 9 12.25"/>"#,
+            IconName::ArrowUp => r#"<path d="M8 13.25V2.75M3.75 7 8 2.75 12.25 7"/>"#,
+            IconName::Backspace => {
+                r#"<path d="M5.5 3.5H13a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5L1.75 8z"/><path d="M7.75 6.25l3.5 3.5M11.25 6.25l-3.5 3.5"/>"#
+            }
+            IconName::Command => {
+                r#"<path d="M5.75 5.75h4.5v4.5h-4.5z"/><path d="M5.75 5.75V4A1.75 1.75 0 1 0 4 5.75h1.75M10.25 5.75V4A1.75 1.75 0 1 1 12 5.75h-1.75M5.75 10.25V12A1.75 1.75 0 1 1 4 10.25h1.75M10.25 10.25V12A1.75 1.75 0 1 0 12 10.25h-1.75"/>"#
+            }
+            IconName::Control => r#"<path d="M4 9.25 8 5.25l4 4"/>"#,
+            IconName::Delete => {
+                r#"<path d="M10.5 3.5H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7.5L14.25 8z"/><path d="M4.75 6.25l3.5 3.5M8.25 6.25l-3.5 3.5"/>"#
+            }
+            IconName::Escape => {
+                r#"<path d="M8.75 3.4a4.9 4.9 0 1 1-5.35 5.35"/><path d="M7.5 7.5 2.75 2.75M2.75 6.25v-3.5h3.5"/>"#
+            }
+            IconName::Option => r#"<path d="M2 4h3.5l5 8H14M10 4h4"/>"#,
+            IconName::Return => r#"<path d="M13 3.5V8a1.5 1.5 0 0 1-1.5 1.5H3M6 6.5 3 9.5l3 3"/>"#,
+            IconName::Shift => r#"<path d="M8 2.5l5.5 5.75h-3v5.25h-5V8.25h-3z"/>"#,
+            IconName::Space => r#"<path d="M2.5 7.5v3h11v-3"/>"#,
+            IconName::Tab => r#"<path d="M2 8h10M8.5 4.5 12 8l-3.5 3.5M14 4v8"/>"#,
             IconName::Wrench => {
                 r#"<path d="M10.2 2.1a3.25 3.25 0 0 0-3.9 4.3L2.4 10.3a1.2 1.2 0 0 0 0 1.7l1.6 1.6a1.2 1.2 0 0 0 1.7 0l3.9-3.9a3.25 3.25 0 0 0 4.3-3.9l-2 2-1.9-.4-.4-1.9z"/>"#
             }

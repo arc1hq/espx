@@ -1,7 +1,7 @@
 use super::{
     prelude::*, rems_from_px, ClickHandler, Icon, IconName, IconSize, KeyHint, Label, LabelSize,
 };
-use gpui::{ClipboardItem, FocusHandle, MouseButton, Pixels, Rems};
+use gpui::{Action, ClipboardItem, FocusHandle, MouseButton, Pixels, Rems};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonStyle {
@@ -230,7 +230,8 @@ pub struct Button {
     label: SharedString,
     icon: Option<IconName>,
     color: Option<Color>,
-    key_hint: Option<SharedString>,
+    key_hint: Option<KeyHint>,
+    key_binding: Option<Box<dyn Action>>,
 }
 
 impl Button {
@@ -241,12 +242,19 @@ impl Button {
             icon: None,
             color: None,
             key_hint: None,
+            key_binding: None,
         }
     }
 
     #[must_use]
-    pub fn key_hint(mut self, keys: impl Into<SharedString>) -> Button {
-        self.key_hint = Some(keys.into());
+    pub fn key_hint(mut self, hint: KeyHint) -> Button {
+        self.key_hint = Some(hint);
+        self
+    }
+
+    #[must_use]
+    pub fn key_binding(mut self, action: impl Action) -> Button {
+        self.key_binding = Some(Box::new(action));
         self
     }
 
@@ -297,7 +305,7 @@ impl Toggleable for Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let color = self.color.unwrap_or(match self.base.style {
             ButtonStyle::Filled => Color::Inverse,
             ButtonStyle::Destructive => Color::Custom(gpui::white()),
@@ -313,6 +321,11 @@ impl RenderOnce for Button {
             ButtonSize::Default => LabelSize::Small,
             ButtonSize::Compact => LabelSize::XSmall,
         };
+        let key_hint = self.key_hint.or_else(|| {
+            let action = self.key_binding.as_ref()?;
+            let binding = window.highest_precedence_binding_for_action(action.as_ref())?;
+            Some(KeyHint::for_binding(&binding))
+        });
         self.base
             .when_some(self.icon, |button, icon| {
                 button.child(Icon::new(icon).size(IconSize::Small).color(color))
@@ -323,8 +336,8 @@ impl RenderOnce for Button {
                     .color(color)
                     .weight(FontWeight::MEDIUM),
             )
-            .when_some(self.key_hint, |button, keys| {
-                button.child(KeyHint::new(keys).color(hint))
+            .when_some(key_hint, |button, keys| {
+                button.child(keys.size(size).color(hint))
             })
     }
 }

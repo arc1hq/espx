@@ -480,7 +480,7 @@ impl BoardView {
                             div().flex_1().child(
                                 InputField::new(&self.send)
                                     .icon(IconName::Terminal)
-                                    .end_slot(KeyHint::new("↵")),
+                                    .end_slot(KeyHint::new("enter")),
                             ),
                         ),
                 )
