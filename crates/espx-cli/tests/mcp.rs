@@ -37,9 +37,13 @@ impl Server {
         let _ = std::fs::remove_dir_all(&root);
         let home = fake_home(&root.join("home"));
         let project = project_in(&root);
+        (Server::spawn(home, &project), project)
+    }
+
+    fn spawn(home: PathBuf, project: &Path) -> Server {
         let mut child = Command::new(ESPX)
             .arg("mcp")
-            .current_dir(&project)
+            .current_dir(project)
             .env("ESPX_HOME", &home)
             .env("ESPX_NO_UPDATE_CHECK", "1")
             .env_remove("RUSTUP_TOOLCHAIN")
@@ -83,7 +87,7 @@ impl Server {
             .unwrap()
             .contains("job_wait"));
         server.notify("notifications/initialized", json!({}));
-        (server, project)
+        server
     }
 
     fn send(&mut self, message: &Value) {
@@ -539,4 +543,40 @@ fn cancelling_the_call_cancels_the_job_and_policy_guards_the_board() {
         "{denied}"
     );
     assert!(server.audit().contains("\"outcome\":\"denied\""));
+}
+
+#[test]
+fn a_second_server_goes_through_the_first_ones_hub_and_takes_over_when_it_quits() {
+    let (first, project) = Server::start("share");
+    let socket = first.home.join("hub.sock");
+    assert!(socket.exists(), "the first espx mcp serves its hub");
+    let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let mut second = Server::spawn(first.home.clone(), &project);
+    let devices = second.call("devices", json!({}));
+    assert_eq!(devices["isError"], false, "{devices}");
+    assert!(devices["structuredContent"]["boards"].is_array());
+
+    let hello = std::fs::canonicalize(format!("{FIXTURES}/recording-c6-hello.jsonl")).unwrap();
+    let started = second.call("monitor_start", json!({"replay": hello}));
+    let session = started["structuredContent"]["session"].as_u64().unwrap();
+    assert!(session > 1_000_000, "{started}");
+    let read = second.call(
+        "monitor_read",
+        json!({"session": session, "since": "boot", "until": "Hello world!", "wait_s": 20}),
+    );
+    assert_eq!(
+        read["structuredContent"]["matched"], "Hello world!",
+        "{read}"
+    );
+
+    drop(first);
+    assert!(std::os::unix::net::UnixStream::connect(&socket).is_err());
+    let devices = second.call("devices", json!({}));
+    assert_eq!(devices["isError"], false, "{devices}");
+    assert!(
+        std::os::unix::net::UnixStream::connect(&socket).is_ok(),
+        "the second espx mcp replaces the killed one's stale socket and serves"
+    );
 }

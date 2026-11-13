@@ -1,9 +1,10 @@
 use super::*;
 use crate::espflash::Usb;
 use crate::event::{unhex, Stamped};
+use regex_lite::Regex;
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 
 const RECORDING: &str = concat!(
@@ -634,7 +635,8 @@ fn a_slow_reader_on_a_full_ring_is_told_what_it_missed() {
     assert!(batch.events.len() <= 8);
     assert_eq!(batch.events[0].seq, batch.dropped);
 
-    let streamed = stream(&hub, session, Cursor::START);
+    let handle = Arc::new(Handle::local(Arc::clone(&hub)));
+    let streamed = stream(&handle, session, Cursor::START);
     let first = streamed.events.recv_timeout(WAIT).unwrap();
     assert!(
         matches!(&first, Event::Warning { message } if message.contains("dropped")),
@@ -676,4 +678,367 @@ fn a_recorded_session_is_byte_exact() {
     assert!(recorded.iter().any(|s| s.event == Event::Reset));
     assert!(session_file(&board).starts_with(crate::paths::sessions().join("58_8C_81_53_AD_2C")));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn socket(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("espx-{}-{name}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn no_hub() -> Arc<Hub> {
+    panic!("expected to reach the served hub")
+}
+
+fn handle_until(
+    handle: &Handle,
+    session: SessionId,
+    cursor: &mut Cursor,
+    done: impl Fn(&[Event]) -> bool,
+) -> Vec<Event> {
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    while !done(&seen) {
+        assert!(started.elapsed() < WAIT, "gave up waiting; saw {seen:?}");
+        let batch = handle
+            .read(
+                session,
+                *cursor,
+                64,
+                Duration::from_millis(200),
+                &Filter::default(),
+            )
+            .unwrap();
+        *cursor = batch.next;
+        seen.extend(batch.events.into_iter().map(|item| item.event));
+    }
+    seen
+}
+
+fn cargo_project(name: &str) -> (PathBuf, Project) {
+    let dir = std::env::temp_dir().join(format!("espx-remote-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"hello\"\n").unwrap();
+    let project = Project::open(&dir).unwrap();
+    (dir, project)
+}
+
+fn eventually(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < WAIT, "gave up waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn another_process_reads_writes_and_resets_through_the_served_hub() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("serve");
+    let server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(server.path(), path);
+
+    let remote = Handle::connect_at(&path, "espx monitor", no_hub);
+    assert!(remote.is_remote());
+    assert_eq!(remote.server(), Some("espx desktop"));
+    let board = BoardId::from(C6);
+    let attached = remote.attach(&board, options(None)).unwrap();
+    assert!(!attached.joined);
+    assert_eq!(attached.start, Cursor::START);
+    let mut cursor = attached.start;
+    let seen = handle_until(&remote, attached.session, &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+    assert_eq!(seen[0], Event::Reset);
+
+    let since_boot = remote
+        .read(
+            attached.session,
+            Cursor::START,
+            10,
+            Duration::ZERO,
+            &Filter {
+                pattern: Some(Regex::new("Hello world!").unwrap()),
+                ..Filter::default()
+            },
+        )
+        .unwrap();
+    let lines: Vec<&Event> = since_boot
+        .events
+        .iter()
+        .map(|item| &item.event)
+        .filter(|event| matches!(event, Event::Line { .. }))
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(hellos(&[lines[0].clone()]), 1);
+
+    remote.write(&board, b"ping\n").unwrap();
+    assert_eq!(fake.lock().written, b"ping\n");
+
+    let resets = fake.resets.load(Ordering::SeqCst);
+    remote.reset(&board, None).unwrap();
+    assert_eq!(fake.resets.load(Ordering::SeqCst), resets + 1);
+    let after = handle_until(&remote, attached.session, &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+    assert!(after.contains(&Event::Reset));
+    assert!(remote.last_boot(&board).is_some());
+    assert_eq!(
+        remote.end(attached.session).unwrap(),
+        hub.end(attached.session).unwrap()
+    );
+
+    let boards = remote.boards().unwrap();
+    assert_eq!(boards.len(), 1);
+    assert_eq!(boards[0].session, Some(attached.session));
+
+    let other = Handle::connect_at(&path, "espx mcp (codex)", no_hub);
+    let joined = other.attach(&BoardId::from(PATH), options(None)).unwrap();
+    assert!(joined.joined);
+    assert_eq!(joined.session, attached.session);
+    assert_eq!(joined.start, hub.end(attached.session).unwrap());
+
+    drop(remote);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(hub.boards()[0].session, Some(attached.session));
+    drop(other);
+    eventually("the last remote attachment to detach", || {
+        hub.boards().iter().all(|state| state.session.is_none())
+    });
+
+    let missing = Handle::connect_at(&path, "espx monitor", no_hub);
+    assert!(matches!(
+        missing.write(&BoardId::from("nope"), b"x"),
+        Err(Error::BoardNotAttached(board)) if board == "nope"
+    ));
+    assert!(matches!(
+        missing.read(
+            SessionId(99),
+            Cursor::START,
+            1,
+            Duration::ZERO,
+            &Filter::default()
+        ),
+        Err(Error::SessionClosed(99))
+    ));
+}
+
+#[test]
+fn a_lease_held_through_the_socket_blocks_other_processes() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("lease");
+    let _server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let board = BoardId::from(C6);
+    let agent = Handle::connect_at(&path, "espx mcp", no_hub);
+    agent.lease(&board, "espx mcp (claude-code)").unwrap();
+    assert_eq!(
+        hub.holder(&board).as_deref(),
+        Some("espx mcp (claude-code)")
+    );
+
+    let cli = Handle::connect_at(&path, "espx flash", no_hub);
+    assert_eq!(
+        cli.holder(&board).as_deref(),
+        Some("espx mcp (claude-code)")
+    );
+    let refused = cli.reset(&board, None).unwrap_err();
+    assert_eq!(refused.code(), crate::error::ErrorCode::BoardLeased);
+    assert!(
+        refused.to_string().contains("espx mcp (claude-code)"),
+        "{refused}"
+    );
+    let (dir, project) = cargo_project("lease");
+    let refused = cli
+        .flash(&board, &project, FlashOptions::default(), &mut |_| {})
+        .unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(refused.code(), crate::error::ErrorCode::BoardLeased);
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap()["code"],
+        "board_leased"
+    );
+    assert!(hub.reset(&board, None).is_err());
+
+    drop(agent);
+    eventually("the lease to go with its connection", || {
+        hub.holder(&board).is_none()
+    });
+    cli.reset(&board, None).unwrap();
+}
+
+#[test]
+fn a_remote_flash_streams_its_progress_and_the_reader_follows() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("flash");
+    let _server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let (dir, project) = cargo_project("flash");
+
+    let remote = Arc::new(Handle::connect_at(&path, "espx flash", no_hub));
+    let board = BoardId::from(C6);
+    let mut lines = Vec::new();
+    let session = crate::watch::flash_and_open(
+        &remote,
+        &board,
+        &project,
+        FlashOptions::default(),
+        &mut |line| lines.push(line.to_string()),
+    )
+    .unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Flashing has completed")),
+        "{lines:?}"
+    );
+    let mut seen = Vec::new();
+    let started = Instant::now();
+    let flashed = |e: &Event| matches!(e, Event::Flashed { bytes: 41_232, .. });
+    while !seen.iter().any(flashed)
+        || seen
+            .last()
+            .is_some_and(|e| hellos(std::slice::from_ref(e)) == 0)
+    {
+        assert!(started.elapsed() < WAIT, "saw {seen:?}");
+        if let Ok(event) = session.events.recv_timeout(Duration::from_millis(200)) {
+            seen.push(event);
+        }
+    }
+    let begun = position(&seen, |e| *e == Event::Flashing { percent: 0 });
+    assert!(begun < position(&seen, flashed));
+    assert!(
+        position(&seen, flashed)
+            < position(&seen, |e| *e
+                == Event::Reconnected {
+                    path: PATH.to_string()
+                })
+    );
+    assert!(hub.holder(&board).is_none());
+    session.stop().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_borrowed_board_is_paused_for_the_client_and_resumed() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("borrow");
+    let _server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let board = BoardId::from(C6);
+    let session = hub.attach(&board, options(None)).unwrap();
+    let mut cursor = Cursor::START;
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    let opens = fake.lock().opens;
+
+    let remote = Handle::connect_at(&path, "espx erase", no_hub);
+    let answer = remote
+        .borrow(&board, None, |port| {
+            assert_eq!(port.path, PATH);
+            assert_eq!(hub.holder(&board).as_deref(), Some("espx erase"));
+            Ok(7)
+        })
+        .unwrap();
+    assert_eq!(answer, 7);
+    assert!(hub.holder(&board).is_none());
+    assert_eq!(fake.lock().opens, opens + 1);
+    let failed = remote.borrow(&board, None, |_| -> Result<(), Error> {
+        Err(Error::CommandFailed(
+            "espflash erase-flash failed".to_string(),
+        ))
+    });
+    assert!(matches!(failed, Err(Error::CommandFailed(_))));
+    assert!(hub.holder(&board).is_none());
+}
+
+#[test]
+fn a_client_learns_when_the_serving_process_goes_away() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("gone");
+    let server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let remote = Arc::new(Handle::connect_at(&path, "espx monitor", no_hub));
+    let board = BoardId::from(C6);
+    let attached = remote.attach(&board, options(None)).unwrap();
+    let mut cursor = attached.start;
+    handle_until(&remote, attached.session, &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+    let reader = {
+        let remote = Arc::clone(&remote);
+        std::thread::spawn(move || {
+            remote.read(
+                attached.session,
+                cursor,
+                10,
+                Duration::from_secs(30),
+                &Filter::default(),
+            )
+        })
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    let started = Instant::now();
+    drop(server);
+    let result = reader.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let Err(error) = result else {
+        panic!("a read on a dead hub returned {result:?}");
+    };
+    assert_eq!(error.code(), crate::error::ErrorCode::HubUnreachable);
+    assert!(
+        error.to_string().contains(&path.display().to_string()),
+        "{error}"
+    );
+    assert!(!path.exists());
+    assert!(!Handle::connect_at(&path, "espx monitor", || Arc::clone(&hub)).is_remote());
+}
+
+#[test]
+fn a_stale_socket_is_replaced_and_a_live_one_is_left_alone() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("stale");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    assert!(path.exists());
+    let local = Handle::connect_at(&path, "espx monitor", || Arc::clone(&hub));
+    assert!(!local.is_remote());
+    assert!(local.hub().is_some());
+
+    let server = local.serve_at(&path, "espx monitor").unwrap();
+    assert!(matches!(
+        serve(Arc::clone(&hub), &path, "espx desktop"),
+        Err(Error::HubServed(_))
+    ));
+    let remote = Handle::connect_at(&path, "espx devices", no_hub);
+    assert_eq!(remote.server(), Some("espx monitor"));
+    assert!(matches!(
+        remote.serve_at(&path, "espx devices"),
+        Err(Error::HubServed(_))
+    ));
+    assert_eq!(remote.boards().unwrap().len(), 1);
+    drop(server);
+    let again = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    drop(again);
+}
+
+#[test]
+fn nobody_serving_means_a_hub_of_its_own() {
+    let path = socket("nobody");
+    let fake = Fake::new();
+    let handle = Handle::connect_at(&path, "espx monitor", || hub(&fake, LIMITS));
+    assert!(!handle.is_remote());
+    assert_eq!(handle.server(), None);
+    let board = BoardId::from(C6);
+    let attached = handle.attach(&board, options(None)).unwrap();
+    let mut cursor = attached.start;
+    handle_until(&handle, attached.session, &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+    let local = Arc::clone(handle.hub().unwrap());
+    handle.detach(attached.session);
+    assert!(local.boards().iter().all(|state| state.session.is_none()));
 }

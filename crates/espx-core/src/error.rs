@@ -176,6 +176,17 @@ pub enum Error {
     #[error("the espx command-line tool is not in {bin}, beside this app or on the PATH, and MCP clients start espx through it. Install it (`cargo install --path crates/espx-cli` in a checkout of espx), then try again.")]
     EspxNotFound { bin: String },
 
+    #[error("lost the board hub on {path}: {detail}. The espx process serving it (the desktop app, `espx mcp` or `espx monitor`) may have quit; run the command again.")]
+    HubUnreachable { path: String, detail: String },
+
+    #[error(
+        "another espx process already serves the board hub on {0}. Use that one, or quit it first."
+    )]
+    HubServed(String),
+
+    #[error("{}", .0.message)]
+    Remote(ErrorReport),
+
     #[error("interrupted")]
     Interrupted,
 
@@ -237,6 +248,8 @@ pub enum ErrorCode {
     ClientNotFound,
     ClientCommandFailed,
     EspxNotFound,
+    HubUnreachable,
+    HubServed,
     Interrupted,
     Io,
 }
@@ -302,8 +315,21 @@ impl Error {
             Error::ClientNotFound { .. } => ErrorCode::ClientNotFound,
             Error::ClientCommandFailed { .. } => ErrorCode::ClientCommandFailed,
             Error::EspxNotFound { .. } => ErrorCode::EspxNotFound,
+            Error::HubUnreachable { .. } => ErrorCode::HubUnreachable,
+            Error::HubServed(..) => ErrorCode::HubServed,
+            Error::Remote(report) => report.code,
             Error::Interrupted => ErrorCode::Interrupted,
             Error::Io(..) => ErrorCode::Io,
+        }
+    }
+
+    pub fn from_report(report: ErrorReport) -> Error {
+        match report.code {
+            ErrorCode::Interrupted => Error::Interrupted,
+            ErrorCode::NothingSelected => Error::NothingSelected,
+            ErrorCode::MonitorExtraArgs => Error::MonitorExtraArgs,
+            ErrorCode::RustNotFound => Error::RustNotFound,
+            _ => Error::Remote(report),
         }
     }
 
@@ -371,5 +397,16 @@ mod tests {
         let report: ErrorReport =
             serde_json::from_str(r#"{"code":"timeout","message":"timed out after 30s"}"#).unwrap();
         assert_eq!(report.code, ErrorCode::Timeout);
+        let leased = Error::BoardLeased {
+            board: "58:8C".to_string(),
+            holder: "espx desktop".to_string(),
+        };
+        let remote = Error::from_report(leased.report());
+        assert!(matches!(remote, Error::Remote(_)));
+        assert_eq!(remote.report(), leased.report());
+        assert!(matches!(
+            Error::from_report(Error::Interrupted.report()),
+            Error::Interrupted
+        ));
     }
 }

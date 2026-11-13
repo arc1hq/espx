@@ -102,7 +102,8 @@ crates/espx-core/
     boards.rs      board table, pin facts, USB identification
     deps.rs        Cargo.lock reader for the esp-hal crate family
     examples.rs    version-matched esp-hal examples from the release tag
-    paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/, resolve_dir
+    paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
+                   hub.sock, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
                    set_agent and edit_agent (the [agent] table rewritten in place)
     audit.rs       the agent audit log: Entry, Outcome, Call, record, read
@@ -127,8 +128,13 @@ crates/espx-core/
     hub/           the board hub: mod.rs (Hub, Backend, System, options, stream, holder,
                    last_boot), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
                    per-board reader thread), share.rs (Attachment: a reference-counted
-                   attach, detached when the last one drops), tests.rs (fake backend over
-                   the fixtures)
+                   attach, detached when the last one drops, with its start cursor),
+                   wire.rs (the socket protocol: Request, Response, Attached, Filtering,
+                   VERSION, MAX_WAIT), serve.rs (serve and Server: the hub on a Unix socket,
+                   one thread per connection), remote.rs (Remote: the client of a served
+                   hub), handle.rs (Handle: a local hub or a remote one, the one entry point
+                   for the CLI and MCP), tests.rs (fake backend over the fixtures, and a
+                   server and its clients over a temp socket)
     watch.rs       Watch (expect, reject, timeout, cancel), open_board, flash_and_open, observe
     decode.rs      Decoder: bytes -> Events (lines, defmt frames, panic grouping, boots, symbolization)
     defmt.rs       esp-println frame Delimiter, Frames (defmt-decoder Table + Locations)
@@ -509,7 +515,9 @@ serialized in snake_case; `Error::code` is the exhaustive match between them
 and the compiler is what keeps the two enums in step, so add to both. `Error`
 serializes as `ErrorReport`, `{"code": .., "message": ..}`, and that code is
 the stable error class agents key on; renaming a variant is therefore a
-breaking change to the schema.
+breaking change to the schema. The one variant without a twin is
+`Error::Remote(ErrorReport)`, an error that crossed the hub socket: its
+`code()` and message are the serving process's (see Serving the hub).
 
 **`Error::Interrupted`** is special: it means a child was killed by a signal
 (usually the user's `Ctrl+C` reaching cargo or espflash). It is never printed.
@@ -537,12 +545,14 @@ espflash may ask which board when several are attached and no `--port` was
 given. Keep new commands on this rule: flags for choices, `-i` for prompts,
 TTY detection only for terminal features.
 
-**Watching the monitor.** `monitor`, `run` and `flash --monitor` run on an
-in-process `hub::Hub` whenever `--until`, `--expect`, `--reject`,
+**Watching the monitor.** `monitor`, `run` and `flash --monitor` run on a
+`hub::Handle` (an in-process hub, or a served one: see Serving the hub) whenever `--until`, `--expect`, `--reject`,
 `--timeout`, `--json`, `--record` or `--input` is given (`--record` and
 `--input` are `monitor`'s, `--json` alone on `flash --monitor`), or stdin is
-not a terminal. The ops resolve the board with `config::resolve_board`, then
-`watch::open_board` (attach with a reset, stream from `Cursor::START`) or
+not a terminal, or another process serves the hub. The ops resolve the board with `config::resolve_board`, then
+`watch::open_board` (attach with a reset and stream from the attach's
+`start`; a session someone else already had open is reset through
+`hub.reset` and streamed from its end at the join) or
 `watch::flash_and_open` (attach without a reset, remember `hub.end`,
 `hub.flash`, stream from there) hands a channel `Session` to
 `watch::observe`, which passes each `Event` to the caller's sink (the CLI
@@ -656,11 +666,94 @@ fails with `BoardLeased` when another holder has it and is idempotent for
 the same holder; `hub.release` refuses another holder's lease. `flash` and
 `reset` are exclusive: they take the lease for the call under
 `FlashOptions.holder` or `reset`'s `holder` argument (or `hub::HOLDER`,
-`espx`, when none is given; the CLI passes none, the MCP server its
-client's name), and so does `borrow`, and release it afterwards only if they acquired it.
+`espx`, when none is given; the CLI passes none, which over the socket
+becomes the command's name, the MCP server `espx mcp (<client>)`), and so does `borrow`, and release it afterwards only if they acquired it.
 An explicit lease therefore blocks every other holder's flash and every
 anonymous reset. Reads and `write` take no lease. `BoardState.lease` shows
 the holder.
+
+**Serving the hub.** `serialport` opens a port exclusively, so two
+processes cannot both hold a board. Whichever espx process holds a
+`hub::Hub` can serve it to the others over a Unix domain socket,
+`paths::hub_socket()` (`~/.espx/hub.sock`): `hub::serve(hub, path, name)`
+returns a `Server` that accepts connections on threads and, when dropped,
+stops accepting, shuts every connection down and removes the socket. Who
+serves is decided by an exclusive `flock` on `hub.lock` beside the socket
+(std's `File::try_lock`), held for the server's lifetime and released by
+the kernel when the process dies: a held lock is `Error::HubServed`, which
+callers ignore; a free lock means any socket file there is stale. The
+socket is bound under a staging name (`hub.sock.<pid>`), set to 0600 and
+renamed over `hub.sock`, so it is never reachable with looser permissions
+and a stale file is replaced atomically; the lock file is 0600 too. That
+mode in the user's ESPX_HOME is the whole access control: every process of
+the same user may drive the boards (it could open the ports itself), nobody
+else can connect. A UI that holds a hub serves it with one call,
+`hub::serve(Arc::clone(&hub), &paths::hub_socket(), "<its name>")`, keeping
+the `Server` as long as the hub.
+
+The protocol is `hub/wire.rs` (`HubRequest` and `HubResponse` in the
+schema): newline-delimited JSON, each `Request` (tagged `request`) answered
+by one `Response` (tagged `response`), except that `flash` streams `line`
+responses (espflash's output) before its `done`, and `borrow` answers
+`borrowed { port }`, waits while the client runs its tool on the port,
+takes the client's `return` and answers `done` once the reader has the port
+back. A failure is `error { error: ErrorReport }`. The requests: `hello`
+(client name and `wire::VERSION`, answered with the server's name),
+`boards`, `attach` (board, `MonitorOptions`; answered with `Attached {
+session, joined, start }`), `detach`, `read` (session, cursor, max,
+`wait_ms` capped at `wire::MAX_WAIT`, 5 s, and a `Filtering`, the `Filter`
+with its pattern as a string), `end`, `write` (the bytes as hex), `reset`,
+`flash` (the project's directory, which the server opens with
+`Project::open`, and `FlashOptions`), `borrow`, `return`, `lease`,
+`release`, `holder` and `last_boot`. Holders are always explicit on the
+wire. The server keeps attaches and leases per connection: an `attach` is a
+`hub.share` whose `Attachment` the connection holds (one per session), a
+`detach` drops it, and a closed connection drops them all and releases the
+leases it took, so a client killed by Ctrl+C lets go of the board without a
+detach.
+
+`hub::Remote::connect(path, client)` says hello on a control connection
+that carries attach, detach, lease and release behind a mutex, and keeps up
+to four idle connections for everything else, so a long read in one thread
+never holds up a write in another. `Remote::read` slices a longer wait into
+`MAX_WAIT` requests and returns at the first non-empty batch or the
+deadline. A connection that fails or closes is `Error::HubUnreachable`,
+naming the socket. Errors from the server come back through
+`Error::from_report`: payload-free variants are rebuilt (`Interrupted`
+still exits 130), `SessionClosed` and `BoardNotAttached` are rebuilt from
+what the client asked, and the rest are `Error::Remote`, whose code is the
+server's, so `--json` and MCP results carry the same `code` as in-process
+(`board_leased`, `board_not_attached`). `hub::Handle` is the one entry
+point, local (an `Arc<Hub>`) or remote with the same methods; `hub::stream`,
+`watch::open_board` and `watch::flash_and_open` take an `Arc<Handle>`.
+`Handle::connect(client)` tries the socket and falls back to `Hub::new()`,
+`connect_at(path, client, local)` names both. A local handle's attach is a
+`share` as well, so its `detach` lets go of its own attachment only. Over
+the socket a `None` holder is the client's name, so leases and
+`BoardState.lease` say who has a board (`espx flash`, `espx mcp
+(claude-code)`).
+
+Every CLI command that opens a board connects first. `monitor`, `run` and
+`flash --monitor` take the owned-monitor path when a hub is served (even in
+a terminal, because `espflash monitor` cannot open a port the server holds;
+trailing `--` arguments still go to espflash directly), plain `flash`
+flashes through `hub.flash`, and `erase`, `info` and `devices --probe`
+borrow the board (`devices --probe` also fills each `Device.lease`). When
+nobody serves, those owned-monitor commands serve their own hub while they
+run, so `espx flash` in a second terminal flashes the board a running
+`espx monitor` watches and the monitor shows the new boot. `espx mcp` serves
+its hub when nobody does, because it is the long-lived espx process when
+the desktop app is not running: two agents, or an agent and a terminal,
+share a board through it. As a client it checks the server with a hello on
+the control connection before each call and, once it is gone, connects
+again or falls back to a local hub of its own and serves that; the sessions
+of the old hub are then `SessionClosed`. `replay:` ports never cross the
+socket: an `espx mcp` that is a client plays recordings on a local hub of
+its own whose sessions start at 1,000,001 (`Hub::sessions_from`), so their
+ids never collide with the server's. The tests in `hub/tests.rs` run a
+server and its clients in one process over a temp socket with the fake
+backend; `tests/mcp.rs` runs two `espx mcp` processes on one ESPX_HOME and
+kills the first.
 
 **Session recordings.** `MonitorOptions.record` is the recorder's path; the
 CLI passes `--record`, an agent interface can use `hub::session_file(&id)`,
@@ -878,8 +971,9 @@ every child the server runs goes through `Sink::Lines`/`Sink::Cancellable`
 and the two `Sink::Inherit` sites setup reaches (`rustup` target and
 component adds, `espup install`) are `Sink::Stderr`.
 
-**One hub per server.** `tools::Shared` holds one `Arc<Hub>` for the
-server's lifetime, built with `Hub::with_backend(replay::Recordings)`, a
+**One hub per server.** `tools::Shared` holds one `hub::Handle`: the
+served hub of another process, or its own (served in turn, see Serving the
+hub), built with `Hub::with_backend(replay::Recordings)`, a
 `Backend` that is `hub::System` plus recordings: `monitor_start {replay}`
 registers a `monitor --record` file as the port `replay:<path>`, whose
 `Link` plays the file's `bytes` with their gaps (capped at 1 s), restarts on
@@ -892,9 +986,9 @@ board; a replay port is never policy-checked and cannot be flashed. Boards
 are `BoardId`s from `config::resolve_board` (`tools::key`), so a project's
 `[board] id` is the USB serial. The server keeps per-session `Meta` (board,
 port, project root for source snippets, the last read `Cursor`). Flash goes
-through `hub.flash` with `FlashOptions.holder` = the client's
-`clientInfo.name`, reset through `hub.reset(board, Some(client))`, erase and
-board-info through `hub.borrow(board, Some(client), ..)`, so every exclusive
+through `hub.flash` with `FlashOptions.holder` = `espx mcp (<clientInfo.name>)`
+(`Call::holder`), reset through `hub.reset(board, Some(holder))`, erase and
+board-info through `hub.borrow(board, Some(holder), ..)`, so every exclusive
 operation is leased under the agent's name and refused with `BoardLeased`
 while someone else holds the board. After a flash or reset with a session
 open the tool waits up to 3 s for the new `Boot` and names its reason.
@@ -1654,6 +1748,12 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
 - Upstream releases ship espflash and cargo-espflash as `.zip` only, and
   publish no checksums; the mirror unzips and repackages them so the CLI has
   one archive format and one trust root.
+- A Unix socket path is limited to about 104 bytes on macOS (108 on
+  Linux). An ESPX_HOME deeper than that cannot hold `hub.sock`: `hub::serve`
+  fails to bind, the error is ignored like `HubServed`, and every espx
+  process opens boards itself again. `~/.espx` is far below the limit; the
+  core tests bind their sockets directly in the temp directory for this
+  reason.
 - `resolve_dir` falls back to the raw path when `canonicalize` fails, so
   non-existent directories still produce a sensible error message downstream.
 - `espx monitor` on a defmt board without `--dir` pointing at the project

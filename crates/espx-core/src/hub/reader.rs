@@ -5,6 +5,8 @@ use crate::decode::Decoder;
 use crate::error::Error;
 use crate::event::Event;
 use crate::monitor::{Link, Recorder};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -15,7 +17,8 @@ pub const RECONNECT: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub struct Decoding {
     pub elf: Option<PathBuf>,
     pub defmt: bool,

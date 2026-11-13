@@ -1,4 +1,4 @@
-use super::{Hub, MonitorOptions, SessionId};
+use super::{Cursor, Hub, MonitorOptions, SessionId};
 use crate::board::BoardId;
 use crate::error::Error;
 use std::sync::{Arc, PoisonError};
@@ -7,6 +7,7 @@ pub struct Attachment {
     hub: Arc<Hub>,
     session: SessionId,
     joined: bool,
+    start: Cursor,
 }
 
 impl Attachment {
@@ -16,6 +17,10 @@ impl Attachment {
 
     pub fn joined(&self) -> bool {
         self.joined
+    }
+
+    pub fn start(&self) -> Cursor {
+        self.start
     }
 }
 
@@ -44,12 +49,13 @@ impl Hub {
         options: MonitorOptions,
     ) -> Result<Attachment, Error> {
         let mut shares = self.shares.lock().unwrap_or_else(PoisonError::into_inner);
-        let (session, opened) = self.open(board, options)?;
-        *shares.entry(session).or_default() += 1;
+        let attached = self.open(board, options)?;
+        *shares.entry(attached.session).or_default() += 1;
         Ok(Attachment {
             hub: Arc::clone(self),
-            session,
-            joined: !opened,
+            session: attached.session,
+            joined: attached.joined,
+            start: attached.start,
         })
     }
 }

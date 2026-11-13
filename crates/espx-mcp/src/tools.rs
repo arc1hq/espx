@@ -11,9 +11,10 @@ use espx_core::error::Error;
 use espx_core::event::Event;
 use espx_core::exec::Sink;
 use espx_core::hub::{
-    self, Backend, Cursor, Filter, FlashOptions, Hub, MonitorOptions, Sequenced, SessionId,
+    self, Backend, BoardState, Cursor, Filter, FlashOptions, Handle, Hub, MonitorOptions,
+    Sequenced, Server, SessionId,
 };
-use espx_core::paths::resolve_dir;
+use espx_core::paths::{self, resolve_dir};
 use espx_core::recover::{self, RETRY_BAUD};
 use espx_core::scaffold::{self, NewProject};
 use espx_core::setup::{self, Progress};
@@ -27,7 +28,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 const READ_SLICE: Duration = Duration::from_millis(250);
@@ -35,6 +36,8 @@ const BOOT_WAIT: Duration = Duration::from_secs(3);
 const MAX_EVENTS: usize = 2000;
 const MAX_DIAGNOSTICS: usize = 10;
 const BODY_BYTES: usize = 12 * 1024;
+const CLIENT: &str = "espx mcp";
+const REPLAY_SESSIONS: u64 = 1_000_001;
 
 #[derive(Debug, Clone)]
 pub struct Meta {
@@ -45,7 +48,9 @@ pub struct Meta {
 }
 
 pub struct Shared {
-    pub hub: Arc<Hub>,
+    hub: RwLock<Arc<Handle>>,
+    replays: Option<Arc<Handle>>,
+    server: Mutex<Option<Server>>,
     pub recordings: Arc<Recordings>,
     pub jobs: Jobs,
     pub cwd: PathBuf,
@@ -55,9 +60,15 @@ pub struct Shared {
 impl Shared {
     pub fn new(cwd: PathBuf) -> Shared {
         let recordings = Arc::new(Recordings::default());
-        let backend: Arc<dyn Backend> = Arc::clone(&recordings) as Arc<dyn Backend>;
+        let (hub, server) = connect(&recordings);
+        let replays = hub.is_remote().then(|| {
+            let replays = local(&recordings).sessions_from(REPLAY_SESSIONS);
+            Arc::new(Handle::local(Arc::new(replays)))
+        });
         Shared {
-            hub: Arc::new(Hub::with_backend(backend, hub::LIMITS)),
+            hub: RwLock::new(Arc::new(hub)),
+            replays,
+            server: Mutex::new(server),
             recordings,
             jobs: Jobs::default(),
             cwd,
@@ -89,12 +100,64 @@ impl Shared {
         })
     }
 
-    pub fn shutdown(&self) {
-        self.jobs.cancel_all();
-        for (session, _) in self.session_list() {
-            self.hub.detach(session);
+    pub fn hub_for(&self, board: &str) -> Arc<Handle> {
+        match &self.replays {
+            Some(replays) if replay::is_replay(board) => Arc::clone(replays),
+            _ => self.hub(),
         }
     }
+
+    fn hub(&self) -> Arc<Handle> {
+        let current = Arc::clone(&self.hub.read().unwrap_or_else(PoisonError::into_inner));
+        if current.alive() {
+            return current;
+        }
+        let mut hub = self.hub.write().unwrap_or_else(PoisonError::into_inner);
+        if !hub.alive() {
+            let (handle, server) = connect(&self.recordings);
+            *hub = Arc::new(handle);
+            *self.server.lock().unwrap_or_else(PoisonError::into_inner) = server;
+        }
+        Arc::clone(&hub)
+    }
+
+    pub fn boards(&self) -> Vec<BoardState> {
+        let mut boards = self.hub().boards().unwrap_or_default();
+        if let Some(replays) = &self.replays {
+            boards.extend(
+                replays
+                    .boards()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|state| replay::is_replay(&state.port.path)),
+            );
+        }
+        boards
+    }
+
+    pub fn shutdown(&self) {
+        self.jobs.cancel_all();
+        for (session, meta) in self.session_list() {
+            self.hub_for(meta.board.as_str()).detach(session);
+        }
+        drop(
+            self.server
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+    }
+}
+
+fn local(recordings: &Arc<Recordings>) -> Hub {
+    let backend: Arc<dyn Backend> = Arc::clone(recordings) as Arc<dyn Backend>;
+    Hub::with_backend(backend, hub::LIMITS)
+}
+
+fn connect(recordings: &Arc<Recordings>) -> (Handle, Option<Server>) {
+    let hub = Handle::connect_at(&paths::hub_socket(), CLIENT, || Arc::new(local(recordings)));
+    let server = hub.serve(CLIENT).ok();
+    (hub, server)
 }
 
 pub fn key(target: &BoardTarget) -> BoardId {
@@ -146,12 +209,12 @@ impl Call {
         AgentPolicy::load(dir)?.check(action, &target.id)
     }
 
-    fn hub(&self) -> &Hub {
-        &self.shared.hub
+    fn hub(&self, board: &str) -> Arc<Handle> {
+        self.shared.hub_for(board)
     }
 
-    fn holder(&self) -> &str {
-        &self.client
+    fn holder(&self) -> String {
+        format!("{CLIENT} ({})", self.client)
     }
 }
 
@@ -281,7 +344,7 @@ pub fn board_catalog(args: &params::BoardCatalog) -> Result<Reply, Error> {
 pub fn devices(call: &Call) -> Reply {
     let names = Names::load().unwrap_or_default();
     let boards: Vec<Value> = call
-        .hub()
+        .shared
         .boards()
         .into_iter()
         .map(|state| {
@@ -332,8 +395,8 @@ pub fn board_info(call: &mut Call, args: &params::Board) -> Result<Reply, Error>
     let dir = call.dir(args.dir.as_deref());
     let target = call.target(Some(&dir), args.port.as_deref())?;
     let info = call
-        .hub()
-        .borrow(&key(&target), Some(call.holder()), |port| {
+        .hub(&target.port)
+        .borrow(&key(&target), Some(&call.holder()), |port| {
             espflash::board_info(Some(&port.path))
         })?;
     let mut summary = format!("{} on {}", info.chip, target.port);
@@ -485,7 +548,7 @@ pub fn example_read(call: &Call, args: &params::Example) -> Result<Reply, Error>
 pub fn context(call: &Call, args: &params::Context) -> Result<Reply, Error> {
     let dir = call.dir(args.dir.as_deref());
     let mut gathered = context::gather(&dir, args.board.as_deref())?;
-    let boards = call.hub().boards();
+    let boards = call.shared.boards();
     gathered.attached = Some(boards.iter().map(|state| state.port.clone()).collect());
     let mut text = context::markdown(&gathered);
     let sessions = call.shared.session_list();
@@ -737,13 +800,13 @@ fn flash_with_retry(
 ) -> Flashed {
     let mut lines = Vec::new();
     let attempt = |baud: Option<u32>, lines: &mut Vec<String>| {
-        call.hub().flash(
+        call.hub(board.as_str()).flash(
             board,
             project,
             FlashOptions {
                 baud,
                 extra: extra.to_vec(),
-                holder: Some(call.client.clone()),
+                holder: Some(call.holder()),
             },
             &mut |line| cargo_line(job, lines, line.to_string()),
         )
@@ -782,7 +845,7 @@ fn flash_failure(error: Error, flashed: &Flashed) -> Result<Reply, Error> {
     Ok(reply)
 }
 
-fn boot_after(hub: &Hub, session: SessionId, from: Cursor) -> Option<(BootReason, String)> {
+fn boot_after(hub: &Handle, session: SessionId, from: Cursor) -> Option<(BootReason, String)> {
     let deadline = Instant::now() + BOOT_WAIT;
     let mut cursor = from;
     while Instant::now() < deadline {
@@ -833,7 +896,7 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     };
     let board = key(&target);
     let session = call.shared.session_for(board.as_str()).map(|(id, _)| id);
-    let from = session.and_then(|session| call.hub().end(session).ok());
+    let from = session.and_then(|session| call.hub(board.as_str()).end(session).ok());
     let mut flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     let result = std::mem::replace(&mut flashed.result, Ok(()));
     if let Err(error) = result {
@@ -841,7 +904,7 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     }
     let boot = session
         .zip(from)
-        .and_then(|(session, from)| boot_after(call.hub(), session, from));
+        .and_then(|(session, from)| boot_after(&call.hub(board.as_str()), session, from));
     let mut summary = format!(
         "Flashed {} to {} in {}",
         project.describe(),
@@ -882,8 +945,8 @@ pub fn erase(call: &mut Call, args: &params::Erase, job: &Job) -> Result<Reply, 
     let target = call.target(Some(&dir), args.port.as_deref())?;
     Call::allow(Action::Erase, &target, Some(&dir))?;
     let mut lines = Vec::new();
-    call.hub()
-        .borrow(&key(&target), Some(call.holder()), |port| {
+    call.hub(&target.port)
+        .borrow(&key(&target), Some(&call.holder()), |port| {
             espflash::erase_flash(
                 Some(&port.path),
                 Sink::Cancellable(&mut |line| cargo_line(job, &mut lines, line), &job.cancel),
@@ -904,11 +967,12 @@ pub fn reset(call: &mut Call, args: &params::Board) -> Result<Reply, Error> {
     Call::allow(Action::Reset, &target, Some(&dir))?;
     let board = key(&target);
     let session = call.shared.session_for(board.as_str()).map(|(id, _)| id);
-    let from = session.and_then(|session| call.hub().end(session).ok());
-    call.hub().reset(&board, Some(call.holder()))?;
+    let from = session.and_then(|session| call.hub(board.as_str()).end(session).ok());
+    call.hub(board.as_str())
+        .reset(&board, Some(&call.holder()))?;
     let boot = session
         .zip(from)
-        .and_then(|(session, from)| boot_after(call.hub(), session, from));
+        .and_then(|(session, from)| boot_after(&call.hub(board.as_str()), session, from));
     let summary = match (session, &boot) {
         (Some(id), Some((reason, raw))) => format!(
             "Reset the board on {}; it booted again ({}, `{raw}`). Session {} sees the new boot; read it with monitor_read since \"boot\".",
@@ -964,7 +1028,7 @@ fn waits(script: &Script) -> bool {
     !script.expect.is_empty() || !script.reject.is_empty()
 }
 
-pub fn watch(hub: &Hub, watch: &Watch) -> Result<Watched, Error> {
+pub fn watch(hub: &Handle, watch: &Watch) -> Result<Watched, Error> {
     let deadline = Instant::now() + watch.wait;
     let script = watch.script;
     let mut watched = Watched {
@@ -1258,7 +1322,7 @@ fn open_session(
     options: MonitorOptions,
 ) -> Result<(SessionId, bool), Error> {
     let existing = call.shared.session_for(board.as_str()).map(|(id, _)| id);
-    let id = call.hub().attach(&board, options)?;
+    let id = call.hub(board.as_str()).attach(&board, options)?.session;
     let mut sessions = call.shared.sessions();
     let meta = sessions.entry(id).or_insert(Meta {
         board,
@@ -1294,7 +1358,7 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
             ..MonitorOptions::for_project(Some(&project))
         },
     )?;
-    let from = call.hub().end(session)?;
+    let from = call.hub(board.as_str()).end(session)?;
     let mut flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     let result = std::mem::replace(&mut flashed.result, Ok(()));
     if let Err(error) = result {
@@ -1312,7 +1376,7 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
     };
     let max = args.max_events.unwrap_or(200).clamp(1, MAX_EVENTS);
     let watched = watch(
-        call.hub(),
+        &call.hub(board.as_str()),
         &Watch {
             session,
             cursor: from,
@@ -1429,7 +1493,7 @@ pub fn monitor_read(
             .max(256),
     };
     let watched = watch(
-        call.hub(),
+        &call.hub(meta.board.as_str()),
         &Watch {
             session,
             cursor,
@@ -1456,7 +1520,7 @@ pub fn board_log(shared: &Arc<Shared>, board: &str) -> Result<String, Error> {
     let (session, meta) = shared
         .session_for(board)
         .ok_or_else(|| Error::NotAttached(board.to_string()))?;
-    let batch = shared.hub.read(
+    let batch = shared.hub_for(meta.board.as_str()).read(
         session,
         Cursor::START,
         MAX_EVENTS,
@@ -1476,7 +1540,7 @@ pub fn monitor_write(call: &Call, args: &params::MonitorWrite) -> Result<Reply, 
     if args.newline.unwrap_or(true) {
         bytes.push(b'\n');
     }
-    call.hub().write(&meta.board, &bytes)?;
+    call.hub(meta.board.as_str()).write(&meta.board, &bytes)?;
     Ok(Reply::ok(
         format!(
             "Sent {} to {} (session {}). Read the answer with monitor_read.",
@@ -1490,7 +1554,7 @@ pub fn monitor_write(call: &Call, args: &params::MonitorWrite) -> Result<Reply, 
 
 pub fn monitor_stop(call: &Call, args: &params::MonitorStop) -> Result<Reply, Error> {
     let (session, meta) = session_meta(call, args.session)?;
-    call.hub().detach(session);
+    call.hub(meta.board.as_str()).detach(session);
     call.shared.sessions().remove(&session);
     Ok(Reply::ok(
         format!("Closed monitor session {} on {}.", session.0, meta.port),

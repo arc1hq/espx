@@ -5,10 +5,12 @@ use espx_core::board::BoardId;
 use espx_core::cargo::{self, Project};
 use espx_core::config::ProjectConfig;
 use espx_core::error::Error;
-use espx_core::hub::{FlashOptions, Hub};
+use espx_core::hub::{FlashOptions, Handle};
 use espx_core::paths::resolve_dir;
 use espx_core::watch::{self, Watch};
 use std::sync::Arc;
+
+const CLIENT: &str = "espx run";
 
 pub fn run(
     dir: &str,
@@ -23,7 +25,8 @@ pub fn run(
     if extra.is_empty() {
         super::build::checked(&project, json, extra)?;
     }
-    if !json && !watch.active() && output::stdin_is_terminal() {
+    let hub = Handle::connect(CLIENT);
+    if !json && !watch.active() && output::stdin_is_terminal() && !hub.is_remote() {
         step(&format!(
             "building, flashing and monitoring {} on {} (Ctrl+R resets, Ctrl+C exits)",
             project.describe(),
@@ -44,7 +47,9 @@ pub fn run(
         project.describe(),
         target.port
     ));
-    let hub = Arc::new(Hub::new());
+    let hub = Arc::new(hub);
+    let _server = hub.serve(CLIENT).ok();
+    monitor::through(&hub);
     let options = FlashOptions {
         baud,
         extra: extra.to_vec(),

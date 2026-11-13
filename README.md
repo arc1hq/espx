@@ -148,6 +148,18 @@ not when the build does. The events show each step: `flashing` (`percent`),
 replug), the monitor reports `detached` and `reconnected` and keeps going,
 following the board by its USB serial number even if the port path changes.
 
+A serial port can be open in only one process at a time, so espx shares
+boards between its own processes instead. A running `espx monitor`, `espx
+run` or `espx flash --monitor`, and `espx mcp`, serve their board hub on
+`~/.espx/hub.sock` (readable and writable by your user only) when nothing
+else does, and every other espx command that needs a board goes through
+that hub: `espx flash` in a second terminal flashes the board a monitor is
+watching, and the monitor shows the new boot; a second `espx monitor` reads
+the same stream; `erase`, `info` and `devices --probe` borrow the board for
+espflash and give it back. While a board is in use, `devices --probe` and
+agents see who holds it (`espx flash`, `espx mcp (claude-code)`). When the
+serving process quits, the next command opens the board itself again.
+
 That owned monitor resets the board on open (an `event: reset`), turns bytes
 into `line` events, and when the project has a release binary it decodes
 defmt frames (`level`, `module` and `location` on the line) and resolves

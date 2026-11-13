@@ -1,8 +1,10 @@
 use crate::output;
-use espx_core::board;
+use espx_core::board::{self, BoardId};
 use espx_core::config::Names;
 use espx_core::error::Error;
 use espx_core::espflash::{self, Device};
+use espx_core::hub::Handle;
+use espx_core::lease::Lease;
 use espx_core::tools::{self, Tool};
 use std::time::Duration;
 
@@ -27,9 +29,21 @@ pub fn run(all: bool, probe: bool, json: bool) -> Result<(), Error> {
     }
 
     tools::ensure(&[Tool::Espflash])?;
+    let hub = Handle::connect("espx devices");
+    super::monitor::through(&hub);
     let mut devices = Vec::with_capacity(ports.len());
     for port in ports {
-        let (board, error) = match espflash::board_info(Some(&port.path)) {
+        let id = BoardId::of(&port);
+        let lease = hub.holder(&id).map(|holder| Lease {
+            board: id.clone(),
+            holder,
+        });
+        let probed = if hub.is_remote() {
+            hub.borrow(&id, None, |port| espflash::board_info(Some(&port.path)))
+        } else {
+            espflash::board_info(Some(&port.path))
+        };
+        let (board, error) = match probed {
             Ok(info) => (Some(info), None),
             Err(Error::Interrupted) => return Err(Error::Interrupted),
             Err(e) => (None, Some(e.to_string())),
@@ -38,7 +52,7 @@ pub fn run(all: bool, probe: bool, json: bool) -> Result<(), Error> {
             port,
             board,
             error,
-            lease: None,
+            lease,
         });
     }
     if json {

@@ -5,7 +5,7 @@ use espx_core::config::{self, BoardTarget};
 use espx_core::error::Error;
 use espx_core::espflash;
 use espx_core::event::Event;
-use espx_core::hub::{Hub, MonitorOptions};
+use espx_core::hub::{Handle, MonitorOptions};
 use espx_core::monitor;
 use espx_core::paths::resolve_dir;
 use espx_core::tools::{self, Tool};
@@ -30,11 +30,15 @@ pub fn run(args: &Args) -> Result<(), Error> {
     let target = config::resolve_board(Some(&dir), args.port)?;
     let flagged = args.json || args.watch.active() || args.record.is_some() || args.input;
     let terminal = output::stdin_is_terminal();
-    if flagged || (!terminal && args.extra.is_empty()) {
+    let hub = Handle::connect(CLIENT);
+    let served = hub.is_remote() && args.extra.is_empty();
+    if flagged || served || (!terminal && args.extra.is_empty()) {
         if !args.extra.is_empty() {
             return Err(Error::MonitorExtraArgs);
         }
-        let hub = Arc::new(Hub::new());
+        let hub = Arc::new(hub);
+        let _server = hub.serve(CLIENT).ok();
+        through(&hub);
         let board = BoardId(target.id.clone());
         let baud = monitor::baud_or_default(args.baud);
         announce(&target, baud, args.watch);
@@ -72,7 +76,15 @@ pub fn run(args: &Args) -> Result<(), Error> {
     )
 }
 
-fn forward_input(hub: &Arc<Hub>, board: BoardId) {
+const CLIENT: &str = "espx monitor";
+
+pub fn through(hub: &Handle) {
+    if let Some(server) = hub.server() {
+        step(&format!("{server} holds the boards; going through it"));
+    }
+}
+
+fn forward_input(hub: &Arc<Handle>, board: BoardId) {
     let hub = Arc::clone(hub);
     std::thread::spawn(move || {
         output::forward_stdin(|line| {

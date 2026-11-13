@@ -2,7 +2,7 @@ use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::Error;
 use crate::event::Event;
-use crate::hub::{self, Cursor, FlashOptions, Hub, MonitorOptions};
+use crate::hub::{self, FlashOptions, Handle, MonitorOptions};
 use crate::monitor::Session;
 use regex_lite::Regex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,31 +116,35 @@ pub fn describe_duration(duration: Duration) -> String {
 }
 
 pub fn open_board(
-    hub: &Arc<Hub>,
+    hub: &Arc<Handle>,
     board: &BoardId,
     options: MonitorOptions,
 ) -> Result<Session, Error> {
-    let session = hub.attach(board, options)?;
-    Ok(hub::stream(hub, session, Cursor::START))
+    let reset = options.reset;
+    let attached = hub.attach(board, options)?;
+    if attached.joined && reset {
+        hub.reset(board, None)?;
+    }
+    Ok(hub::stream(hub, attached.session, attached.start))
 }
 
 pub fn flash_and_open(
-    hub: &Arc<Hub>,
+    hub: &Arc<Handle>,
     board: &BoardId,
     project: &Project,
     flash: FlashOptions,
     sink: &mut dyn FnMut(&str),
 ) -> Result<Session, Error> {
-    let session = hub.attach(
+    let attached = hub.attach(
         board,
         MonitorOptions {
             reset: false,
             ..MonitorOptions::default()
         },
     )?;
-    let from = hub.end(session)?;
+    let from = hub.end(attached.session)?;
     hub.flash(board, project, flash, sink)?;
-    Ok(hub::stream(hub, session, from))
+    Ok(hub::stream(hub, attached.session, from))
 }
 
 pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event, Error> {

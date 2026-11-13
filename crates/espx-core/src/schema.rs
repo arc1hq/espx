@@ -42,6 +42,8 @@ pub fn document() -> Value {
     generator.subschema_for::<BoardState>();
     generator.subschema_for::<Sequenced>();
     generator.subschema_for::<Batch>();
+    generator.subschema_for::<crate::hub::wire::Request>();
+    generator.subschema_for::<crate::hub::wire::Response>();
     generator.subschema_for::<crate::config::ProjectConfig>();
     generator.subschema_for::<crate::config::BoardTarget>();
     generator.subschema_for::<crate::config::Named>();

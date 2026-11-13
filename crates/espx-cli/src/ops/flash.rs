@@ -6,10 +6,12 @@ use espx_core::cargo::{self, Project};
 use espx_core::config::ProjectConfig;
 use espx_core::error::Error;
 use espx_core::event::Event;
-use espx_core::hub::{FlashOptions, Hub};
+use espx_core::hub::{FlashOptions, Handle};
 use espx_core::paths::resolve_dir;
 use espx_core::watch::{self, Watch};
 use std::sync::Arc;
+
+const CLIENT: &str = "espx flash";
 
 pub fn run(
     dir: &str,
@@ -42,16 +44,19 @@ pub fn run(
         project.describe()
     ));
     let port = target.as_ref().map(|target| target.port.as_str());
-    if monitor && !json && terminal {
+    let hub = Handle::connect(CLIENT);
+    if monitor && !json && terminal && !hub.is_remote() {
         return cargo::flash(&project, port, baud, true, true, extra, sink(false));
     }
+    let options = FlashOptions {
+        baud,
+        extra: extra.to_vec(),
+        holder: None,
+    };
     if let (true, Some(target)) = (monitor, &target) {
-        let hub = Arc::new(Hub::new());
-        let options = FlashOptions {
-            baud,
-            extra: extra.to_vec(),
-            holder: None,
-        };
+        let hub = Arc::new(hub);
+        let _server = hub.serve(CLIENT).ok();
+        monitor::through(&hub);
         let session = watch::flash_and_open(
             &hub,
             &BoardId(target.id.clone()),
@@ -64,7 +69,18 @@ pub fn run(
         watch::observe(session, &watch, &mut monitor::print(json))?;
         return Ok(());
     }
-    cargo::flash(&project, port, baud, false, interactive, extra, sink(json))?;
+    match (&target, hub.is_remote()) {
+        (Some(target), true) => {
+            monitor::through(&hub);
+            hub.flash(
+                &BoardId(target.id.clone()),
+                &project,
+                options,
+                &mut tool_line,
+            )?;
+        }
+        _ => cargo::flash(&project, port, baud, false, interactive, extra, sink(json))?,
+    }
     if json {
         emit(&Event::Done);
     } else {

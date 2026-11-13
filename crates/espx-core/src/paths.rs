@@ -43,6 +43,10 @@ pub fn sessions() -> PathBuf {
     home().join("sessions")
 }
 
+pub fn hub_socket() -> PathBuf {
+    home().join("hub.sock")
+}
+
 pub fn resolve_dir(dir: &str) -> PathBuf {
     let path = Path::new(dir);
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
@@ -60,6 +64,7 @@ mod tests {
         assert!(sessions().starts_with(home()));
         assert!(boards_file().starts_with(home()));
         assert!(agent_log().starts_with(home()));
+        assert!(hub_socket().starts_with(home()));
         assert!(home().ends_with(".espx") || std::env::var_os("ESPX_HOME").is_some());
     }
 }

@@ -1,13 +1,21 @@
+mod handle;
 mod reader;
+mod remote;
 mod ring;
+mod serve;
 mod share;
+pub mod wire;
 
 #[cfg(test)]
 mod tests;
 
+pub use handle::Handle;
 pub use reader::{Decoding, RECONNECT};
+pub use remote::Remote;
 pub use ring::{Batch, Cursor, Filter, Limits, Ring, Sequenced, SessionId, LIMITS};
+pub use serve::{serve, Server};
 pub use share::Attachment;
+pub use wire::Attached;
 
 use crate::board::{self, BoardId};
 use crate::cargo::{self, Project};
@@ -72,7 +80,8 @@ impl Backend for System {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub struct MonitorOptions {
     pub baud: Option<u32>,
     pub decoding: Decoding,
@@ -91,7 +100,8 @@ impl MonitorOptions {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub struct FlashOptions {
     pub baud: Option<u32>,
     pub extra: Vec<String>,
@@ -192,6 +202,12 @@ impl Hub {
         }
     }
 
+    #[must_use]
+    pub fn sessions_from(self, first: u64) -> Hub {
+        self.next.store(first.max(1), Ordering::SeqCst);
+        self
+    }
+
     fn slots(&self) -> MutexGuard<'_, HashMap<BoardId, Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -274,17 +290,23 @@ impl Hub {
     }
 
     pub fn attach(&self, board: &BoardId, options: MonitorOptions) -> Result<SessionId, Error> {
-        self.open(board, options).map(|(session, _)| session)
+        self.open(board, options).map(|attached| attached.session)
     }
 
-    fn open(&self, board: &BoardId, options: MonitorOptions) -> Result<(SessionId, bool), Error> {
+    fn open(&self, board: &BoardId, options: MonitorOptions) -> Result<Attached, Error> {
         let _attaching = self
             .attaching
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let (id, port) = self.resolve(board)?;
-        if let Some(open) = self.slots().get(&id).and_then(|slot| slot.open.as_ref()) {
-            return Ok((open.session, false));
+        if let Some(slot) = self.slots().get(&id) {
+            if let Some(open) = slot.open.as_ref() {
+                return Ok(Attached {
+                    session: open.session,
+                    joined: true,
+                    start: slot.ring.end(),
+                });
+            }
         }
         let baud = monitor::baud_or_default(options.baud);
         let link = self.backend.open(&port.path, baud)?;
@@ -294,6 +316,7 @@ impl Hub {
             .map(Recorder::create)
             .transpose()?;
         let ring = self.ring(&id, &port);
+        let start = ring.end();
         let session = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
         ring.open(session);
         let (commands, receiver) = mpsc::channel();
@@ -319,7 +342,11 @@ impl Hub {
                 thread: Some(thread),
             });
         }
-        Ok((session, true))
+        Ok(Attached {
+            session,
+            joined: false,
+            start,
+        })
     }
 
     fn session_ring(&self, session: SessionId) -> Result<Arc<Ring>, Error> {
@@ -536,7 +563,7 @@ fn ask(
     answer.recv().unwrap_or(Err(Error::Interrupted))
 }
 
-pub fn stream(hub: &Arc<Hub>, session: SessionId, from: Cursor) -> Session {
+pub fn stream(hub: &Arc<Handle>, session: SessionId, from: Cursor) -> Session {
     let hub = Arc::clone(hub);
     Session::spawn(move |tx, stop| {
         let mut cursor = from;
