@@ -8,6 +8,7 @@ use espx_core::error::Error;
 use espx_core::event::Event;
 use espx_core::hub::{FlashOptions, Handle};
 use espx_core::paths::resolve_dir;
+use espx_core::recover::NeedsHuman;
 use espx_core::watch::{self, Watch};
 use std::sync::Arc;
 
@@ -53,6 +54,7 @@ pub fn run(
         extra: extra.to_vec(),
         holder: None,
     };
+    let mut needs = None;
     if let (true, Some(target)) = (monitor, &target) {
         let hub = Arc::new(hub);
         let _server = hub.serve(CLIENT).ok();
@@ -61,23 +63,32 @@ pub fn run(
             &hub,
             &BoardId(target.id.clone()),
             &project,
-            options,
+            &options,
             &mut tool_line,
-        )?;
+            &mut output::retrying,
+            &mut needs,
+        )
+        .inspect_err(|_| explain(needs.as_ref()))?;
         let watch = Watch::default();
         monitor::announce(target, espx_core::monitor::baud_or_default(None), &watch);
         watch::observe(session, &watch, &mut monitor::print(json))?;
         return Ok(());
     }
-    match (&target, hub.is_remote()) {
-        (Some(target), true) => {
-            monitor::through(&hub);
-            hub.flash(
+    match &target {
+        Some(target) if !interactive => {
+            if hub.is_remote() {
+                monitor::through(&hub);
+            }
+            watch::flash_retrying(
+                &hub,
                 &BoardId(target.id.clone()),
                 &project,
-                options,
+                &options,
                 &mut tool_line,
-            )?;
+                &mut output::retrying,
+                &mut needs,
+            )
+            .inspect_err(|_| explain(needs.as_ref()))?;
         }
         _ => cargo::flash(&project, port, baud, false, interactive, extra, sink(json))?,
     }
@@ -87,4 +98,10 @@ pub fn run(
         ok("flashed");
     }
     Ok(())
+}
+
+pub fn explain(needs: Option<&NeedsHuman>) {
+    if let Some(needs) = needs {
+        output::needs_human(needs);
+    }
 }

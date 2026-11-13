@@ -583,7 +583,7 @@ not a terminal, or another process serves the hub. The ops resolve the board wit
 `start`; a session someone else already had open is reset through
 `hub.reset` and streamed from its end at the join) or
 `watch::flash_and_open` (attach without a reset, remember `hub.end`,
-`hub.flash`, stream from there) hands a channel `Session` to
+`watch::flash_retrying`, stream from there) hands a channel `Session` to
 `watch::observe`, which passes each `Event` to the caller's sink (the CLI
 prints or emits it) and tests each `Line.text`. `Watch.expect` is an ordered
 list: only the next pending regex is tried, a match sends `Expected {
@@ -766,7 +766,9 @@ Every CLI command that opens a board connects first. `monitor`, `run` and
 `flash --monitor` take the owned-monitor path when a hub is served (even in
 a terminal, because `espflash monitor` cannot open a port the server holds;
 trailing `--` arguments still go to espflash directly), plain `flash`
-flashes through `hub.flash`, and `erase`, `info` and `devices --probe`
+without `-i` flashes through `hub.flash` (a local hub when nobody serves),
+so espflash's lines are printed one by one and its progress bar does not
+appear, and `erase`, `info` and `devices --probe`
 borrow the board (`devices --probe` also fills each `Device.lease`). When
 nobody serves, those owned-monitor commands serve their own hub while they
 run, so `espx flash` in a second terminal flashes the board a running
@@ -1105,10 +1107,17 @@ output from counting as a silent bootloader (no retry) or a missing board
 `BoardUnreachable` naming the port, the same message the desktop's Run
 shows when it cannot attach. The retry is
 `recover::flash_with_retry(baud, before_retry, attempt)`, which the MCP
-server and the desktop app's Run share: `attempt` flashes at the baud it is
+server, the desktop app's Run and Flash, and the CLI share: `attempt` flashes at the baud it is
 given and collects espflash's lines, `before_retry` may refuse the second
 try (a cancelled job), and `Flashed::needs_human` is the diagnosis
-(`None` on success or `Interrupted`). The MCP server also writes it into the
+(`None` on success or `Interrupted`). The CLI's form is
+`watch::flash_retrying(hub, board, project, options, sink, retrying,
+needs)`, `hub.flash` through the retry with each line to `sink`, a call to
+`retrying` before the second try and the diagnosis left in `needs`;
+`watch::flash_and_open` uses it, so `espx run`, `flash --monitor` and plain
+`espx flash` (not `-i`, which lets espflash talk to the terminal) retry
+once at 115200 and, when only a person can help, print
+`output::needs_human`'s `needs a person:` line on stderr above the error. The MCP server also writes it into the
 call's audit entry, which is how the desktop app learns that an agent's
 flash needs a person.
 

@@ -10,6 +10,7 @@ use espx_core::doctor::{Check, Status};
 use espx_core::error::Error;
 use espx_core::espflash::{BoardInfo, Device, Port, Usb};
 use espx_core::event::{Event, Frame, Level};
+use espx_core::recover::NeedsHuman;
 use espx_core::size::Size;
 use espx_core::update::UpdateCheck;
 use serde::Serialize;
@@ -178,6 +179,14 @@ pub fn stdin_is_terminal() -> bool {
 
 pub fn tool_line(text: &str) {
     eprintln!("{text}");
+}
+
+pub fn retrying() {
+    step("the bootloader did not answer; trying again at 115200 baud");
+}
+
+pub fn needs_human(needs: &NeedsHuman) {
+    eprintln!("{} {}", "needs a person:".yellow().bold(), needs.message);
 }
 
 pub fn forward_stdin(mut send: impl FnMut(String) -> bool) {

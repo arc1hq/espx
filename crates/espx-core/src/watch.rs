@@ -4,6 +4,7 @@ use crate::error::Error;
 use crate::event::Event;
 use crate::hub::{self, FlashOptions, Handle, MonitorOptions};
 use crate::monitor::Session;
+use crate::recover::{self, NeedsHuman};
 use regex_lite::Regex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -132,8 +133,10 @@ pub fn flash_and_open(
     hub: &Arc<Handle>,
     board: &BoardId,
     project: &Project,
-    flash: FlashOptions,
+    flash: &FlashOptions,
     sink: &mut dyn FnMut(&str),
+    retrying: &mut dyn FnMut(),
+    needs: &mut Option<NeedsHuman>,
 ) -> Result<Session, Error> {
     let attached = hub.attach(
         board,
@@ -143,8 +146,42 @@ pub fn flash_and_open(
         },
     )?;
     let from = hub.end(attached.session)?;
-    hub.flash(board, project, flash, sink)?;
+    flash_retrying(hub, board, project, flash, sink, retrying, needs)?;
     Ok(hub::stream(hub, attached.session, from))
+}
+
+pub fn flash_retrying(
+    hub: &Handle,
+    board: &BoardId,
+    project: &Project,
+    flash: &FlashOptions,
+    sink: &mut dyn FnMut(&str),
+    retrying: &mut dyn FnMut(),
+    needs: &mut Option<NeedsHuman>,
+) -> Result<(), Error> {
+    let flashed = recover::flash_with_retry(
+        flash.baud,
+        || {
+            retrying();
+            true
+        },
+        |baud, lines| {
+            hub.flash(
+                board,
+                project,
+                FlashOptions {
+                    baud,
+                    ..flash.clone()
+                },
+                &mut |line| {
+                    sink(line);
+                    lines.push(line.to_string());
+                },
+            )
+        },
+    );
+    *needs = flashed.needs_human();
+    flashed.result
 }
 
 pub fn observe(session: Session, watch: &Watch, sink: EventSink) -> Result<Event, Error> {

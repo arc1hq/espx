@@ -886,8 +886,10 @@ fn a_remote_flash_streams_its_progress_and_the_reader_follows() {
         &remote,
         &board,
         &project,
-        FlashOptions::default(),
+        &FlashOptions::default(),
         &mut |line| lines.push(line.to_string()),
+        &mut || {},
+        &mut None,
     )
     .unwrap();
     assert!(
@@ -1041,4 +1043,29 @@ fn nobody_serving_means_a_hub_of_its_own() {
     let local = Arc::clone(handle.hub().unwrap());
     handle.detach(attached.session);
     assert!(local.boards().iter().all(|state| state.session.is_none()));
+}
+
+#[test]
+fn a_flash_to_a_board_that_is_gone_asks_for_a_cable() {
+    let fake = Fake::new();
+    let handle = Handle::local(hub(&fake, LIMITS));
+    let (dir, project) = cargo_project("gone");
+    let mut needs = None;
+    let mut retried = false;
+    let result = crate::watch::flash_retrying(
+        &handle,
+        &BoardId::from("AA:BB:CC:DD:EE:FF"),
+        &project,
+        &FlashOptions::default(),
+        &mut |_| {},
+        &mut || retried = true,
+        &mut needs,
+    );
+    assert!(matches!(result, Err(Error::BoardNotAttached(_))));
+    assert!(!retried);
+    assert_eq!(
+        needs.map(|needs| needs.action),
+        Some(crate::recover::HumanAction::Replug)
+    );
+    std::fs::remove_dir_all(dir).ok();
 }

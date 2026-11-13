@@ -55,13 +55,17 @@ pub fn run(
         extra: extra.to_vec(),
         holder: None,
     };
+    let mut needs = None;
     let session = watch::flash_and_open(
         &hub,
         &BoardId(target.id.clone()),
         &project,
-        options,
+        &options,
         &mut tool_line,
-    )?;
+        &mut output::retrying,
+        &mut needs,
+    )
+    .inspect_err(|_| super::flash::explain(needs.as_ref()))?;
     monitor::announce(&target, espx_core::monitor::baud_or_default(None), watch);
     watch::observe(session, watch, &mut monitor::print(json))?;
     Ok(())
