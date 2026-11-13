@@ -106,22 +106,23 @@ fn marker(
         .py(Spacing::XXSmall.px())
         .my(Spacing::XXSmall.px())
         .gap(Spacing::Large.px())
+        .items_start()
         .children(time(ts, start))
-        .child(tag)
+        .child(div().flex_none().child(tag))
         .child(
-            Label::new(text)
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .grow(),
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
+                .when_some(detail, |column, detail| {
+                    column.child(
+                        Label::new(detail)
+                            .mono()
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder),
+                    )
+                }),
         )
-        .when_some(detail, |row, detail| {
-            row.child(
-                Label::new(detail)
-                    .mono()
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
-            )
-        })
         .into_any_element()
 }
 

@@ -1,5 +1,5 @@
 use crate::connections::Connections;
-use crate::live::{self, Live, Opened, ProjectId, Setup, Toolchain};
+use crate::live::{self, Asker, Live, Need, Opened, ProjectId, Setup, Toolchain};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::session::{Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
@@ -12,6 +12,7 @@ use espx_core::event::now_ms;
 use espx_core::exec::Sink;
 use espx_core::hub::{self, Hub, Server};
 use espx_core::paths;
+use espx_core::recover::HumanAction;
 use espx_core::setup;
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
@@ -25,6 +26,7 @@ use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
 const ACTIVITY: usize = 200;
+const NEEDS_LOOKBACK_MS: u64 = 60_000;
 const CLOCK_MS: u64 = 10_000;
 const PROGRESS: Duration = Duration::from_millis(120);
 
@@ -35,6 +37,7 @@ pub enum StoreEvent {
     BoardDetached(String),
     BoardTaskDone(String),
     PolicyChanged(String),
+    NeedsYou(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +72,9 @@ pub struct Store {
     pub board_tasks: HashMap<String, BoardTask>,
     pub connections: Entity<Connections>,
     pub policy_edits: HashMap<PathBuf, PolicyEdit>,
+    agent_needs: Vec<Need>,
+    resolved: HashSet<u64>,
+    started: u64,
     policy_work: HashMap<PathBuf, Task<gpui::Result<()>>>,
     hub: Arc<Hub>,
     server: Option<Server>,
@@ -129,6 +135,9 @@ impl Store {
             board_tasks: HashMap::new(),
             connections,
             policy_edits: HashMap::new(),
+            agent_needs: Vec::new(),
+            resolved: HashSet::new(),
+            started: now_ms(),
             policy_work: HashMap::new(),
             server: serve(&hub),
             hub,
@@ -578,7 +587,10 @@ impl Store {
             return running.session.clone();
         }
         let session = cx.new(RunSession::new);
-        let changes = cx.observe(&session, |_, _, cx| cx.notify());
+        let changes = cx.observe(&session, |store, session, cx| {
+            store.session_changed(&session, cx);
+            cx.notify();
+        });
         self.sessions.insert(
             id,
             Running {
@@ -589,10 +601,136 @@ impl Store {
         session
     }
 
+    pub fn needs(&self, cx: &gpui::App) -> Vec<Need> {
+        let mut needs: Vec<Need> = self
+            .sessions
+            .iter()
+            .filter_map(|(id, running)| {
+                let session = running.session.read(cx);
+                session.needs().map(|needs| Need {
+                    board: session.board.clone(),
+                    action: needs.action,
+                    asker: Asker::Run(*id),
+                    since: 0,
+                })
+            })
+            .collect();
+        needs.extend(self.agent_needs.iter().cloned());
+        needs
+    }
+
+    pub fn dismiss_need(&mut self, need: &Need, cx: &mut Context<Store>) {
+        match &need.asker {
+            Asker::Run(id) => {
+                if let Some(session) = self.session(*id).cloned() {
+                    session.update(cx, RunSession::resolve_need);
+                }
+            }
+            Asker::Agent(_) => {
+                self.resolved.insert(need.since);
+                self.update_agent_needs(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn session_changed(&mut self, session: &Entity<RunSession>, cx: &mut Context<Store>) {
+        let session = session.read(cx);
+        if let (Phase::Running { .. }, Some(board)) = (&session.phase, session.board.clone()) {
+            let before = self.resolved.len();
+            self.resolved.extend(
+                self.agent_needs
+                    .iter()
+                    .filter(|need| need.concerns(&board))
+                    .map(|need| need.since),
+            );
+            if self.resolved.len() != before {
+                self.update_agent_needs(cx);
+            }
+        }
+    }
+
+    fn board_back(&mut self, board: &str, cx: &mut Context<Store>) {
+        self.resolved.extend(
+            self.agent_needs
+                .iter()
+                .filter(|need| need.action == HumanAction::Replug && need.concerns(board))
+                .map(|need| need.since),
+        );
+        let sessions: Vec<Entity<RunSession>> = self
+            .sessions
+            .values()
+            .map(|running| running.session.clone())
+            .collect();
+        for session in sessions {
+            let replug = {
+                let session = session.read(cx);
+                session
+                    .needs()
+                    .is_some_and(|needs| needs.action == HumanAction::Replug)
+                    && session
+                        .board
+                        .as_deref()
+                        .is_none_or(|known| known.eq_ignore_ascii_case(board))
+            };
+            if replug {
+                session.update(cx, RunSession::resolve_need);
+            }
+        }
+    }
+
+    fn update_agent_needs(&mut self, cx: &mut Context<Store>) {
+        let after = self.started.saturating_sub(NEEDS_LOOKBACK_MS);
+        let needs: Vec<Need> = live::agent_needs(&self.live.activity, after)
+            .into_iter()
+            .filter(|need| !self.resolved.contains(&need.since))
+            .collect();
+        for need in needs.iter().filter(|need| {
+            !self
+                .agent_needs
+                .iter()
+                .any(|known| known.since == need.since)
+        }) {
+            cx.emit(StoreEvent::NeedsYou(self.need_title(need)));
+        }
+        if needs != self.agent_needs {
+            self.agent_needs = needs;
+            cx.notify();
+        }
+    }
+
+    pub fn board_label(&self, board: Option<&str>) -> String {
+        match board {
+            Some(id) => self
+                .live
+                .board(id)
+                .map_or_else(|| id.to_string(), live::Board::label),
+            None => "the board".to_string(),
+        }
+    }
+
+    pub fn need_title(&self, need: &Need) -> String {
+        let board = self.board_label(need.board.as_deref());
+        let who = match &need.asker {
+            Asker::Run(id) => self.project(*id).map_or_else(
+                || "Run".to_string(),
+                |opened| format!("Running {}", opened.project.name),
+            ),
+            Asker::Agent(client) => format!("{client}'s flash"),
+        };
+        match need.action {
+            HumanAction::DownloadMode => {
+                format!("{who} needs you: put {board} in download mode")
+            }
+            HumanAction::Replug => format!("{who} needs you: plug {board} in again"),
+        }
+    }
+
     fn refresh(&mut self, live: Live, all: bool, cx: &mut Context<Store>) {
         if self.server.is_none() {
             self.server = serve(&self.hub);
         }
+        let mut back = Vec::new();
         if self.listed_all == Some(all) {
             let before: HashSet<&str> = self
                 .live
@@ -606,6 +744,7 @@ impl Store {
                 .iter()
                 .filter(|board| !before.contains(board.id.as_str()))
             {
+                back.push(board.id.clone());
                 cx.emit(StoreEvent::BoardAttached(board.label()));
             }
             for board in self
@@ -623,6 +762,12 @@ impl Store {
         self.listed_all = Some(all);
         self.live = live;
         self.now = now;
+        for board in &back {
+            self.board_back(board, cx);
+        }
+        if changed {
+            self.update_agent_needs(cx);
+        }
         if changed || ticked || self.counting(cx) {
             cx.notify();
         }

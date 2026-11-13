@@ -79,14 +79,17 @@ impl ProjectView {
                 .tone(Some(Severity::Success))
                 .leading(Indicator::dot(Color::Success))
                 .detail(format!("up {}", uptime(store.now.saturating_sub(*since)))),
-            Phase::Failed { message, hint } => StatusStrip::new(message.clone())
+            Phase::Failed { message, needs } => StatusStrip::new(message.clone())
                 .tone(Some(Severity::Error))
                 .leading(
                     Icon::new(IconName::CircleX)
                         .size(IconSize::Small)
                         .color(Color::Error),
                 )
-                .when_some(hint.clone(), StatusStrip::detail)
+                .when_some(
+                    needs.as_ref().map(|needs| needs.message.clone()),
+                    StatusStrip::detail,
+                )
                 .end_slot(
                     Button::new("retry-run", "Try again")
                         .size(ButtonSize::Compact)

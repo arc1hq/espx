@@ -13,7 +13,8 @@ output and problems; open projects come back at the next launch; plus the
 toolchain, attached boards with reset, erase, an inline rename and a live
 serial monitor you can type into, AI agent clients connected or disconnected
 in one click, what each project's agents may do, and their calls as they
-happen with one-click Allow for a denied one, in light or dark mode, with a settings
+happen with one-click Allow for a denied one, and a prompt when a flash
+needs you to press BOOT or replug the board, in light or dark mode, with a settings
 window on Cmd-, saved to `~/.espx/desktop.toml`); espx.dev
 comes later. espx started as [esparc](https://github.com/arc1hq/esparc)
 1.3.0.

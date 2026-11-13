@@ -10,6 +10,7 @@ use espx_core::espflash::{Port, Usb};
 use espx_core::event::{self, Event};
 use espx_core::hub::Hub;
 use espx_core::paths;
+use espx_core::recover::HumanAction;
 use espx_core::setup::Progress;
 use espx_core::Error;
 use gpui::SharedString;
@@ -190,6 +191,52 @@ pub fn by_client(
         }
     }
     clients
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Run(ProjectId),
+    Agent(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Need {
+    pub board: Option<String>,
+    pub action: HumanAction,
+    pub asker: Asker,
+    pub since: u64,
+}
+
+impl Need {
+    pub fn concerns(&self, board: &str) -> bool {
+        self.board
+            .as_deref()
+            .is_none_or(|known| known.eq_ignore_ascii_case(board))
+    }
+}
+
+const FLASHING: [&str; 2] = ["flash", "run"];
+
+pub fn agent_needs(entries: &[Entry], after: u64) -> Vec<Need> {
+    let mut needs: Vec<Need> = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.ts >= after) {
+        let board = entry.board.as_deref();
+        if let Some(human) = &entry.needs_human {
+            needs.retain(|need| need.board.as_deref() != board);
+            needs.push(Need {
+                board: entry.board.clone(),
+                action: human.action,
+                asker: Asker::Agent(entry.client.clone()),
+                since: entry.ts,
+            });
+        } else if let (Outcome::Ok, Some(board)) = (&entry.outcome, board) {
+            let flashed = FLASHING.contains(&entry.tool.as_str());
+            needs.retain(|need| {
+                !(need.concerns(board) && (flashed || need.action == HumanAction::Replug))
+            });
+        }
+    }
+    needs
 }
 
 #[derive(Default, PartialEq)]
@@ -424,7 +471,60 @@ pub fn ago(ts: u64, now: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::missing_summary;
+    use super::{agent_needs, missing_summary, Asker};
+    use espx_core::audit::{self, Entry};
+    use espx_core::recover::{HumanAction, NeedsHuman};
+
+    const BOARD: &str = "58:8C:81:53:AD:2C";
+
+    fn call(ts: u64, tool: &str, ok: bool, needs: Option<HumanAction>) -> Entry {
+        let outcome = if ok {
+            r#""outcome":"ok""#.to_string()
+        } else {
+            r#""outcome":"failed","detail":{"code":"command_failed","message":"failed"}"#
+                .to_string()
+        };
+        let needs = needs.map_or_else(String::new, |action| {
+            format!(r#","needs_human":{}"#, needs_json(&NeedsHuman::new(action)))
+        });
+        let line = format!(
+            r#"{{"ts":{ts},"client":"claude-code","tool":"{tool}","args":{{}},"board":"{BOARD}",{outcome}{needs},"ms":1}}"#
+        );
+        audit::parse(&line, None).remove(0)
+    }
+
+    fn needs_json(needs: &NeedsHuman) -> String {
+        let action = match needs.action {
+            HumanAction::DownloadMode => "download_mode",
+            HumanAction::Replug => "replug",
+        };
+        format!(r#"{{"action":"{action}","message":"{}"}}"#, needs.message)
+    }
+
+    #[test]
+    fn an_agents_flash_needs_a_person_until_a_flash_on_that_board_succeeds() {
+        let needed = call(10, "flash", false, Some(HumanAction::DownloadMode));
+        let needs = agent_needs(std::slice::from_ref(&needed), 0);
+        assert_eq!(needs.len(), 1);
+        assert_eq!(needs[0].action, HumanAction::DownloadMode);
+        assert_eq!(needs[0].asker, Asker::Agent("claude-code".to_string()));
+        assert!(agent_needs(std::slice::from_ref(&needed), 11).is_empty());
+        let read = call(11, "monitor_read", true, None);
+        assert_eq!(agent_needs(&[needed.clone(), read], 0).len(), 1);
+        let flashed = call(12, "run", true, None);
+        assert!(agent_needs(&[needed, flashed], 0).is_empty());
+    }
+
+    #[test]
+    fn a_missing_board_is_cleared_by_any_call_that_reached_it() {
+        let replug = call(10, "flash", false, Some(HumanAction::Replug));
+        let reset = call(11, "reset", true, None);
+        assert!(agent_needs(&[replug.clone(), reset], 0).is_empty());
+        let again = call(12, "flash", false, Some(HumanAction::DownloadMode));
+        let needs = agent_needs(&[replug, again], 0);
+        assert_eq!(needs.len(), 1);
+        assert_eq!(needs[0].since, 12);
+    }
 
     #[test]
     fn targets_are_counted_and_shortened() {

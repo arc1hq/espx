@@ -12,18 +12,19 @@ mod toolchain;
 
 use crate::connections::ConnectionsEvent;
 use crate::history::History;
-use crate::live::{Allow, ProjectId};
+use crate::live::{Allow, Asker, Need, ProjectId};
 use crate::session::RunSession;
 use crate::store::{Store, StoreEvent};
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
 use espx_core::config::{self, Action as AgentAction};
+use espx_core::recover::HumanAction;
 use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEBAR_WIDTH};
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Button, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize, KeyHint,
-    Label, LabelSize, Modal, Toast,
+    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize,
+    KeyHint, Label, LabelSize, Modal, Toast,
 };
 use gpui::{
     actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
@@ -417,7 +418,9 @@ impl Workspace {
             StoreEvent::BoardTaskDone(message) if notifications.board_actions => {
                 self.toast(message.clone(), cx);
             }
-            StoreEvent::PolicyChanged(message) => self.toast(message.clone(), cx),
+            StoreEvent::PolicyChanged(message) | StoreEvent::NeedsYou(message) => {
+                self.toast(message.clone(), cx);
+            }
             StoreEvent::BoardAttached(_)
             | StoreEvent::BoardDetached(_)
             | StoreEvent::BoardTaskDone(_) => {}
@@ -742,6 +745,70 @@ impl Workspace {
         )
     }
 
+    fn needs_layer(&self, cx: &App) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        let needs = store.needs(cx);
+        if needs.is_empty() {
+            return None;
+        }
+        Some(
+            v_flex()
+                .flex_none()
+                .px(espx_desktop::ui::Page::MARGIN.px())
+                .pb(Spacing::Small.px())
+                .children(
+                    needs
+                        .iter()
+                        .enumerate()
+                        .map(|(index, need)| self.need_banner(index, need, store)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn need_banner(&self, index: usize, need: &Need, store: &Store) -> Banner {
+        let then = match &need.asker {
+            Asker::Run(_) => "Then run it again.".to_string(),
+            Asker::Agent(client) => format!("Then ask {client} to flash again."),
+        };
+        let message = match need.action {
+            HumanAction::DownloadMode => format!(
+                "espx could not get the bootloader to answer, also at 115200 baud. Hold the BOOT button, tap RESET, then let go of BOOT. {then}"
+            ),
+            HumanAction::Replug => format!(
+                "The board is not on the USB bus. Plug it in, or unplug it and plug it back in, with a data cable; this clears once it is back. {then}"
+            ),
+        };
+        let dismiss = {
+            let need = need.clone();
+            on_store(&self.store, move |store, cx| store.dismiss_need(&need, cx))
+        };
+        let actions = h_flex()
+            .gap(Spacing::Small.px())
+            .when_some(
+                match &need.asker {
+                    Asker::Run(id) => Some(*id),
+                    Asker::Agent(_) => None,
+                },
+                |actions, id| {
+                    actions.child(
+                        Button::new(("need-run", index), "Run again")
+                            .size(ButtonSize::Compact)
+                            .on_click(on_store(&self.store, move |store, cx| store.run(id, cx))),
+                    )
+                },
+            )
+            .child(
+                Button::new(("need-dismiss", index), "Dismiss")
+                    .style(ButtonStyle::Subtle)
+                    .size(ButtonSize::Compact)
+                    .on_click(dismiss),
+            );
+        Banner::new(Severity::Warning, message)
+            .title(store.need_title(need))
+            .end_slot(actions)
+    }
+
     fn palette_layer(&self, cx: &mut Context<Workspace>) -> Option<AnyElement> {
         let layer = self.command_palette.as_ref()?;
         Some(
@@ -992,6 +1059,7 @@ impl Render for Workspace {
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
         let travel = self.travel_buttons(cx);
+        let needs = self.needs_layer(cx);
         let search = self.search_field(window);
         let root = div().track_focus(&self.focus).key_context("Workspace");
         Workspace::register_actions(root, cx)
@@ -1051,6 +1119,7 @@ impl Render for Workspace {
                                     .children(self.crumb_actions(cx))
                                     .child(search),
                             )
+                            .children(needs)
                             .map(|panel| {
                                 if let Some(scroll_id) = scroll_id {
                                     panel.child(

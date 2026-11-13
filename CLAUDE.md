@@ -266,11 +266,13 @@ crates/espx-desktop/
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model, the agent log's tail and its calls grouped by client,
                    ClientActivity and Activity rows formatted on the poll's thread, Allow for a
-                   denied call, read errors), Toolchain (doctor checks), Setup, Opened (its
+                   denied call, read errors), Need and Asker (a flash that needs a person) and
+                   agent_needs (the rule that reads them from the log), Toolchain (doctor checks), Setup, Opened (its
                    config and policy, reload) and ProjectId, the setup step wording
-    session.rs     RunSession: one project's run (Phase, Problem, its Console): a worker thread
-                   resolves the board, builds, shares the board's hub session, flashes and
-                   reads its events; stream::pump drains the worker's channel into the entity
+    session.rs     RunSession: one project's run (Phase, Problem, its Console, the board it
+                   resolved, what it needs from a person): a worker thread resolves the board,
+                   builds, shares the board's hub session, flashes (recover::flash_with_retry)
+                   and reads its events; stream::pump drains the worker's channel into the entity
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
                    output.max_lines, each with a sequence number (first, end, get), with a
                    revision and a start time; Entry::of turns a hub event into an entry;
@@ -289,13 +291,15 @@ crates/espx-desktop/
                    the board monitors, the one shared Hub and its Server (hub.sock), board
                    reset, erase and naming
                    (config::name_board), the Connections entity, agent policy edits
-                   (set_agent, allow_agent, PolicyEdit per project folder); StoreEvent,
-                   BoardTask
+                   (set_agent, allow_agent, PolicyEdit per project folder), the needs of runs
+                   and agents (needs, dismiss_need, cleared when the board is back or a flash
+                   succeeds); StoreEvent, BoardTask
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Run/Stop
                    and the search field; a double click on it zooms the window), its History,
                    the overlay layers (the popover handed to the status bar and its backdrop,
-                   erase and allow dialogs, toasts), one ProjectView per open
+                   erase and allow dialogs, toasts, the "needs you" banners under the crumb
+                   bar), one ProjectView per open
                    project, Page, Travel and PopoverKind, the actions, the
                    navigate/dispatch/on_store handlers, the command palette layer and the new
                    project layer
@@ -1304,6 +1308,25 @@ file and the change, and `Store::allow_agent` applies `config::allow_agent`
 and toasts the result. When the project is open and its policy already
 allows the call, the row says "allowed now" instead.
 
+**Needs you.** A flash that only a person can rescue (`recover::NeedsHuman`:
+`download_mode` or `replug`) shows as a warning banner under the crumb bar,
+on every page, until it is resolved, and raises a toast when it first
+appears. There are two sources and no new protocol. A desktop Run flashes
+through `recover::flash_with_retry`, like the MCP server, and keeps the
+diagnosis in `Phase::Failed { needs }` with the board id it resolved
+(`RunSession::board`); errors before the flash (no board, `BoardNotAttached`)
+are diagnosed too. An agent's flash, whether through the app's served hub or
+its own, writes `needs_human` into its audit entry, and `live::agent_needs`
+reads the tail: an entry with `needs_human` raises a need for its board and
+replaces the board's earlier one, a later `ok` `flash` or `run` on that
+board clears it, and any `ok` call that reached the board clears a `replug`.
+Only entries from a minute before the app started on are considered, so an
+old log does not raise anything at launch. The store also resolves a need
+when the board is plugged in again (a `replug` only: after BOOT and RESET the
+board still has to be flashed), when a desktop Run on that board reaches
+`Running`, or on Dismiss. A run's banner offers Run again; an agent's says to
+ask the agent to flash again, because the app cannot retry an agent's call.
+
 **Running a project.** Run (the crumb bar, Cmd-R, Project > Run) calls
 `Store::run`, which stops every other session and starts the project's
 `session::RunSession`. Its worker is a named `std::thread`, because the
@@ -1318,7 +1341,9 @@ and then `stream::follow`. Device events become `console::Entry`s
 `Exception` also become problems. Stop (Cmd-.) sets the session's cancel
 flag: cargo's process group is killed, the read loop ends and drops its
 `Attachment`, and a flash in progress finishes first.
-A failure carries `recover::diagnose`'s message as a hint. The store holds
+A failure carries `recover::diagnose`'s `NeedsHuman` (see Needs you), whose
+message is the status strip's hint; a bootloader that does not answer is
+tried once more at `recover::RETRY_BAUD` first, with a note in the output. The store holds
 one `Arc<Hub>` for every session and for board reset (`hub.reset`) and
 erase (`hub.borrow` around `espflash::erase_flash`, after stopping the
 sessions), so nothing in the app opens a port twice. The store also serves
