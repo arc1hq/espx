@@ -153,11 +153,13 @@ impl RenderOnce for ListItem {
                     .min_w_0()
                     .child(
                         h_flex()
-                            .when(self.single_line, |row| {
-                                row.w_full().min_w_0().overflow_hidden()
-                            })
+                            .when(self.single_line, |row| row.w_full().min_w_0())
                             .gap(px(8.))
-                            .child(Label::new(self.title).weight(FontWeight::MEDIUM))
+                            .child(
+                                Label::new(self.title)
+                                    .weight(FontWeight::MEDIUM)
+                                    .when(self.single_line, Label::truncate),
+                            )
                             .children(
                                 self.title_suffix
                                     .map(|suffix| div().flex_none().child(suffix)),
