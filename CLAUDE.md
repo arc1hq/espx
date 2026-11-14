@@ -322,7 +322,7 @@ crates/espx-desktop/
                    (a lease holder as a person reads it); the core's messages stay the CLI's
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
                    output.max_lines (or unbounded, for a replay), each with a sequence number (first, end, get), with a
-                   revision and a start time; Entry::shows and Entry::of turn a hub event into an entry
+                   revision, a generation (each clear) and a start time; Entry::shows and Entry::of turn a hub event into an entry
                    (a line without a decoded level loses esp-println's `INFO - ` prefix
                    and takes its level, so the level column shows it once; the hub's
                    text is unchanged); kilobytes
@@ -1657,7 +1657,10 @@ the bottom of the last row is within 48 px of the bottom of the view.
 A console holds up to `output.max_lines` entries (at most 20,000), so
 the view never lays them all out. It keeps the sequence numbers of the entries the filter admits, and
 on each console revision it drops those the console has evicted and
-filters only the entries added since; a filter change rebuilds the list.
+filters only the entries added since; a filter change rebuilds the list,
+and so does a console that was cleared (`Console::generation` counts
+`restart_at`): splicing every old row out and the new ones in, in one
+sync, moved gpui's list anchor past the new rows and left the view blank.
 It renders them with gpui's `list`, not `uniform_list`, because a panic
 block or a boot marker is taller than a line and long lines wrap: `list`
 lays out only the rows in view (plus 400 px of overdraw), keeps each

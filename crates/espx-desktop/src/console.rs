@@ -96,6 +96,7 @@ pub struct Console {
     revision: u64,
     started: u64,
     bounded: bool,
+    generation: u64,
 }
 
 impl Console {
@@ -106,6 +107,7 @@ impl Console {
             revision: 0,
             started: now_ms(),
             bounded: true,
+            generation: 0,
         }
     }
 
@@ -114,6 +116,10 @@ impl Console {
             bounded: false,
             ..Console::new()
         }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn first(&self) -> u64 {
@@ -171,6 +177,7 @@ impl Console {
         self.entries.clear();
         self.started = started;
         self.revision += 1;
+        self.generation += 1;
         cx.notify();
     }
 }

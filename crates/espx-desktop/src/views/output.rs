@@ -399,6 +399,7 @@ pub struct OutputView {
     list: ListState,
     rows: VecDeque<u64>,
     revision: u64,
+    generation: u64,
     end: u64,
     measured: Option<(Option<OutputClock>, Pixels)>,
     placeholder: SharedString,
@@ -431,6 +432,7 @@ impl OutputView {
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             rows: VecDeque::new(),
             revision: 0,
+            generation: 0,
             end: 0,
             measured: None,
             placeholder: placeholder.into(),
@@ -509,7 +511,9 @@ impl OutputView {
             })
             .collect();
         self.revision = console.revision();
+        self.generation = console.generation();
         self.end = console.end();
+        self.highlight = None;
         self.list.reset(self.rows.len());
         if self.follow {
             self.scroll_to_end();
@@ -520,6 +524,10 @@ impl OutputView {
         let console = self.console.read(cx);
         if console.revision() == self.revision {
             return false;
+        }
+        if console.generation() != self.generation {
+            self.rebuild(cx);
+            return true;
         }
         self.revision = console.revision();
         let first = console.first();
