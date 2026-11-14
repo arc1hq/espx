@@ -59,7 +59,7 @@ cargo build --release --locked -p espx-desktop
 app="$out/espx.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/espx-desktop "$app/Contents/MacOS/espx-desktop"
+cp "${CARGO_TARGET_DIR:-target}/release/espx-desktop" "$app/Contents/MacOS/espx-desktop"
 cp "$cli" "$app/Contents/MacOS/espx"
 chmod 755 "$app/Contents/MacOS/espx-desktop" "$app/Contents/MacOS/espx"
 cp crates/espx-desktop/resources/espx.icns "$app/Contents/Resources/espx.icns"
