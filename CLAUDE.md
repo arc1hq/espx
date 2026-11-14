@@ -399,7 +399,7 @@ crates/espx-desktop/
       sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
                    recent activity) and Recordings (what is recording now), then projects and
                    boards (REC on a board being recorded); its top strip holds back and forward
-                   right of the traffic lights when the workspace hands them in, and zooms
+                   at its right end when the workspace hands them in, and zooms
                    on a double click
       new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board,
                    bound board and template choices, validation through scaffold::check_name and
@@ -1500,9 +1500,9 @@ Cmd-Left, Cmd-] and Cmd-Right, the Go menu, the palette) move between the
 stacks without recording a visit. A page that is gone (`Page::exists`: a
 closed project, an unplugged board) is skipped and dropped, and so is the
 page already shown; the chevrons are disabled when nothing is left to go
-to. The chevrons sit right of the traffic lights: in the sidebar's top strip
-while the sidebar is open on the left, else at the start of the crumb bar,
-which keeps 80 px clear for the traffic lights then. The Cmd-arrow bindings are in the `Workspace` context, so a focused
+to. The chevrons sit at the right end of the sidebar's top strip, level with
+the traffic lights, while the sidebar is open on the left, else at the start
+of the crumb bar, which keeps 80 px clear for the traffic lights then. The Cmd-arrow bindings are in the `Workspace` context, so a focused
 `TextInput`, whose context is deeper, keeps them for moving the caret.
 With a transparent titlebar macOS does not handle a double click on the
 window's top edge, so the crumb bar and the sidebar's top strip call

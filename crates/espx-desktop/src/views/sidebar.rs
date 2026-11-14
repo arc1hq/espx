@@ -9,8 +9,6 @@ use espx_desktop::ui::{
 use gpui::{Entity, MouseButton, MouseUpEvent, Pixels, WindowControlArea};
 
 const RECENT_ACTIVITY_MS: u64 = 60_000;
-const TRAFFIC_LIGHTS: Pixels = px(80.);
-const SIDEBAR_INSET: Pixels = px(8.);
 
 #[derive(IntoElement)]
 pub struct Sidebar {
@@ -137,7 +135,7 @@ fn titlebar_strip(travel: Option<AnyElement>) -> Div {
     h_flex()
         .h(px(42.))
         .flex_none()
-        .pl(TRAFFIC_LIGHTS - SIDEBAR_INSET)
+        .justify_end()
         .children(travel)
         .on_mouse_up(MouseButton::Left, |event: &MouseUpEvent, window, _| {
             if event.click_count == 2 {
@@ -251,7 +249,7 @@ impl RenderOnce for Sidebar {
             .w(self.width)
             .flex_none()
             .pb(Spacing::Medium.px())
-            .pl(SIDEBAR_INSET)
+            .pl(Spacing::Medium.px())
             .pr(Spacing::Small.px())
             .window_control_area(WindowControlArea::Drag)
             .child(titlebar_strip(travel))
