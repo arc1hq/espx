@@ -1502,7 +1502,9 @@ closed project, an unplugged board) is skipped and dropped, and so is the
 page already shown; the chevrons are disabled when nothing is left to go
 to. The chevrons sit at the right end of the sidebar's top strip, level with
 the traffic lights, while the sidebar is open on the left, else at the start
-of the crumb bar, which keeps 80 px clear for the traffic lights then. The Cmd-arrow bindings are in the `Workspace` context, so a focused
+of the crumb bar, which keeps 80 px clear for the traffic lights then. With
+the chevrons in the sidebar, the crumb starts at `Page::MARGIN`, in line
+with the page below it. The Cmd-arrow bindings are in the `Workspace` context, so a focused
 `TextInput`, whose context is deeper, keeps them for moving the caret.
 With a transparent titlebar macOS does not handle a double click on the
 window's top edge, so the crumb bar and the sidebar's top strip call

@@ -64,6 +64,14 @@ impl Render for DraggedSidebar {
     }
 }
 
+fn crumb_inset(sidebar_left: bool) -> Pixels {
+    if sidebar_left {
+        espx_desktop::ui::Page::MARGIN.px()
+    } else {
+        px(80.)
+    }
+}
+
 fn sidebar_width_at(pointer: Pixels, window: &Window, cx: &App) -> u16 {
     let viewport = window.viewport_size().width;
     let reach = match cx.settings().layout.sidebar {
@@ -1437,7 +1445,7 @@ impl Render for Workspace {
                                     .flex_none()
                                     .gap(px(7.))
                                     .pr(Spacing::Medium.px())
-                                    .pl(px(if sidebar_left { 8. } else { 80. }))
+                                    .pl(crumb_inset(sidebar_left))
                                     .border_b_1()
                                     .border_color(colors.border)
                                     .whitespace_nowrap()
