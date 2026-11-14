@@ -22,6 +22,18 @@ const GONE: &[&str] = &[
 
 const BUSY: &[&str] = &["Device or resource busy", "Resource busy"];
 
+const REJECTED: &str = "The bootloader returned an error";
+
+const UPLOADS: &[&str] = &["MemData", "FlashData", "FlashDeflData"];
+
+const CORRUPTED: &[&str] = &[
+    "Other (0x",
+    "Received message has invalid CRC",
+    "Invalid message received",
+    "Bad data length",
+    "Bad data checksum",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HumanAction {
@@ -70,7 +82,7 @@ pub fn flash_with_retry(
     mut attempt: impl FnMut(Option<u32>, &mut Vec<String>) -> Result<(), Error>,
 ) -> Flashed {
     let mut lines = Vec::new();
-    let mut result = attempt(baud, &mut lines);
+    let mut result = explain(attempt(baud, &mut lines), &lines);
     let mut retried = baud == Some(RETRY_BAUD);
     if matches!(&result, Err(error) if !matches!(error, Error::Interrupted))
         && connection_failed(&lines)
@@ -78,7 +90,7 @@ pub fn flash_with_retry(
         && before_retry()
     {
         lines.clear();
-        result = attempt(Some(RETRY_BAUD), &mut lines);
+        result = explain(attempt(Some(RETRY_BAUD), &mut lines), &lines);
         retried = true;
     }
     Flashed {
@@ -86,6 +98,28 @@ pub fn flash_with_retry(
         lines,
         retried,
     }
+}
+
+fn explain(result: Result<(), Error>, lines: &[String]) -> Result<(), Error> {
+    match result {
+        Err(error) if !matches!(error, Error::Interrupted) => {
+            Err(upload_corrupted(lines).unwrap_or(error))
+        }
+        other => other,
+    }
+}
+
+pub fn upload_corrupted(lines: &[String]) -> Option<Error> {
+    if !mentions(lines, &[REJECTED]) || !mentions(lines, CORRUPTED) {
+        return None;
+    }
+    lines.iter().find_map(|line| {
+        let rest = line.split("Error while running ").nth(1)?;
+        let command = rest.strip_suffix(" command")?.trim();
+        UPLOADS.contains(&command).then(|| Error::UploadCorrupted {
+            command: command.to_string(),
+        })
+    })
 }
 
 fn mentions(lines: &[String], markers: &[&str]) -> bool {
@@ -108,7 +142,7 @@ pub fn busy_port(lines: &[String], port: &str) -> Option<Error> {
 }
 
 pub fn connection_failed(lines: &[String]) -> bool {
-    mentions(lines, NO_SYNC) && !port_busy(lines)
+    mentions(lines, NO_SYNC) && !port_busy(lines) && upload_corrupted(lines).is_none()
 }
 
 pub fn board_missing(error: &Error, lines: &[String]) -> bool {
@@ -127,6 +161,9 @@ pub fn board_missing(error: &Error, lines: &[String]) -> bool {
 }
 
 pub fn diagnose(error: &Error, lines: &[String], retried: bool) -> Option<NeedsHuman> {
+    if matches!(error, Error::UploadCorrupted { .. }) || upload_corrupted(lines).is_some() {
+        return None;
+    }
     if board_missing(error, lines) {
         return Some(NeedsHuman::new(HumanAction::Replug));
     }
@@ -223,6 +260,46 @@ mod tests {
         assert_eq!(explained.code(), crate::error::ErrorCode::BoardUnreachable);
         assert!(explained.to_string().contains("Device or resource busy"));
         assert!(busy_port(&lines("  × Error while connecting to device"), "/dev/x").is_none());
+    }
+
+    #[test]
+    fn a_corrupted_upload_is_explained_and_neither_retried_nor_a_need() {
+        let mut progress = crate::espflash::FlashProgress::default();
+        let output: Vec<String> =
+            include_str!("../../../tests/fixtures/flash-memdata-s3-reconstructed.txt")
+                .lines()
+                .filter(|line| progress.line(line) != Some(crate::espflash::FlashLine::Debug))
+                .map(str::to_string)
+                .collect();
+        assert!(output.iter().any(|line| line.contains("MemData command")));
+        assert!(!connection_failed(&output));
+        let mut tries = 0;
+        let flashed = flash_with_retry(
+            None,
+            || true,
+            |_, seen| {
+                tries += 1;
+                seen.extend(output.iter().cloned());
+                Err(Error::CommandFailed("x".into()))
+            },
+        );
+        assert_eq!(tries, 1);
+        assert!(!flashed.retried);
+        assert_eq!(flashed.needs_human(), None);
+        let error = flashed.result.unwrap_err();
+        assert_eq!(error.code(), crate::error::ErrorCode::UploadCorrupted);
+        let message = error.to_string();
+        assert!(message.contains("MemData") && message.contains("wch-ic.com"));
+        assert!(message.contains("Privacy & Security") && message.contains("native USB"));
+        let newer = lines("Error:   × The bootloader returned an error\n  ├─▶ Error while running FlashDeflData command\n  ╰─▶ Received message has invalid CRC");
+        assert!(matches!(
+            upload_corrupted(&newer),
+            Some(Error::UploadCorrupted { command }) if command == "FlashDeflData"
+        ));
+        let flash_chip = lines("Error:   × The bootloader returned an error\n  ├─▶ Error while running FlashData command\n  ╰─▶ Bootloader failed to write to flash");
+        assert!(upload_corrupted(&flash_chip).is_none());
+        let sync = lines("Error:   × The bootloader returned an error\n  ├─▶ Error while running Sync command\n  ╰─▶ Other (0x1)");
+        assert!(upload_corrupted(&sync).is_none());
     }
 
     #[test]

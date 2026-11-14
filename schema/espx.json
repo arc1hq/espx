@@ -302,11 +302,46 @@
             "string",
             "null"
           ]
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortWarning"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "path",
         "description"
+      ]
+    },
+    "PortWarning": {
+      "type": "object",
+      "properties": {
+        "problem": {
+          "$ref": "#/$defs/PortProblem"
+        },
+        "message": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "problem",
+        "message",
+        "driver"
+      ]
+    },
+    "PortProblem": {
+      "type": "string",
+      "enum": [
+        "system_driver"
       ]
     },
     "NeedsHuman": {
@@ -1569,6 +1604,7 @@
         "shell_unsupported",
         "tool_missing",
         "board_unreachable",
+        "upload_corrupted",
         "fetch",
         "manifest",
         "tool_unavailable",

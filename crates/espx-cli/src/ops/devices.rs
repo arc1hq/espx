@@ -25,6 +25,7 @@ pub fn run(all: bool, probe: bool, json: bool) -> Result<(), Error> {
         } else {
             output::print_ports(&ports, &names);
         }
+        output::port_warnings(&ports);
         return Ok(());
     }
 
@@ -60,5 +61,6 @@ pub fn run(all: bool, probe: bool, json: bool) -> Result<(), Error> {
     } else {
         output::print_devices(&devices, &names);
     }
+    output::port_warnings(devices.iter().map(|device| &device.port));
     Ok(())
 }

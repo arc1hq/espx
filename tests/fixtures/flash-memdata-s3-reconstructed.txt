@@ -1,0 +1,13 @@
+[2026-11-14T07:30:12Z INFO ] Serial port: '/dev/cu.usbmodem5A7A0451231'
+[2026-11-14T07:30:12Z INFO ] Connecting...
+[2026-11-14T07:30:12Z DEBUG] Using Classic reset strategy with delay of 50ms
+[2026-11-14T07:30:12Z DEBUG] Writing command: Sync
+[2026-11-14T07:30:12Z DEBUG] Writing command: Sync
+[2026-11-14T07:30:12Z DEBUG] Writing command: GetSecurityInfo
+[2026-11-14T07:30:12Z DEBUG] Writing command: ReadReg { address: 60007044 }
+[2026-11-14T07:30:12Z INFO ] Using flash stub
+[2026-11-14T07:30:12Z DEBUG] Writing command: MemBegin { size: 162c, blocks: 01, block_size: 1800, offset: 40378000, supports_encryption: false }
+[2026-11-14T07:30:12Z DEBUG] Writing command: MemData { data: [11, 6a, 13, 91], pad_to: 04, pad_byte: 00, sequence: 00 }
+Error:   × The bootloader returned an error
+  ├─▶ Error while running MemData command
+  ╰─▶ Other (0x1)

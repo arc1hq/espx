@@ -392,6 +392,12 @@ pub fn devices(call: &Call) -> Reply {
         if let Some(lease) = entry["lease"].as_str() {
             let _ = write!(summary, ", in use by {lease}");
         }
+        if let Some(warning) = entry["port"]["warning"]["message"].as_str() {
+            let _ = write!(
+                summary,
+                ". Warning: {warning} Tell the user before flashing; retrying will not help"
+            );
+        }
         summary.push(';');
     }
     let summary = summary.trim_end_matches(';').to_string();

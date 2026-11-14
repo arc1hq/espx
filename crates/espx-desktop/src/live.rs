@@ -7,7 +7,7 @@ use espx_core::chips;
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Names, ProjectConfig};
 use espx_core::context;
 use espx_core::doctor::{Check, Status};
-use espx_core::espflash::{Port, Usb};
+use espx_core::espflash::{Port, PortProblem, Usb};
 use espx_core::event::{self, Event};
 use espx_core::hub::Hub;
 use espx_core::paths;
@@ -65,6 +65,19 @@ impl Board {
             port,
             model,
         }
+    }
+
+    pub fn driver_warning(&self) -> Option<&'static str> {
+        self.port.warning.as_ref().map(|warning| match warning.problem {
+            PortProblem::SystemDriver => "This board's USB serial chip is on the Mac's built-in driver, which corrupts large transfers, so flashing will most likely fail. Install WCH's driver for the chip and allow it in System Settings, under Privacy & Security, or plug the cable into the board's other USB port, labelled USB.",
+        })
+    }
+
+    pub fn driver_page(&self) -> Option<&str> {
+        self.port
+            .warning
+            .as_ref()
+            .map(|warning| warning.driver.as_str())
     }
 
     pub fn catalog(&self) -> Option<&'static boards::Board> {

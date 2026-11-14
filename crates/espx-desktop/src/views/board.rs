@@ -335,6 +335,7 @@ impl BoardView {
             .overflow_y_scroll()
             .child(
                 PageLayout::new()
+                    .children(driver_banner(board))
                     .child(Section::new("Details"))
                     .child(details(board, store.now))
                     .children(pins(catalog(board, &bound)))
@@ -712,6 +713,23 @@ fn board_info(
     std::iter::once(section.into_any_element())
         .chain(body)
         .collect()
+}
+
+fn driver_banner(board: &Board) -> Option<AnyElement> {
+    let message = board.driver_warning()?;
+    let page = board.driver_page().map(str::to_string);
+    let banner = espx_desktop::ui::Banner::new(Severity::Warning, message)
+        .title("Flashing will probably fail");
+    Some(
+        match page {
+            Some(page) => banner.end_slot(
+                Button::new("driver-page", "Get the driver")
+                    .on_click(move |_, _, cx| cx.open_url(&page)),
+            ),
+            None => banner,
+        }
+        .into_any_element(),
+    )
 }
 
 fn binds(opened: &Opened, board: &Board) -> bool {

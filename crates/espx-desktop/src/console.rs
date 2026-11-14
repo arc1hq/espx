@@ -1,4 +1,5 @@
 use espx_core::backtrace::without_ansi;
+use espx_core::error::{Error, ErrorCode};
 use espx_core::event::{now_ms, Event};
 use espx_core::hub::Sequenced;
 use espx_desktop::settings::ActiveSettings;
@@ -137,6 +138,15 @@ impl Console {
         self.started = now_ms();
         self.revision += 1;
         cx.notify();
+    }
+}
+
+pub const UPLOAD_CORRUPTED: &str = "The board answered, but what was sent to it arrived corrupted, so it could not be flashed. Its USB serial chip is probably on the Mac's built-in driver. Install the chip maker's driver and allow it in System Settings, under Privacy & Security, or plug the cable into the board's other USB port, labelled USB.";
+
+pub fn failure(error: &Error) -> String {
+    match error.code() {
+        ErrorCode::UploadCorrupted => UPLOAD_CORRUPTED.to_string(),
+        _ => error.to_string(),
     }
 }
 

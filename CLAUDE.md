@@ -408,7 +408,10 @@ tests/
                    connect-nosync-debug.txt is espflash with the connection log on a port
                    with no ESP behind it (the macOS Bluetooth port);
                    flash-c6-progress.txt is cargo espflash flash with the connection log
-                   on an erased C6 (three segments), each block's hex cut to four bytes
+                   on an erased C6 (three segments), each block's hex cut to four bytes;
+                   flash-memdata-s3-reconstructed.txt is the CH343-on-Apple's-driver
+                   failure, reconstructed (not captured) from espflash 4.5.0's strings
+                   and the stub upload it made; its time, port and ReadReg are made up
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```
@@ -2085,6 +2088,15 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   flash block (`FlashData`) fails, `Other (0x1)` in espflash 4.5 and
   `Received message has invalid CRC` in 4.7, at any baud and with
   `--no-stub` too. Install WCH's driver, or use the board's native USB port.
+  `espflash::PortWarning::of` flags that pairing from the port alone (VID
+  `1A86` on a `usbmodem` path, macOS only) as `Port.warning`, worded as
+  likely, not certain; `devices`, `doctor`, the MCP `devices` summary and the
+  desktop's board page and plugged-in toast show it. A flash or board-info
+  that hits it anyway is `Error::UploadCorrupted` (`recover::upload_corrupted`:
+  `The bootloader returned an error` on `MemData`, `FlashData` or
+  `FlashDeflData` with a corruption kind, not a flash-chip one), made in
+  `flash_with_retry` and `espflash::board_error`, never retried and never a
+  need. Only the CH343 was tested; other bridges are not flagged.
 - espflash errors are miette-formatted: `Error: espflash::no_serial` then a
   `×` line with the readable message. `espflash::parse_error` prefers the `×`
   line.

@@ -1,4 +1,4 @@
-use crate::console::{kilobytes, Console, Entry, Note};
+use crate::console::{failure, kilobytes, Console, Entry, Note};
 use crate::stream;
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Diagnostic, Project};
@@ -295,11 +295,11 @@ fn work(
                     .flatten()
             });
             let hint = needs.as_ref().map(|needs| needs.message.clone());
-            note(updates, Note::Failure, error.to_string(), hint);
+            note(updates, Note::Failure, failure(&error), hint);
             send(
                 updates,
                 Update::Phase(Phase::Failed {
-                    message: error.to_string(),
+                    message: failure(&error),
                     needs,
                 }),
             );

@@ -166,6 +166,7 @@ mod tests {
             usb: Some(Usb::ids(0x303A, 0x1001)),
             description: "board".to_string(),
             board_id: None,
+            warning: None,
         };
         let text = serde_json::to_string(&port).unwrap();
         assert_eq!(

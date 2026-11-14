@@ -97,11 +97,16 @@ pub fn port(info: SerialPortInfo) -> Port {
         SerialPortType::Unknown => (None, "Unknown type of port".to_string()),
     };
     Port {
-        path: info.port_name,
         board_id: usb
             .as_ref()
             .and_then(crate::boards::identify)
             .map(|board| board.id.to_string()),
+        warning: espflash::PortWarning::of(
+            usb.as_ref(),
+            &info.port_name,
+            cfg!(target_os = "macos"),
+        ),
+        path: info.port_name,
         usb,
         description,
     }

@@ -34,6 +34,7 @@ fn c6_port(path: &str) -> Port {
         usb: Some(usb),
         description: "Espressif USB JTAG/serial debug unit".to_string(),
         board_id: None,
+        warning: None,
     }
 }
 

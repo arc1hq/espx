@@ -424,7 +424,10 @@ impl Workspace {
                 }
             }
             StoreEvent::BoardAttached { board, label } if notifications.board_connections => {
-                self.toasts.board_attached(board, label, cx);
+                let warned = self.store.read(cx).live.boards.iter().any(|known| {
+                    known.id.eq_ignore_ascii_case(board) && known.driver_warning().is_some()
+                });
+                self.toasts.board_attached(board, label, warned, cx);
             }
             StoreEvent::BoardDetached { board, label } if notifications.board_connections => {
                 self.toasts.board_detached(board, label, cx);

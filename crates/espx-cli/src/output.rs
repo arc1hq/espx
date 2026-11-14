@@ -346,6 +346,14 @@ pub fn print_devices(devices: &[Device], names: &Names) {
     }
 }
 
+pub fn port_warnings<'a>(ports: impl IntoIterator<Item = &'a Port>) {
+    for port in ports {
+        if let Some(warning) = &port.warning {
+            warn(&format!("{}: {}", port.path, warning.message));
+        }
+    }
+}
+
 fn named(port: &Port, names: &Names, rest: &str) -> String {
     match names.name_of(&config::board_id(port)) {
         Some(name) => format!("{} {}", name.green().bold(), rest.dimmed()),

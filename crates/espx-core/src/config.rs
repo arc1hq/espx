@@ -945,6 +945,7 @@ mod tests {
             usb: Some(usb),
             description: String::new(),
             board_id: None,
+            warning: None,
         };
         assert_eq!(board_id(&native), C6);
         assert_eq!(Attached::of(&native).port, "/dev/cu.usbmodem2101");

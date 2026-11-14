@@ -61,6 +61,37 @@ pub struct Port {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<PortWarning>,
+}
+
+pub const WCH_DRIVER: &str = "https://www.wch-ic.com/downloads/CH34XSER_MAC_ZIP.html";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PortProblem {
+    SystemDriver,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub struct PortWarning {
+    pub problem: PortProblem,
+    pub message: String,
+    pub driver: String,
+}
+
+impl PortWarning {
+    pub fn of(usb: Option<&Usb>, path: &str, macos: bool) -> Option<PortWarning> {
+        let usb = usb?;
+        let apple_driver =
+            path.starts_with("/dev/cu.usbmodem") || path.starts_with("/dev/tty.usbmodem");
+        (macos && usb.vid == 0x1A86 && apple_driver).then(|| PortWarning {
+            problem: PortProblem::SystemDriver,
+            message: format!("this CH34x bridge runs on macOS's built-in serial driver ({path}, not /dev/cu.wchusbserial…), which corrupts large writes, so flashing will most likely fail. Install WCH's CH34x driver from {WCH_DRIVER} and allow it in System Settings > Privacy & Security, or plug the cable into the board's native USB port (labelled USB on ESP32-S3 DevKits)."),
+            driver: WCH_DRIVER.to_string(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -274,6 +305,10 @@ fn board_error(port: Option<&str>, output: &std::process::Output) -> Error {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if let Some(corrupted) = crate::recover::upload_corrupted(&lines) {
+        return corrupted;
+    }
     Error::BoardUnreachable {
         port: port.map(str::to_string),
         detail: parse_error(&text)
@@ -361,6 +396,24 @@ pub fn monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wch_bridge_on_apples_driver_is_warned_about_only_on_macos() {
+        let wch = Usb::ids(0x1A86, 0x55D3);
+        let warning = PortWarning::of(Some(&wch), "/dev/cu.usbmodem5A7A0451231", true).unwrap();
+        assert_eq!(warning.problem, PortProblem::SystemDriver);
+        assert_eq!(warning.driver, WCH_DRIVER);
+        assert!(warning.message.contains("most likely") && warning.message.contains("native USB"));
+        assert_eq!(
+            serde_json::to_value(&warning).unwrap()["problem"],
+            "system_driver"
+        );
+        assert!(PortWarning::of(Some(&wch), "/dev/cu.wchusbserial5A7A0451231", true).is_none());
+        assert!(PortWarning::of(Some(&wch), "/dev/cu.usbmodem5A7A0451231", false).is_none());
+        let native = Usb::ids(0x303A, 0x1001);
+        assert!(PortWarning::of(Some(&native), "/dev/cu.usbmodem101", true).is_none());
+        assert!(PortWarning::of(None, "/dev/cu.usbmodem101", true).is_none());
+    }
 
     #[test]
     fn usb_vendors_name_the_serial_interface() {

@@ -60,6 +60,9 @@ pub enum Error {
         detail: String,
     },
 
+    #[error("the board answered, but its bootloader rejected the {command} data espx sent: it arrived corrupted, and a slower baud or BOOT and RESET will not fix that. A USB serial bridge on the wrong driver does this, such as a WCH CH34x or CH9102 on macOS's built-in driver (a /dev/cu.usbmodem… port instead of /dev/cu.wchusbserial…). Install the bridge maker's driver (WCH's: {}) and allow it in System Settings > Privacy & Security, or plug the cable into the board's native USB port (labelled USB on ESP32-S3 DevKits), then try again.", crate::espflash::WCH_DRIVER)]
+    UploadCorrupted { command: String },
+
     #[error("could not fetch {url}: {detail}")]
     Fetch { url: String, detail: String },
 
@@ -211,6 +214,7 @@ pub enum ErrorCode {
     ShellUnsupported,
     ToolMissing,
     BoardUnreachable,
+    UploadCorrupted,
     Fetch,
     Manifest,
     ToolUnavailable,
@@ -277,6 +281,7 @@ impl Error {
             Error::ShellUnsupported(..) => ErrorCode::ShellUnsupported,
             Error::ToolMissing(..) => ErrorCode::ToolMissing,
             Error::BoardUnreachable { .. } => ErrorCode::BoardUnreachable,
+            Error::UploadCorrupted { .. } => ErrorCode::UploadCorrupted,
             Error::Fetch { .. } => ErrorCode::Fetch,
             Error::Manifest(..) => ErrorCode::Manifest,
             Error::ToolUnavailable { .. } => ErrorCode::ToolUnavailable,

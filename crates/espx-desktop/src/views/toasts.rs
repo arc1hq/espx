@@ -76,9 +76,14 @@ impl Toasts {
         })
     }
 
-    pub fn board_attached(&mut self, board: &str, label: &str, cx: &mut App) {
+    pub fn board_attached(&mut self, board: &str, label: &str, warned: bool, cx: &mut App) {
         let toast = Toast::new(format!("{label} plugged in"))
             .icon(IconName::Usb)
+            .when(warned, |toast| {
+                toast
+                    .description("Flashing won't work until its USB driver is sorted out. Open the board to see how.")
+                    .severity(Severity::Warning)
+            })
             .action(ToastAction::new(
                 "Open board",
                 Navigate {

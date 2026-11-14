@@ -28,6 +28,7 @@ fn port(file: &Path) -> Port {
         usb: None,
         description: "recording".to_string(),
         board_id: None,
+        warning: None,
     }
 }
 

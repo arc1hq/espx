@@ -93,7 +93,7 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx replay <PATH> [--fast] [--until RE] [--expect RE]... [--reject RE]... [--timeout D] [--json]` | play a recording back with its original timing (`--fast` to skip the waits); the same events, exit codes and flags as `monitor` |
 | `espx erase [--port P]` | `espflash erase-flash` |
 | `espx clean [--dir .]` | `cargo clean` |
-| `espx devices [--all] [--probe] [--watch] [--json]` | the serial ports with a dev board on them, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge), the USB serial number and any name from `espx boards name`; `--probe` adds `espflash board-info` per port, which resets each board; `--watch` keeps running and prints `attached`/`detached` as boards come and go |
+| `espx devices [--all] [--probe] [--watch] [--json]` | the serial ports with a dev board on them, naming the USB serial interface (native USB, CP210x/CH34x/FTDI bridge), the USB serial number and any name from `espx boards name`; `--probe` adds `espflash board-info` per port, which resets each board; `--watch` keeps running and prints `attached`/`detached` as boards come and go; a port whose driver will likely corrupt flashing (a WCH bridge on macOS's built-in driver) gets a warning on stderr and a `warning` in `--json` |
 | `espx boards [--json]` | the board catalog: id, chip and name of each supported dev board |
 | `espx boards name <id-or-port> <name>` | name a physical board in `~/.espx/boards.toml` |
 | `espx board <id> [--json]` | one catalog board: its LED, BOOT button and UART pins, USB ids and documentation link |

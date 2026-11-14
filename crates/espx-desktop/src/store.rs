@@ -496,12 +496,12 @@ impl Store {
                     Ok(_) => Report::done(format!("Read board info from {label}")),
                     Err(error) => Report::failed(
                         format!("Could not read board info from {label}"),
-                        error.to_string(),
+                        crate::console::failure(error),
                     ),
                 };
                 store
                     .board_info
-                    .insert(key, result.map_err(|error| error.to_string()));
+                    .insert(key, result.map_err(|error| crate::console::failure(&error)));
                 report
             },
         );
