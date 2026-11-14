@@ -17,6 +17,7 @@ pub const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const OPEN_ATTEMPTS: u32 = 20;
 const RETRY: Duration = Duration::from_millis(100);
 const RESET_HOLD: Duration = Duration::from_millis(100);
+const LINES_SETTLE: Duration = Duration::from_millis(10);
 
 pub struct Session {
     pub events: Receiver<Event>,
@@ -130,9 +131,8 @@ fn try_open(path: &str, baud: u32) -> serialport::Result<Box<dyn SerialPort>> {
 
 fn reset_board(port: &mut dyn SerialPort) -> serialport::Result<()> {
     port.write_data_terminal_ready(false)?;
-    thread::sleep(RESET_HOLD);
-    port.write_request_to_send(true)?;
-    port.write_data_terminal_ready(false)?;
+    port.write_request_to_send(false)?;
+    thread::sleep(LINES_SETTLE);
     port.write_request_to_send(true)?;
     thread::sleep(RESET_HOLD);
     port.write_request_to_send(false)

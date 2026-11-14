@@ -676,6 +676,26 @@ mod signal_fixture_tests {
     }
 
     #[test]
+    fn a_bridged_s3_reset_through_its_en_line_boots_as_power_on() {
+        let events = decode_in(S3_ROOT, "recording-s3-poweron.jsonl", None);
+        assert_eq!(boots(&events), [(BootReason::PowerOn, Some(0x1))]);
+    }
+
+    #[test]
+    fn a_bridged_s3_keeps_its_port_through_deep_sleep_and_reports_the_wake() {
+        let events = decode_in(S3_ROOT, "recording-s3-deepsleep.jsonl", None);
+        let seen = boots(&events);
+        assert_eq!(seen.first(), Some(&(BootReason::PowerOn, Some(0x1))));
+        assert!(seen.len() >= 2, "no wake in {seen:?}");
+        assert!(seen[1..]
+            .iter()
+            .all(|boot| *boot == (BootReason::DeepSleep, Some(0x5))));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, Event::Detached { .. } | Event::Reconnected { .. })));
+    }
+
+    #[test]
     fn the_s3_recordings_decode_back_to_what_was_recorded() {
         for (recording, elf) in [
             ("recording-s3-exception.jsonl", "exception-s3.elf"),

@@ -413,7 +413,9 @@ tests/
                    (panicreset-c6.elf, exception-c6.elf), recorded from /private/tmp/espx-b/sig;
                    recording-s3-{exception,panic}.jsonl are the same planted exception and
                    panic on an ESP32-S3 (Xtensa), with exception-s3.elf and panic-s3.elf,
-                   recorded from /private/tmp/espx-s3/sig;
+                   recorded from /private/tmp/espx-s3/sig over its native USB;
+                   recording-s3-{poweron,deepsleep}.jsonl are its EN reset and deep-sleep
+                   wakes over its CH343 UART port;
                    cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams;
                    flash-busy-c6.txt is espflash on a port another program held;
                    connect-nosync-debug.txt is espflash with the connection log on a port
@@ -2186,7 +2188,18 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   requests straight to the USB device (IOKit's `IOUSBHostDevice`, which
   needs no open of the tty), after which the ROM bootloader drains it. So
   there is no honest way to make this board's bootloader fail to answer from
-  the host; the `download_mode` path is tested by code.
+- WCH's macOS driver does not pass a change of DTR alone on to the chip: going
+  from both lines on (how macOS opens a port) straight to "RTS only" by
+  dropping DTR leaves EN high, so the board is not reset. `monitor::reset_board`
+  therefore drops both lines, then pulses RTS, which resets a bridged board
+  (on the S3 that is `rst:0x1 (POWERON)`, an EN reset) and native USB alike.
+  espflash's tight reset passes through both-off too. A bridged S3 keeps its
+  port through deep sleep, so `recording-s3-deepsleep.jsonl` has the
+  `DSLEEP` wakes the C6's native USB loses; `recording-s3-poweron.jsonl` is
+  the EN reset.
+  the host. On a bridged board it is easy: hold RST (EN) while a flash
+  starts. On the ESP32-S3 DevKit's CH343 port that gives the retry at 115200
+  and then the `download_mode` needs-you, as the app shows it.
 - On the C6 the native USB port survives a software reset and espflash's
   hard reset after flashing (measured: no `detached`), but vanishes in deep
   sleep and comes back on wake, possibly under another path on other hosts.
