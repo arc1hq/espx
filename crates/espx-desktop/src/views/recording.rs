@@ -604,6 +604,6 @@ impl Render for RecordingView {
         root.child(self.header(replay, cx))
             .children(moments)
             .child(RecordingView::status(replay, &handle))
-            .child(div().flex_1().min_h_0().child(output))
+            .child(v_flex().flex_1().min_h_0().child(output))
     }
 }
