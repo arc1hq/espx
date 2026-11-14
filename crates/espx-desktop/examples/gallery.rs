@@ -653,6 +653,14 @@ fn status_samples() -> Div {
                         .on_click(|_, _, _| {}),
                 ),
         )
+        .child(
+            div().w(px(420.)).child(
+                StatusStrip::new("Watching c6-devkit")
+                    .tone(Some(Severity::Success))
+                    .leading(Indicator::dot(Color::Success))
+                    .detail("sharing the port with a project run · up 01:33, the detail truncates first"),
+            ),
+        )
         .child(ProgressBar::new(0.35))
 }
 
@@ -894,6 +902,28 @@ fn typography() -> Div {
                 .size(LabelSize::Small),
         )
         .child(
+            Label::new("Label greedy: wraps each line as late as it can, so a long description can end with one word left alone.")
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .measure(Label::MEASURE),
+        )
+        .child(
+            Label::new("Label description: balanced lines of at most Label::MEASURE characters, like CSS text-wrap balance.")
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .description(),
+        )
+        .child(
+            Section::new("Section")
+                .first()
+                .description("A heading and its balanced description on the left, the action in its own column on the right, so the text wraps before it reaches the button.")
+                .end_slot(
+                    Button::new("section-action", "Install")
+                        .size(ButtonSize::Compact)
+                        .on_click(|_, _, _| {}),
+                ),
+        )
+        .child(
             row()
                 .child(Label::new("success").color(Color::Success))
                 .child(Label::new("warning").color(Color::Warning))
@@ -1102,7 +1132,8 @@ impl GalleryView {
                 Details::new()
                     .row("Chip", "esp32c6")
                     .row("Port", "/dev/cu.usbmodem101")
-                    .row("Board id", "40:4C:CA:5F:A2:10"),
+                    .row("Board id", "40:4C:CA:5F:A2:10")
+                    .text("Held by", "nobody, the board is free"),
             )
             .child(Section::new("Cards"))
             .child(

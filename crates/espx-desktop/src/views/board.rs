@@ -328,6 +328,12 @@ impl BoardView {
             .iter()
             .filter(|opened| binds(opened, board))
             .collect();
+        let banner = driver_banner(board);
+        let details_section = if banner.is_some() {
+            Section::new("Details")
+        } else {
+            Section::new("Details").first()
+        };
         div()
             .id("board-overview")
             .flex_1()
@@ -335,8 +341,8 @@ impl BoardView {
             .overflow_y_scroll()
             .child(
                 PageLayout::new()
-                    .children(driver_banner(board))
-                    .child(Section::new("Details"))
+                    .children(banner)
+                    .child(details_section)
                     .child(details(board, store.now))
                     .children(pins(catalog(board, &bound)))
                     .children(board_info(
@@ -560,12 +566,12 @@ fn details(board: &Board, now: u64) -> Details {
                 |usb| format!("{:04X}:{:04X} · {}", usb.vid, usb.pid, board.interface()),
             ),
         )
-        .row(
+        .text(
             "Manufacturer",
             field(usb.and_then(|usb| usb.manufacturer.as_ref())),
         )
-        .row("Product", field(usb.and_then(|usb| usb.product.as_ref())))
-        .row(
+        .text("Product", field(usb.and_then(|usb| usb.product.as_ref())))
+        .text(
             "Model",
             board
                 .model
@@ -575,14 +581,14 @@ fn details(board: &Board, now: u64) -> Details {
             "Name",
             board.name.clone().unwrap_or_else(|| "—".to_string()),
         )
-        .row(
+        .text(
             "Held by",
             board
                 .holder
                 .clone()
                 .unwrap_or_else(|| "nobody, the board is free".to_string()),
         )
-        .row(
+        .text(
             "Last boot",
             board.boot.map_or_else(
                 || "not seen yet; the monitor shows the next one".to_string(),
@@ -655,9 +661,9 @@ fn pins(catalog: Option<&'static boards::Board>) -> Vec<AnyElement> {
             ))
             .into_any_element(),
         Details::new()
-            .row("LED", led)
-            .row("Button", format!("GPIO{} · BOOT, active-low", model.button))
-            .row(
+            .text("LED", led)
+            .text("Button", format!("GPIO{} · BOOT, active-low", model.button))
+            .text(
                 "UART",
                 format!("TX GPIO{} · RX GPIO{}", model.uart_tx, model.uart_rx),
             )
@@ -700,9 +706,9 @@ fn board_info(
             Details::new()
                 .row("Chip", info.chip.clone())
                 .row("Revision", field(&info.revision))
-                .row("Crystal", field(&info.crystal))
+                .text("Crystal", field(&info.crystal))
                 .row("Flash size", field(&info.flash_size))
-                .row("Features", field(&info.features))
+                .text("Features", field(&info.features))
                 .row("MAC", field(&info.mac))
                 .into_any_element(),
         ),

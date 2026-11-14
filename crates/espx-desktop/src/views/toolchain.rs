@@ -61,7 +61,8 @@ impl RenderOnce for ToolchainPage {
         let page = Page::new().child(Headline::new("Toolchain")).child(
             div().mt(Spacing::XXSmall.px()).child(
                 Label::new("espx installs pinned versions into ~/.espx and leaves the rest of your system alone.")
-                    .color(Color::Muted),
+                    .color(Color::Muted)
+.description(),
             ),
         );
         let Some(toolchain) = &store.toolchain else {

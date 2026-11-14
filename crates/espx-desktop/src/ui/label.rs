@@ -1,10 +1,11 @@
 use super::{prelude::*, rems_from_px, IconName};
 use crate::theme::{MONO_FONT, UI_FONT};
 use gpui::{
-    relative, svg, Action, FocusHandle, HighlightStyle, KeyBinding, Keystroke, Modifiers, Rems,
-    StyledText,
+    relative, svg, Action, AvailableSpace, Bounds, FocusHandle, GlobalElementId, HighlightStyle,
+    InspectorElementId, KeyBinding, Keystroke, LayoutId, Modifiers, Pixels, Rems, Size, StyledText,
+    WrappedLine,
 };
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LabelSize {
@@ -42,15 +43,24 @@ enum LabelFont {
     Mono,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LabelWrap {
+    #[default]
+    Greedy,
+    Balance,
+    Truncate,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct LabelStyle {
     size: LabelSize,
     color: Color,
     weight: Option<FontWeight>,
     font: LabelFont,
-    truncate: bool,
+    wrap: LabelWrap,
     grow: bool,
     center: bool,
+    measure: Option<usize>,
 }
 
 impl LabelStyle {
@@ -65,7 +75,7 @@ impl LabelStyle {
             .text_color(self.color.color(cx))
             .when_some(self.weight, Styled::font_weight)
             .when(self.grow, |label| label.flex_1().min_w_0())
-            .when(self.truncate, |label| {
+            .when(self.wrap == LabelWrap::Truncate, |label| {
                 label
                     .min_w_0()
                     .overflow_x_hidden()
@@ -82,7 +92,18 @@ impl LabelStyle {
         cx: &App,
     ) -> Div {
         let container = self.container(cx);
-        if highlights.is_empty() {
+        let prose = match self.wrap {
+            LabelWrap::Balance => true,
+            LabelWrap::Greedy => self.measure.is_some(),
+            LabelWrap::Truncate => false,
+        };
+        if highlights.is_empty() && prose {
+            container.child(Prose::new(
+                text,
+                self.wrap == LabelWrap::Balance,
+                self.measure,
+            ))
+        } else if highlights.is_empty() {
             container.child(text)
         } else {
             container.child(StyledText::new(text).with_highlights(highlights))
@@ -97,6 +118,8 @@ pub struct Label {
 }
 
 impl Label {
+    pub const MEASURE: usize = 65;
+
     pub fn new(text: impl Into<SharedString>) -> Label {
         Label {
             text: text.into(),
@@ -130,7 +153,7 @@ impl Label {
 
     #[must_use]
     pub fn truncate(mut self) -> Label {
-        self.style.truncate = true;
+        self.style.wrap = LabelWrap::Truncate;
         self
     }
 
@@ -144,6 +167,23 @@ impl Label {
     pub fn text_center(mut self) -> Label {
         self.style.center = true;
         self
+    }
+
+    #[must_use]
+    pub fn balance(mut self) -> Label {
+        self.style.wrap = LabelWrap::Balance;
+        self
+    }
+
+    #[must_use]
+    pub fn measure(mut self, characters: usize) -> Label {
+        self.style.measure = Some(characters);
+        self
+    }
+
+    #[must_use]
+    pub fn description(self) -> Label {
+        self.balance().measure(Label::MEASURE)
     }
 }
 
@@ -189,7 +229,7 @@ impl HighlightedLabel {
 
     #[must_use]
     pub fn truncate(mut self) -> HighlightedLabel {
-        self.style.truncate = true;
+        self.style.wrap = LabelWrap::Truncate;
         self
     }
 
@@ -213,6 +253,169 @@ impl RenderOnce for HighlightedLabel {
             .collect();
         self.style.element(self.text, highlights, cx)
     }
+}
+
+struct Prose {
+    text: SharedString,
+    balance: bool,
+    measure: Option<usize>,
+    layout: Rc<RefCell<Option<ProseLayout>>>,
+}
+
+struct ProseLayout {
+    lines: Vec<WrappedLine>,
+    line_height: Pixels,
+}
+
+impl Prose {
+    fn new(text: SharedString, balance: bool, measure: Option<usize>) -> Prose {
+        Prose {
+            text,
+            balance,
+            measure,
+            layout: Rc::default(),
+        }
+    }
+}
+
+impl Element for Prose {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.pixel_snap(
+            style
+                .line_height
+                .to_pixels(font_size.into(), window.rem_size()),
+        );
+        let runs = vec![style.to_run(self.text.len())];
+        let readable = self.measure.map(|characters| {
+            let zero = window
+                .text_system()
+                .layout_line("0", font_size, &[style.to_run(1)], None);
+            zero.width * characters as f32
+        });
+        let text = self.text.clone();
+        let balance = self.balance;
+        let layout = Rc::clone(&self.layout);
+        let id = window.request_measured_layout(
+            gpui::Style::default(),
+            move |known, available, window, _cx| {
+                let room = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
+                });
+                let limit = match (room, readable) {
+                    (Some(room), Some(readable)) => Some(room.min(readable)),
+                    (room, readable) => room.or(readable),
+                };
+                let shape = |width: Option<Pixels>| {
+                    window
+                        .text_system()
+                        .shape_text(text.clone(), font_size, &runs, width, None)
+                        .map(|lines| lines.into_iter().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                };
+                let width = match limit {
+                    Some(limit) if balance => Some(balanced_width(limit, |width| {
+                        line_count(&shape(Some(width)))
+                    })),
+                    other => other,
+                };
+                let lines = shape(width);
+                let mut size: Size<Pixels> = Size::default();
+                for line in &lines {
+                    let line_size = line.size(line_height);
+                    size.height += line_size.height;
+                    size.width = size.width.max(line_size.width).ceil();
+                }
+                layout
+                    .borrow_mut()
+                    .replace(ProseLayout { lines, line_height });
+                size
+            },
+        );
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let layout = self.layout.borrow();
+        let Some(layout) = layout.as_ref() else {
+            return;
+        };
+        let align = window.text_style().text_align;
+        let mut origin = bounds.origin;
+        for line in &layout.lines {
+            if line
+                .paint(origin, layout.line_height, align, Some(bounds), window, cx)
+                .is_err()
+            {
+                return;
+            }
+            origin.y += line.size(layout.line_height).height;
+        }
+    }
+}
+
+fn line_count(lines: &[WrappedLine]) -> usize {
+    lines
+        .iter()
+        .map(|line| line.wrap_boundaries().len() + 1)
+        .sum()
+}
+
+fn balanced_width(limit: Pixels, mut lines_at: impl FnMut(Pixels) -> usize) -> Pixels {
+    let lines = lines_at(limit);
+    if lines <= 1 {
+        return limit;
+    }
+    let mut fits = limit;
+    let mut narrow = limit / lines as f32;
+    while fits - narrow > px(1.) {
+        let middle = (fits + narrow) / 2.;
+        if lines_at(middle) <= lines {
+            fits = middle;
+        } else {
+            narrow = middle;
+        }
+    }
+    fits
 }
 
 fn highlight_ranges(text: &str, positions: &[usize]) -> Vec<Range<usize>> {
@@ -521,6 +724,41 @@ mod tests {
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0], 2..5);
         assert!(highlight_ranges("abc", &[]).is_empty());
+    }
+
+    fn greedy_lines(words: &[f32], width: Pixels) -> usize {
+        let mut lines = 1;
+        let mut line = 0.;
+        for &word in words {
+            let next = if line == 0. { word } else { line + 1. + word };
+            if px(next) > width && line > 0. {
+                lines += 1;
+                line = word;
+            } else {
+                line = next;
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn balanced_width_keeps_the_line_count_and_evens_the_lines() {
+        let words = [40., 40., 40., 40., 40., 40., 40., 10.];
+        let limit = px(250.);
+        assert_eq!(greedy_lines(&words, limit), 2);
+        let width = balanced_width(limit, |width| greedy_lines(&words, width));
+        assert_eq!(greedy_lines(&words, width), 2);
+        assert!(width < px(170.));
+        assert!(greedy_lines(&words, width - px(2.)) > 2);
+    }
+
+    #[test]
+    fn balanced_width_leaves_one_line_alone() {
+        let words = [40., 40.];
+        assert_eq!(
+            balanced_width(px(300.), |width| greedy_lines(&words, width)),
+            px(300.)
+        );
     }
 
     #[test]

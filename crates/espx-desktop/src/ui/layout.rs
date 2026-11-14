@@ -47,6 +47,7 @@ pub struct Section {
     title: SharedString,
     end_slot: Option<AnyElement>,
     description: Option<SharedString>,
+    first: bool,
 }
 
 impl Section {
@@ -55,6 +56,7 @@ impl Section {
             title: title.into(),
             end_slot: None,
             description: None,
+            first: false,
         }
     }
 
@@ -69,27 +71,38 @@ impl Section {
         self.description = Some(description.into());
         self
     }
+
+    #[must_use]
+    pub fn first(mut self) -> Section {
+        self.first = true;
+        self
+    }
 }
 
 impl RenderOnce for Section {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        v_flex()
-            .mt(Spacing::XXLarge.px())
+        let described = self.description.is_some();
+        h_flex()
+            .when(!self.first, |section| section.mt(Spacing::XXLarge.px()))
             .mb(Spacing::Medium.px())
-            .gap(px(2.))
+            .gap(Spacing::Large.px())
+            .when(described, Styled::items_start)
             .child(
-                h_flex()
-                    .justify_between()
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(2.))
                     .child(Headline::new(self.title).size(HeadlineSize::Small))
-                    .children(self.end_slot.map(|end| div().flex_none().child(end))),
+                    .when_some(self.description, |column, description| {
+                        column.child(
+                            Label::new(description)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .description(),
+                        )
+                    }),
             )
-            .when_some(self.description, |section, description| {
-                section.child(
-                    Label::new(description)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-            })
+            .children(self.end_slot.map(|end| div().flex_none().child(end)))
     }
 }
 
@@ -573,8 +586,8 @@ impl RenderOnce for StatusStrip {
         };
         v_flex()
             .flex_none()
-            .mx(Spacing::Large.px())
-            .mt(Spacing::Medium.px())
+            .mx(Page::MARGIN.px())
+            .mt(Spacing::Large.px())
             .rounded(px(6.))
             .border_1()
             .border_color(border)
@@ -595,10 +608,10 @@ impl RenderOnce for StatusStrip {
                             .when_some(self.detail, |row, detail| {
                                 row.child(
                                     Label::new(detail)
-                                        .mono()
                                         .size(LabelSize::XSmall)
                                         .color(Color::Placeholder)
-                                        .truncate(),
+                                        .truncate()
+                                        .grow(),
                                 )
                             }),
                     )

@@ -212,8 +212,9 @@ crates/espx-desktop/
                    the theme), Spacing (the spacing scale), ClickHandler, the
                    Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
     ui/
-      label.rs     Label (LabelSize, ui or mono font, truncate to one line with an ellipsis),
-                   HighlightedLabel (matched characters in bold accent), Headline
+      label.rs     Label (LabelSize, ui or mono font, truncate to one line with an ellipsis,
+                   balance and measure: the Prose element, balanced lines of at most MEASURE
+                   characters, for descriptions), HighlightedLabel (matched characters in bold accent), Headline
                    (HeadlineSize), Tag, KeyHint (a binding as keys:
                    modifiers and special keys as icons, the rest in the UI font, uppercase;
                    from a keystroke source such as "cmd-r", a KeyBinding, or the keymap:
@@ -248,10 +249,12 @@ crates/espx-desktop/
       list.rs      List, ListItem (start slot, description, title suffix, end slot, content
                    below, single_line for a compact row with a truncated description; end_width
                    and ACTION_COLUMN, the fixed right-hand action column), Disclosure (a chevron
-                   and label that show their children, open state per element id), Details,
+                   and label that show their children, open state per element id), Details
+                   (mono rows for ids, ports and hex, text rows for prose),
                    SettingGroup and SettingRow (title, muted description, control slot)
       layout.rs    Page (the page margins, MARGIN and BOTTOM, around a left-aligned column
-                   of at most MAX_WIDTH), Section, Card (fills its container: a grid cell or a sized wrapper), Banner (optionally a title and an
+                   of at most MAX_WIDTH), Section (heading and description beside a
+                   flex_none action column; first drops its top margin), Card (fills its container: a grid cell or a sized wrapper), Banner (optionally a title and an
                    element below the message), Callout (a bordered note
                    with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
                    StatusStrip
@@ -1902,7 +1905,13 @@ truncated label (`Label::truncate`) is Zed's: its container is `min_w_0`,
 `overflow_x_hidden`, `whitespace_nowrap` and `text_ellipsis`, so flexbox
 shrinks it to the room there is and gpui ends the line with `…`. In the
 crumb bar the project's path is `flex_1` (a zero basis), so the project
-name keeps its width first and the path gets what is left.
+name keeps its width first and the path gets what is left. `StatusStrip`
+does the same with its detail, and it sits at `Page::MARGIN` with the "needs
+you" banners' top spacing, so the two line up. Section and page descriptions
+are `Label::description`: gpui has no `text-wrap: balance`, so the `Prose`
+element shapes the text at the width it is given (capped at 65 times the
+width of `0`), keeps that line count and binary-searches the narrowest width
+that holds it, in its measure, so it rewraps when the window resizes.
 The Home guide keeps its descriptions short for the same reason
 (`Toolchain::missing_summary`: "Missing 2 RISC-V targets"); the full list
 is on the Toolchain page.

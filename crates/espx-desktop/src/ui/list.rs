@@ -257,7 +257,7 @@ impl RenderOnce for Disclosure {
 
 #[derive(IntoElement, Default)]
 pub struct Details {
-    rows: Vec<(SharedString, SharedString)>,
+    rows: Vec<(SharedString, SharedString, bool)>,
 }
 
 impl Details {
@@ -267,7 +267,13 @@ impl Details {
 
     #[must_use]
     pub fn row(mut self, key: impl Into<SharedString>, value: impl Into<SharedString>) -> Details {
-        self.rows.push((key.into(), value.into()));
+        self.rows.push((key.into(), value.into(), true));
+        self
+    }
+
+    #[must_use]
+    pub fn text(mut self, key: impl Into<SharedString>, value: impl Into<SharedString>) -> Details {
+        self.rows.push((key.into(), value.into(), false));
         self
     }
 }
@@ -276,7 +282,7 @@ impl RenderOnce for Details {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         v_flex()
             .gap(Spacing::Small.px())
-            .children(self.rows.into_iter().map(|(key, value)| {
+            .children(self.rows.into_iter().map(|(key, value, mono)| {
                 h_flex()
                     .items_start()
                     .child(
@@ -285,12 +291,11 @@ impl RenderOnce for Details {
                             .flex_none()
                             .child(Label::new(key).color(Color::Placeholder)),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .child(Label::new(value).mono().size(LabelSize::Small)),
-                    )
+                    .child(div().w_full().min_w_0().child(if mono {
+                        Label::new(value).mono().size(LabelSize::Small)
+                    } else {
+                        Label::new(value)
+                    }))
             }))
     }
 }

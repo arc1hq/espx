@@ -788,7 +788,6 @@ impl Workspace {
             v_flex()
                 .flex_none()
                 .px(espx_desktop::ui::Page::MARGIN.px())
-                .pb(Spacing::Small.px())
                 .children(
                     needs
                         .iter()

@@ -544,7 +544,8 @@ impl RenderOnce for HomePage {
             .child(
                 div().mt(Spacing::XXSmall.px()).child(
                     Label::new("Build, flash and watch Rust firmware on ESP32 boards.")
-                        .color(Color::Muted),
+                        .color(Color::Muted)
+                        .description(),
                 ),
             )
             .when_some(store.notice.clone(), |page, notice| {

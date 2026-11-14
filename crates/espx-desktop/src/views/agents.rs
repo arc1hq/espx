@@ -732,7 +732,8 @@ impl RenderOnce for AgentsPage {
             .child(Headline::new("AI agents"))
             .child(div().mt(Spacing::XXSmall.px()).child(
                 Label::new("Connected agents can build, flash and read logs through espx. They only touch boards a project allows, and everything they do is logged below.")
-                    .color(Color::Muted),
+                    .color(Color::Muted)
+.description(),
             ))
             .when_some(missing_espx, |page, problem| {
                 page.child(espx_banner(&problem, &store.connections))
