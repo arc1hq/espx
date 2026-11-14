@@ -14,12 +14,13 @@ mod theme_selector;
 mod toasts;
 mod toolchain;
 
-use crate::connections::ConnectionsEvent;
+use crate::connections::{Connections, ConnectionsEvent};
 use crate::history::History;
 use crate::live::{Allow, Asker, Need, ProjectId};
 use crate::replay::ReplayId;
 use crate::session::{Mode, RunSession};
 use crate::store::{Store, StoreEvent};
+use crate::updater::{Updater, UpdaterEvent};
 use crate::wording;
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
@@ -106,7 +107,10 @@ actions!(
         ShowRecordingSettings,
         GoBack,
         GoForward,
-        Dismiss
+        Dismiss,
+        CheckForUpdates,
+        RestartToUpdate,
+        InstallCommandLineTool
     ]
 );
 
@@ -338,7 +342,7 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
         let store = cx.new(Store::new);
         let connections = store.read(cx).connections.clone();
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&store, |workspace, store, cx| {
                 let needs = store.read(cx).needs(cx);
                 workspace.toasts.resolve_needs(&needs, cx);
@@ -363,6 +367,10 @@ impl Workspace {
                 }
             }),
         ];
+        if let Some(updater) = Updater::global(cx) {
+            subscriptions.push(cx.observe(&updater, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.subscribe(&updater, Workspace::handle_updater_event));
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let toasts = Toasts::new(window, cx);
@@ -550,6 +558,27 @@ impl Workspace {
             | StoreEvent::BoardDetached { .. }
             | StoreEvent::BoardTaskStarted { .. }
             | StoreEvent::BoardTaskDone { .. } => {}
+        }
+    }
+
+    fn handle_updater_event(
+        &mut self,
+        _: Entity<Updater>,
+        event: &UpdaterEvent,
+        cx: &mut Context<Workspace>,
+    ) {
+        match event {
+            UpdaterEvent::Checking => self.toasts.update_checking(cx),
+            UpdaterEvent::UpToDate { version } => self.toasts.up_to_date(version, cx),
+            UpdaterEvent::Ready { version } => self.toasts.update_ready(version, cx),
+            UpdaterEvent::Failed { message, retry } => {
+                self.toasts.update_failed(message, *retry, cx);
+            }
+            UpdaterEvent::CliLinked(linked) => {
+                self.toasts.cli_linked(linked, cx);
+                let connections = self.store.read(cx).connections.clone();
+                connections.update(cx, Connections::refresh);
+            }
         }
     }
 

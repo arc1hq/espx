@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out=crates/espx-desktop/resources/espx.icns
+
+for tool in rsvg-convert iconutil; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "error: $tool is not installed (rsvg-convert comes with Homebrew's librsvg, iconutil with macOS)" >&2
+    exit 1
+  fi
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cat >"$work/icon.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbfaf8"/>
+      <stop offset="1" stop-color="#ebe7e1"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+      <feOffset dy="12" result="blur"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.28"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#face)" filter="url(#shadow)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#141518" stroke-opacity="0.08"/>
+  <g transform="translate(512 512) scale(20) translate(-12 -12)" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#e44a08" d="M1.5 19.5h3l5.1-5.1M14.4 9.6l5.1-5.1h3"/>
+    <path stroke="#141518" d="M1.5 4.5h3l15 15h3"/>
+  </g>
+</svg>
+SVG
+
+iconset="$work/espx.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  rsvg-convert -w "$size" -h "$size" "$work/icon.svg" -o "$iconset/icon_${size}x${size}.png"
+  rsvg-convert -w $((size * 2)) -h $((size * 2)) "$work/icon.svg" -o "$iconset/icon_${size}x${size}@2x.png"
+done
+
+mkdir -p "$(dirname "$out")"
+iconutil -c icns "$iconset" -o "$out"
+if [ "${1:-}" = "--png" ] && [ -n "${2:-}" ]; then
+  cp "$iconset/icon_512x512@2x.png" "$2"
+fi
+echo "$out"

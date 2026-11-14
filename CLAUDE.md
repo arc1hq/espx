@@ -92,6 +92,9 @@ scripts/release        publishes a release to espx.dev's bucket (see Releases an
 scripts/release-index.mjs  the release indexes: version compare, check, add a release, list keys
 .github/workflows/release.yml  the tag-triggered release build of the CLI targets, artifacts only
 CHANGELOG.md           release notes; scripts/release dates `## Unreleased` into a release heading
+scripts/bundle-desktop builds espx.app around a given espx CLI, signs it ad hoc, and writes
+                       the release zip and dmg (see The app bundle)
+scripts/make-icon      regenerates crates/espx-desktop/resources/espx.icns from espx.dev's mark
 .githooks/pre-push     runs scripts/check (core.hooksPath, set by the SessionStart hook)
 .claude/settings.json  agent hooks: format.sh, guard.sh, stop.sh in .claude/hooks/
 AGENTS.md              the rules no linter can check, for every coding agent
@@ -141,8 +144,9 @@ crates/espx-core/
                    (minisign-verify, streamed, the trusted comment compared exactly)
     bundle.rs      the macOS app bundle: app_of (the .app an executable runs in), running_app,
                    bundled_cli, install (ditto into a staging folder beside the app, codesign
-                   verify, swap by rename), relaunch (open the app once this process exits),
-                   link_cli and linked_cli (~/.espx/bin/espx as a link to the app's CLI)
+                   verify, swap by rename), relaunch (open the app once this process exits,
+                   with RELAUNCH_ENV passed on; relaunch_args), cli_link, link_cli and
+                   linked_cli (~/.espx/bin/espx as a link to the app's CLI)
     monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder (write_at for an
                    event's own time), replay, play and play_at (a recording's events with their
                    original gaps, or divided by a Speed, to a callback)
@@ -190,12 +194,14 @@ crates/espx-desktop/
   src/
     lib.rs         the design system as the package's library: fuzzy, settings, theme, ui;
                    the app binary and the gallery example use it as `espx_desktop`
-    main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
-                   ToggleTheme, OpenSettings, ShowKeyBindings, ShowRecordingSettings), key bindings (Cmd-Q, Cmd-N,
+    main.rs        the gpui Application: settings::init, theme::init, updater::init, app actions (Quit,
+                   ToggleTheme, OpenSettings, ShowKeyBindings, ShowRecordingSettings, CheckForUpdates,
+                   RestartToUpdate, InstallCommandLineTool), key bindings (Cmd-Q, Cmd-N,
                    Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-Shift-T select theme, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
                    Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-R record, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
-                   (espx with Settings… and Key Bindings, File with New Project…, Open
+                   (espx with Check for Updates…, Install Command Line Tool, Settings… and
+                   Key Bindings, File with New Project…, Open
                    Folder… and Open Recording…, View with Toggle Dark Mode and Select
                    Theme…, Project with Run, Stop, Run and Record, Record or Stop
                    Recording, Build, Flash and Clean, Go with
@@ -214,13 +220,15 @@ crates/espx-desktop/
                    appearance.light_theme and dark_theme name a theme, DEFAULT_THEME,
                    UiFontSize, SidebarPosition, ProjectsView, OutputClock, ToastDuration,
                    KeepRecordings, RecordingSpace; RecordingSettings::keep, the core's
-                   recording::Keep), parse (unknown keys and
+                   recording::Keep; UpdateSettings), parse (unknown keys and
                    invalid values become Problems, never errors), text (writes the file back,
                    keeping keys it does not know), the SettingsStore global, ActiveSettings
                    (`cx.settings()`), init and update; ~/.espx/desktop.toml
     state.rs       DesktopState: what the app remembers between launches (the recent project
-                   folders, newest first, at most RECENT), load (a missing or broken file is
-                   empty), save (staged, then renamed); ~/.espx/desktop-state.toml
+                   folders, newest first, at most RECENT; when the updater last checked),
+                   load (a missing or broken file is empty), save (staged, then renamed),
+                   change (load, change one field, save, so the store and the updater each
+                   keep the other's field); ~/.espx/desktop-state.toml
     settings_ui.rs SettingsWindow: the separate settings window (Cmd-,): search field and
                    category navigation on the left, the page or the search results on the right,
                    problems with desktop.toml and the theme files as banners (the themes are
@@ -230,7 +238,9 @@ crates/espx-desktop/
     settings_ui/
       page_data.rs Category, SettingItem (title, description, Control), Field and the
                    SelectField presets, Control::Theme (a select over the themes of one
-                   appearance): the table of every setting, one function per category,
+                   appearance), Control::Updates (the updater's state and Check now or
+                   Restart to update) and Control::CommandLineTool (Install, or why not):
+                   the table of every setting, one function per category,
                    the Key bindings category (each action with the keys the keymap has for it)
     theme.rs       Theme (name, Appearance, ThemeColors, StatusColors; tokens, every token
                    by its name), Registry (the built-in themes and the user's, find by name
@@ -330,6 +340,13 @@ crates/espx-desktop/
                    missing, which the Agents page explains with the install command, or
                    another error), the last failure per client; ConnectionsEvent (Started
                    and Finished with an Outcome: title, detail, failed), which become toasts
+    updater.rs     Updater: the app's own updates and command-line tool, Zed's auto-updater
+                   shape; a global entity (init, Updater::global): Status (NotBundled, Idle,
+                   Checking, Downloading, Installing, Ready, UpToDate, Failed), Trigger
+                   (Automatic, Manual), Stage and tells (which outcomes toast), due and
+                   next_check (the daily schedule), check (update::check, download,
+                   bundle::install), restart, CliLink (Unavailable, Missing, Other, Linking,
+                   Linked) and link_cli; UpdaterEvent, which become toasts
     live.rs        what the window shows, read from the core: Live (attached boards with names
                    and catalog model or a bound project's model or chip, the labels of boards seen
                    before and now unplugged, the agent log's tail and its calls grouped by client,
@@ -419,14 +436,15 @@ crates/espx-desktop/
                    rendered as a ui::Modal
       toasts.rs    Toasts: the workspace's ToastManager and which toast each board, board
                    task, agent client and need owns, so a later event updates that toast in
-                   place; one function per StoreEvent and ConnectionsEvent that builds its
-                   Toast (title, description, severity, actions)
+                   place; one function per StoreEvent, ConnectionsEvent and UpdaterEvent that
+                   builds its Toast (title, description, severity, actions)
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
       theme_selector.rs ThemeSelector (an entity around a Picker of the current appearance's
                    themes, previewing the selected one), its PickerDelegate, SelectTheme, and
                    Workspace::toggle_theme_selector, which shows it in the palette's layer
-      status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, what
+      status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project,
+                   Restart to update (only while an update is ready), what
                    is recording, board, agent, light/dark; the popover items toggle their
                    popover, which the workspace hands in and the item anchors above its own
                    edge; a ContextMenu on the toolchain, recording, board, agent items and the
@@ -460,7 +478,8 @@ crates/espx-desktop/
                    permissions (a list of rows: Boards select, Flash and Erase switches), the
                    agent.log activity per client (the newest five each, Show more, an Allow
                    button on a denied call), all on one ListItem::ACTION_COLUMN grid;
-                   connection_tag and connection_action
+                   connection_tag and connection_action; the missing-CLI banner (Install
+                   command line tool when this app carries one, else the install line)
       recordings.rs RecordingsPage: what is recording now, then every recording in
                    ~/.espx/sessions (the store's recording_files) grouped by day, newest first,
                    each with its name or time, board, project, summary, size, problem tags,
@@ -572,7 +591,7 @@ server.
   for cargo and `cargo espflash`, `espflash.rs` for espflash, `rustup.rs` for
   rustup, `tools.rs` for esp-generate and espup, `fetch.rs` for curl and tar,
   `update.rs` for espx's own update child, `clients.rs` for the `claude` and
-  `codex` CLIs, `bundle.rs` for `ditto` and `codesign` (`FLAG_OWNERS` in
+  `codex` CLIs, `bundle.rs` for `ditto`, `codesign` and `open` (`FLAG_OWNERS` in
   `tests/tidy.rs`).
 - Types live next to the module that owns them. `Chip` in `chips.rs`,
   `Project` in `cargo.rs`, `BoardInfo` and `Port` in `espflash.rs`, `Tool` in
@@ -2111,6 +2130,63 @@ show the run session's last phase when the project has one, and an
 Ellipsis `DropdownMenu` with Reveal in Finder (`cx.reveal_path`) and Close
 project.
 
+**The app bundle.** The app ships as `espx.app`, built by
+`scripts/bundle-desktop --cli <espx> --out <dir>` on an Apple silicon Mac:
+`cargo build --release --locked -p espx-desktop`, then
+`Contents/MacOS/espx-desktop` (the executable), `Contents/MacOS/espx` (the
+CLI it is given, which must report the workspace version, so it comes from
+the same commit), an `Info.plist` (bundle id `dev.espx.desktop`, name
+`espx`, the workspace version, macOS 11 or later) and
+`Contents/Resources/espx.icns`. It signs the bundle ad hoc (`codesign --force
+--deep -s -`, then `--verify --strict --deep`, the same check
+`bundle::install` makes before it swaps an update in) and writes
+`espx-<version>-macos-arm64.zip` (`ditto -c -k --keepParent`, so the zip's
+root is `espx.app/`) and a `.dmg` holding the app and an `/Applications`
+link, the release contract's two desktop files. The icon is committed, not
+built: `scripts/make-icon` renders espx.dev's mark (the favicon's two
+strokes) on a light rounded square with `rsvg-convert` at every iconset size
+and packs them with `iconutil`; run it again only to change the icon.
+Inside the app `bundle::running_app()` is the `.app`, and
+`clients::Machine::espx()` finds the bundled CLI beside the executable when
+`~/.espx/bin/espx` is missing, so agents connect to it. Install Command Line
+Tool (the espx menu, the palette, Settings > About > Command line tool, and
+the Agents page when no CLI is found) runs `bundle::link_cli` on the
+background executor: `~/.espx/bin/espx` becomes a link to the app's CLI, so
+a terminal runs the same espx and it updates with the app; the result is a
+toast. It is offered only while running as an app and the link is not
+there yet (`updater::CliLink`); from `target/` the settings row says it
+comes with the installed app.
+
+**Updating the app.** `updater::Updater` is Zed's auto-updater: one global
+entity (`updater::init` in `main`, `Updater::global`) whose `Status` the
+settings window, the palette and the status bar read and whose
+`UpdaterEvent`s the workspace turns into toasts. From `target/` it is
+`NotBundled` and does nothing; Settings > About says so. In an app it checks
+`update::check(Product::Desktop)` on the background executor ten seconds
+after launch when a check is due and then once a day (`due`, `next_check`:
+the last check's time is `update_checked` in `desktop-state.toml`, so a
+relaunch within 24 hours does not check again; the schedule wakes at least
+hourly), while `updates.check_automatically` is on. A newer release (the
+core's strict `available`; the server never offers a yanked one) is
+downloaded with `update::download` into `update::workdir(Product::Desktop)`
+(sha256, then the minisign signature and its trusted comment), installed
+with `bundle::install` over the running app's bundle, which keeps running
+from the old inode, and the work folder is removed. `Ready` then raises
+"espx <version> is ready" with Restart to update, which `Expiry::Auto` keeps
+on screen, and puts Restart to update in the status bar; the bundled CLI
+was replaced with the bundle. Restart (`RestartToUpdate`) is
+`bundle::relaunch` and quit: a detached shell waits for this process to
+exit and `open`s the app again, passing `ESPX_HOME`, `ESPX_BASE_URL` and
+`ESPX_TOOLS_URL` on with `open --env` because LaunchServices does not
+inherit the caller's environment. Check for Updates… (the espx menu, the
+palette, Check now in Settings > About) is a `Trigger::Manual` check: it
+shows a loading toast that becomes "espx is up to date", the ready toast, or
+the failure in `wording::error`'s words. An automatic check stays quiet
+unless it found an update (`tells`), so a laptop that is offline does not
+toast every day; its failure still shows in About. Once an update is ready
+nothing is checked again until the restart. To rehearse against a staging
+server, open the app with `open --env ESPX_BASE_URL=<server> espx.app`.
+
 **Overlays.** The workspace owns at most one popover (the status bar's
 toolchain, board and agents items toggle `TogglePopover`), one
 dialog (the erase confirmation, raised by the `ConfirmErase` action) and a
@@ -2219,7 +2295,7 @@ the deeper `Picker` binding wins inside the palette.
 
 **Settings.** `settings::Settings` is one typed struct with a section per
 category (`appearance`, `layout`, `output`, `notifications`, `toolchain`,
-`boards`, `recordings`, `agents`), every field defaulted, held in the `SettingsStore`
+`boards`, `recordings`, `agents`, `updates`), every field defaulted, held in the `SettingsStore`
 global and read through `cx.settings()` (`ActiveSettings`, in the ui
 prelude). `settings::update(cx, |settings| ..)` is the only writer: it
 replaces the global, which notifies every `observe_global` observer, and
@@ -2259,7 +2335,9 @@ checks (`Store::checking_toolchain` tells "checking" from "not checked");
 the agent item in the status bar follows `agents.status_bar`;
 `recordings.record_runs` arms every run to record, and `recordings.keep`
 and `recordings.space` are the `recording::Keep` that listing the
-recordings prunes with.
+recordings prunes with; `updates.check_automatically` (Settings > About >
+Check for updates automatically) starts or stops the updater's daily
+schedule as soon as it changes.
 
 **The settings window.** `settings_ui::open` (Cmd-, or espx > Settings…)
 focuses the existing `SettingsWindow` or opens a second gpui window with a

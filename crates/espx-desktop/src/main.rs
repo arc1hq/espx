@@ -10,6 +10,7 @@ mod settings_ui;
 mod state;
 mod store;
 mod stream;
+mod updater;
 mod views;
 mod wording;
 
@@ -19,11 +20,13 @@ use gpui::{
     WindowBounds, WindowOptions,
 };
 use std::io::Write;
+use updater::{Trigger, Updater};
 use views::{
-    BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward,
-    InstallToolchain, Navigate, NewProject, OpenFolder, OpenRecording, OpenSettings, Page, Quit,
-    RunAndRecord, RunProject, SelectTheme, ShowKeyBindings, ShowRecordingSettings, StopProject,
-    ToggleCommandPalette, ToggleRecord, ToggleSidebar, ToggleTheme, Workspace,
+    BuildProject, CheckForUpdates, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack,
+    GoForward, InstallCommandLineTool, InstallToolchain, Navigate, NewProject, OpenFolder,
+    OpenRecording, OpenSettings, Page, Quit, RestartToUpdate, RunAndRecord, RunProject,
+    SelectTheme, ShowKeyBindings, ShowRecordingSettings, StopProject, ToggleCommandPalette,
+    ToggleRecord, ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -118,12 +121,19 @@ fn go_menu() -> Menu {
     }
 }
 
+fn on_updater(cx: &mut App, change: impl FnOnce(&mut Updater, &mut gpui::Context<Updater>)) {
+    if let Some(updater) = Updater::global(cx) {
+        updater.update(cx, change);
+    }
+}
+
 fn main() {
     gpui_platform::application()
         .with_assets(ui::Assets)
         .run(|cx: &mut App| {
             settings::init(cx);
             theme::init(cx.window_appearance(), cx);
+            updater::init(cx);
             ui::bind_input_keys(cx);
             ui::bind_picker_keys(cx);
             ui::bind_menu_keys(cx);
@@ -143,6 +153,11 @@ fn main() {
             cx.on_action(|_: &ShowKeyBindings, cx| {
                 cx.defer(|cx| report(settings_ui::open_key_bindings(cx)));
             });
+            cx.on_action(|_: &CheckForUpdates, cx| {
+                on_updater(cx, |updater, cx| updater.check(Trigger::Manual, cx));
+            });
+            cx.on_action(|_: &RestartToUpdate, cx| on_updater(cx, Updater::restart));
+            cx.on_action(|_: &InstallCommandLineTool, cx| on_updater(cx, Updater::link_cli));
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -169,6 +184,9 @@ fn main() {
                     name: "espx".into(),
                     disabled: false,
                     items: vec![
+                        MenuItem::action("Check for Updates…", CheckForUpdates),
+                        MenuItem::action("Install Command Line Tool", InstallCommandLineTool),
+                        MenuItem::separator(),
                         MenuItem::action("Settings…", OpenSettings),
                         MenuItem::action("Key Bindings", ShowKeyBindings),
                         MenuItem::separator(),
