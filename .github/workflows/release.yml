@@ -1,0 +1,86 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          workspace="$(awk '/^\[/ { section = $0 } section == "[workspace.package]" && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)"
+          if [ "$version" != "$workspace" ]; then
+            echo "::error::tag $TAG does not match the workspace version $workspace in Cargo.toml"
+            exit 1
+          fi
+          locked="$(grep -A1 '^name = "espx-cli"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+          if [ "$version" != "$locked" ]; then
+            echo "::error::Cargo.lock says espx-cli $locked, not $version; run cargo update --workspace and commit it"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked -p espx-cli --target "$TARGET"
+      - run: cargo test --locked -p espx-core -p espx-mcp -p espx-cli --target "$TARGET"
+      - name: Package
+        env:
+          COPYFILE_DISABLE: "1"
+        run: |
+          binary="target/$TARGET/release/espx"
+          strip "$binary"
+          reported="$("$binary" --version)"
+          case "$reported" in
+            *" $VERSION") ;;
+            *) echo "::error::$binary --version says '$reported', not $VERSION"; exit 1 ;;
+          esac
+          archive="espx-$VERSION-$TARGET.tar.gz"
+          tar -czf "$archive" -C "target/$TARGET/release" espx
+          if [ "$(tar -tzf "$archive")" != "espx" ]; then
+            echo "::error::$archive holds more than espx:"
+            tar -tzf "$archive"
+            exit 1
+          fi
+          shasum -a 256 "$archive"
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error

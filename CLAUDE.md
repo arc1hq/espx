@@ -88,6 +88,10 @@ Cargo.toml             workspace: members = crates/*, default-members = espx-cli
 rust-toolchain.toml    the pinned Rust (and so clippy) every agent builds with
 clippy.toml            disallowed-methods: which module may spawn, open ports, read stdin
 scripts/check          the gate: fmt, clippy, tests; run by the hooks below
+scripts/release        publishes a release to espx.dev's bucket (see Releases and the mirror)
+scripts/release-index.mjs  the release indexes: version compare, check, add a release, list keys
+.github/workflows/release.yml  the tag-triggered release build of the CLI targets, artifacts only
+CHANGELOG.md           release notes; scripts/release dates `## Unreleased` into a release heading
 .githooks/pre-push     runs scripts/check (core.hooksPath, set by the SessionStart hook)
 .claude/settings.json  agent hooks: format.sh, guard.sh, stop.sh in .claude/hooks/
 AGENTS.md              the rules no linter can check, for every coding agent
@@ -652,7 +656,9 @@ check are checked, in three places that agree:
   row is let through so it cannot loop). The SessionStart hook sets
   `core.hooksPath` to `.githooks`, whose `pre-push` runs `scripts/check` for
   every agent and every human; there is no CI, by decision, so this is the
-  last gate. `rust-toolchain.toml` pins the toolchain so every machine runs
+  last gate. `.github/workflows/release.yml` is a tag-triggered release
+  build that only builds and tests the CLI targets and uploads them as
+  workflow artifacts, not a CI gate. `rust-toolchain.toml` pins the toolchain so every machine runs
   the same lints.
 
 When a check fails, fix the code, not the check. `main` is always clean, so
@@ -1544,10 +1550,89 @@ cache; the app keeps its own schedule. For the same reason `espx uninstall
 --self` never deletes a file inside an app bundle: for the app's CLI it
 removes the `~/.espx/bin/espx` link, and the copy goes with the app.
 
-**Releases and the mirror.** No release pipeline lives here yet. The tool
-mirror and its manifest are built by esparc's `tools` workflow; tool versions
-are pinned there, not in this repository. `fetch::target_triple` lists the
-three targets the mirror ships (no Intel mac).
+**Releases and the mirror.** `scripts/release` publishes a release from the
+maintainer's Apple silicon Mac to the R2 bucket `espx-releases`, which the
+espx.dev Worker serves: `releases/<version>/<file>` and `<file>.minisig`
+beside it, the indexes `cli.json` and `desktop.json`, and `changelog.md`.
+One version covers both products, `[workspace.package] version`, tagged
+`v<version>`. The files are `espx-<version>-<target>.tar.gz` for the three
+CLI targets (`espx` alone at the archive root) and
+`espx-<version>-macos-arm64.zip` and `.dmg` for the app, which
+`scripts/bundle-desktop` builds around the CLI of the same commit. Each file
+is signed with minisign under the trusted comment `espx <version> <file>`,
+exactly, and clients check that comment as well as the signature and the
+sha256, so an older signed file cannot be passed off as this one. The secret
+key is `~/.espx-release/minisign.key` (key id DC7D2A30607CC7E8; the public
+key is beside it and compiled into the core); its password is the Keychain
+item `espx-release-minisign` of account `espx-release`, piped into minisign
+for each file and never printed. The key never leaves that folder.
+
+`scripts/release <version> [--only cli|desktop]` runs these steps, and
+stops at the first failure:
+
+1. Checks: an Apple silicon Mac; minisign, the key and its Keychain item; gh
+   and wrangler logged in (wrangler through `npx --yes wrangler@4.156.1`,
+   or `ESPX_RELEASE_WRANGLER`); on main, clean and equal to origin/main;
+   notes under `## Unreleased` in CHANGELOG.md, or a `## <version>` heading
+   already; a version no older than the workspace's and newer than every
+   release, yanked ones too, in each product's index on R2 (an index that
+   does not exist yet means nothing is published, so the current version
+   may ship); and `scripts/check`.
+2. Sets the version in `Cargo.toml` and through `cargo update --workspace
+   --offline` in `Cargo.lock`, unless it already is that version; turns
+   `## Unreleased` into `## <version> (<date>) <products>` under a fresh,
+   empty `## Unreleased`; commits `Release <version>`, tags `v<version>` and
+   pushes main and the tag in one atomic push (the pre-push hook runs the
+   gate again).
+3. The tag starts `.github/workflows/release.yml`, which checks the tag
+   against the workspace version and Cargo.lock, then builds, tests, strips
+   and packs each CLI target. The script finds that run, `gh run watch`es it,
+   downloads the tarballs and checks that the macOS `espx` reports the
+   version.
+4. Unless `--only cli`: `scripts/bundle-desktop --cli <that espx> --out
+   <work dir>`.
+5. Signs every file and verifies each signature and its trusted comment
+   with the public key.
+6. `scripts/release-index.mjs add` merges the release into the index read
+   from R2 (refusing a version the index has), then the script uploads the
+   files and signatures, the indexes and last CHANGELOG.md as `changelog.md`,
+   so an index never names a file that is not there. Files never change once
+   uploaded: a release file already in the bucket is skipped when it is
+   byte for byte the same and refused otherwise.
+7. For every file, `/v1/latest.txt?product=..&target=..&format=..` must name
+   the version, the file and its sha256 (retried for three minutes while the
+   Worker's 60 s cache catches up), and the file it points to is downloaded
+   and its signature verified.
+
+A run that failed after the push can be run again with the same version: a
+tag on HEAD and a dated heading are taken as they are. `--only` publishes
+one product and names only it in the heading. The work files stay in the
+temporary folder the script names. `--dry-run` runs every check, including
+`scripts/check` and reading the indexes, and prints what it would do.
+
+`--staging` is a rehearsal under the `staging/` prefix, verified against
+`https://espx.dev/staging` (`ESPX_RELEASE_BASE_URL` points it at a Worker
+preview). It never commits, tags or pushes and does not need main. The
+workflow cannot run before it is on the default branch, so staging builds
+the aarch64-apple-darwin CLI and the app here, in a temporary git worktree
+of HEAD whose version and changelog heading are set to the rehearsed
+version (a 0.1.0 tree can rehearse 0.1.1, and its binaries say 0.1.1),
+sharing `CARGO_TARGET_DIR` (the tree's `target/` by default), and publishes
+that CLI target and the app. Every staging key it writes is appended to
+`~/.espx-release/staging-keys`; `scripts/release --staging --clean` deletes
+those and every key the staging indexes name, and refuses any key outside
+`staging/`.
+
+Yanking a release is an edit of its index: fetch `cli.json` or
+`desktop.json` with `wrangler r2 object get espx-releases/<index> --remote`,
+set the release's `"yanked": true`, and put it back with `--content-type
+application/json`. The Worker then never offers it as the latest; its files
+stay, and the fix ships as a new version.
+
+The tool mirror and its manifest are built by esparc's `tools` workflow;
+tool versions are pinned there, not in this repository.
+`fetch::target_triple` lists the three targets the mirror ships (no Intel
+mac).
 
 **The desktop app.** It follows Zed's structure for gpui code. State lives
 in a model entity, `store::Store`, which calls the core the way an op does
