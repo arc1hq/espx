@@ -394,6 +394,8 @@ pub struct Tab {
 }
 
 impl Tab {
+    pub const PADDING: Spacing = Spacing::Medium;
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Tab {
         Tab {
             id: id.into(),
@@ -436,7 +438,7 @@ impl RenderOnce for Tab {
         h_flex()
             .id(self.id)
             .h(px(30.))
-            .px(Spacing::Medium.px())
+            .px(Tab::PADDING.px())
             .gap(px(6.))
             .border_b(px(1.5))
             .border_color(underline)
@@ -486,7 +488,7 @@ impl RenderOnce for TabBar {
         h_flex()
             .flex_none()
             .gap(px(2.))
-            .px(Spacing::Large.px())
+            .px(Page::MARGIN.px() - Tab::PADDING.px())
             .pt(Spacing::XSmall.px())
             .border_b_1()
             .border_color(cx.theme().colors().border)
@@ -588,6 +590,7 @@ impl RenderOnce for StatusStrip {
             .flex_none()
             .mx(Page::MARGIN.px())
             .mt(Spacing::Large.px())
+            .mb(Spacing::Medium.px())
             .rounded(px(6.))
             .border_1()
             .border_color(border)

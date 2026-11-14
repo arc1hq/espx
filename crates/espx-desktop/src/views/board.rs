@@ -257,7 +257,7 @@ impl BoardView {
                     .child(
                         Button::new("rename-save", if saving { "Saving…" } else { "Save" })
                             .style(ButtonStyle::Filled)
-                            .size(ButtonSize::Compact)
+                            .size(ButtonSize::Large)
                             .disabled(saving)
                             .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                                 view.save_rename(window, cx);
@@ -266,7 +266,7 @@ impl BoardView {
                     .child(
                         Button::new("rename-cancel", "Cancel")
                             .style(ButtonStyle::Subtle)
-                            .size(ButtonSize::Compact)
+                            .size(ButtonSize::Large)
                             .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                                 view.finish_rename(window, cx);
                             })),

@@ -21,7 +21,7 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    fn height(self) -> Pixels {
+    pub fn height(self) -> Pixels {
         px(match self {
             ButtonSize::Large => 28.,
             ButtonSize::Default => 26.,
@@ -137,6 +137,10 @@ impl ButtonLike {
     }
 
     #[must_use]
+    pub(super) fn dimmed(&self) -> bool {
+        self.disabled && !self.busy
+    }
+
     pub(super) fn corners(mut self, corners: Corners) -> ButtonLike {
         self.corners = corners;
         self
@@ -214,6 +218,16 @@ impl RenderOnce for ButtonLike {
                 )
             }
         };
+        let (background, border) = if self.dimmed() {
+            match self.style {
+                ButtonStyle::Subtle => (background, border),
+                ButtonStyle::Filled | ButtonStyle::Destructive | ButtonStyle::Outlined => {
+                    (colors.element_background, colors.border)
+                }
+            }
+        } else {
+            (background, border)
+        };
         let inert = self.disabled || self.busy;
         let interactive = !inert && self.on_click.is_some();
         let ring = colors.border_focused;
@@ -237,7 +251,6 @@ impl RenderOnce for ButtonLike {
             .bg(background)
             .text_size(self.size.text())
             .whitespace_nowrap()
-            .when(self.disabled && !self.busy, |button| button.opacity(0.45))
             .when(interactive, |button| {
                 button
                     .cursor_pointer()
@@ -359,10 +372,20 @@ impl Toggleable for Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let color = self.color.unwrap_or(foreground(self.base.style));
-        let hint = match self.base.style {
-            ButtonStyle::Filled | ButtonStyle::Destructive => Color::Disabled,
-            ButtonStyle::Outlined | ButtonStyle::Subtle => Color::Placeholder,
+        let dimmed = self.base.dimmed();
+        let color = if dimmed {
+            Color::Disabled
+        } else {
+            self.color.unwrap_or(foreground(self.base.style))
+        };
+        let hint = if dimmed
+            || matches!(
+                self.base.style,
+                ButtonStyle::Filled | ButtonStyle::Destructive
+            ) {
+            Color::Disabled
+        } else {
+            Color::Placeholder
         };
         let size = match self.base.size {
             ButtonSize::Large => LabelSize::Default,
@@ -455,10 +478,15 @@ impl Toggleable for IconButton {
 
 impl RenderOnce for IconButton {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let icon = if self.base.busy {
-            busy_icon(self.color)
+        let color = if self.base.dimmed() {
+            Color::Disabled
         } else {
-            Icon::new(self.icon).size(IconSize::Small).color(self.color)
+            self.color
+        };
+        let icon = if self.base.busy {
+            busy_icon(color)
+        } else {
+            Icon::new(self.icon).size(IconSize::Small).color(color)
         };
         self.base.child(icon)
     }

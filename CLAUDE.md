@@ -1912,7 +1912,16 @@ margins and 18 px page titles at the default 1000×680 window. `ui::Page`
 owns the margins (`Page::MARGIN` left, right and top, `Page::BOTTOM` below)
 and every page uses it, so they are uniform; the column is left-aligned and
 at most `Page::MAX_WIDTH` (960 px) wide, laid out as a `flex_1` child of a
-flex row so its width is definite. Containers that stack rows (`List`,
+flex row so its width is definite. What runs the full width outside a
+`Page` lines up with it too: `TabBar` pads by `Page::MARGIN` less
+`Tab::PADDING`, so tab labels start on the margin; `StatusStrip` sits on the
+margin with 12 px above and 8 px below; the output toolbar, its rows, crash
+blocks and the problems list use `Page::MARGIN`. A text input is the large
+button's height (`ButtonSize::Large.height()`, 28 px), and a button beside
+one is `ButtonSize::Large`. A disabled button takes the quiet element
+background, the plain border and disabled text, never an opacity (gpui
+fades the border and the fill separately, and their overlap shows as a dark
+ring). Containers that stack rows (`List`,
 `SettingGroup`) are `v_flex()`, as Zed's `List` is. Rows that
 end in an action give it `ListItem::end_width(px(ListItem::ACTION_COLUMN))`
 so the actions of every list on a page share one column. The window

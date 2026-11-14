@@ -8,8 +8,8 @@ use espx_core::scaffold;
 use espx_core::Error;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Button, ButtonStyle, Callout, FormField, Icon, IconName, IconSize, InputEvent, InputField,
-    KeyHint, Label, LabelSize, Modal, ModalSize, Select, SwitchField, TextInput,
+    Button, ButtonSize, ButtonStyle, Callout, FormField, Icon, IconName, IconSize, InputEvent,
+    InputField, KeyHint, Label, LabelSize, Modal, ModalSize, Select, SwitchField, TextInput,
 };
 use gpui::{
     actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -506,6 +506,7 @@ impl Render for NewProjectDialog {
                         )
                         .child(
                             Button::new("new-project-choose", "Choose…")
+                                .size(ButtonSize::Large)
                                 .disabled(busy)
                                 .on_click(cx.listener(|dialog, _: &ClickEvent, _, cx| {
                                     dialog.choose_location(cx);

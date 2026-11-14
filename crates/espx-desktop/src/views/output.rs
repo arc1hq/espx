@@ -6,8 +6,8 @@ use espx_desktop::settings::{OutputClock, SettingsStore};
 use espx_desktop::theme::MONO_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, SegmentedControl,
-    Tag,
+    rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, Page,
+    SegmentedControl, Tag,
 };
 use gpui::{
     list, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement, Subscription,
@@ -119,7 +119,7 @@ fn marker(
     detail: Option<String>,
 ) -> AnyElement {
     h_flex()
-        .px(Spacing::Large.px())
+        .px(Page::MARGIN.px())
         .py(Spacing::XXSmall.px())
         .my(Spacing::XXSmall.px())
         .gap(Spacing::Large.px())
@@ -144,7 +144,9 @@ fn marker(
 }
 
 fn frame_line(frame: &Frame) -> String {
-    let function = frame.function.as_deref().unwrap_or("??");
+    let Some(function) = frame.function.as_deref() else {
+        return format!("0x{:08x}", frame.address);
+    };
     match (&frame.file, frame.line) {
         (Some(file), Some(line)) => format!("at {function}  {file}:{line}"),
         (Some(file), None) => format!("at {function}  {file}"),
@@ -152,45 +154,61 @@ fn frame_line(frame: &Frame) -> String {
     }
 }
 
+const ADDRESSES_ONLY: &str = "Only addresses: the monitor does not know which firmware is on the board. Run the board's project here to see function names and lines.";
+
 fn crash(label: &'static str, message: String, frames: &[Frame], cx: &App) -> AnyElement {
     let status = cx.theme().status();
     let place = frames
         .iter()
         .find_map(|frame| Some(format!("{}:{}", frame.file.as_deref()?, frame.line?)));
-    v_flex()
-        .mx(Spacing::Large.px())
+    let unresolved = !frames.is_empty() && frames.iter().all(|frame| frame.function.is_none());
+    h_flex()
+        .mx(Page::MARGIN.px())
         .my(Spacing::XSmall.px())
+        .px(Spacing::Medium.px())
+        .py(Spacing::Medium.px())
+        .gap(px(10.))
+        .items_start()
         .rounded(px(6.))
         .border_1()
         .border_color(status.error.opacity(0.25))
         .bg(status.error_background)
         .child(
-            h_flex()
-                .gap(px(10.))
-                .px(Spacing::Medium.px())
-                .py(Spacing::Small.px())
-                .child(Tag::new(label, Severity::Error).strong())
-                .child(Label::new(message).grow())
-                .when_some(place, |header, place| {
-                    header.child(
-                        Label::new(place)
-                            .mono()
-                            .size(LabelSize::XSmall)
-                            .color(Color::Error),
-                    )
-                }),
+            div()
+                .flex_none()
+                .pt(px(1.))
+                .child(Tag::new(label, Severity::Error).strong()),
         )
-        .when(!frames.is_empty(), |block| {
-            block.child(
-                v_flex()
-                    .px(Spacing::Medium.px())
-                    .pb(Spacing::Medium.px())
-                    .children(frames.iter().take(12).map(|frame| {
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(Spacing::Small.px())
+                .child(Label::new(message))
+                .when(!frames.is_empty(), |column| {
+                    column.child(v_flex().children(frames.iter().take(12).map(|frame| {
                         Label::new(frame_line(frame))
                             .mono()
                             .size(LabelSize::XSmall)
                             .color(Color::Muted)
-                    })),
+                    })))
+                })
+                .when(unresolved, |column| {
+                    column.child(
+                        Label::new(ADDRESSES_ONLY)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                }),
+        )
+        .when_some(place, |block, place| {
+            block.child(
+                div().flex_none().child(
+                    Label::new(place)
+                        .mono()
+                        .size(LabelSize::XSmall)
+                        .color(Color::Error),
+                ),
             )
         })
         .into_any_element()
@@ -206,7 +224,7 @@ fn line(
     let (label, color) = level_label(line_level(text, level));
     h_flex()
         .items_start()
-        .px(Spacing::Large.px())
+        .px(Page::MARGIN.px())
         .gap(px(12.))
         .font_family(MONO_FONT)
         .text_size(rems_from_px(12.))
@@ -339,7 +357,7 @@ pub fn problem(index: usize, problem: &Problem) -> AnyElement {
         .id(("problem", index))
         .items_start()
         .gap(Spacing::Large.px())
-        .px(Spacing::Large.px())
+        .px(Page::MARGIN.px())
         .py(Spacing::Medium.px())
         .child(div().pt(px(1.)).child(tag))
         .child(
@@ -536,7 +554,7 @@ impl OutputView {
         h_flex()
             .flex_none()
             .gap(px(8.))
-            .px(Spacing::Large.px())
+            .px(Page::MARGIN.px())
             .py(Spacing::XSmall.px())
             .border_b_1()
             .border_color(cx.theme().colors().border)

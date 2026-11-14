@@ -809,7 +809,7 @@ impl RenderOnce for InputField {
             (false, false) => colors.border_strong,
         };
         h_flex()
-            .h(px(30.))
+            .h(super::button::ButtonSize::Large.height())
             .gap(Spacing::Medium.px())
             .px(Spacing::Medium.px())
             .rounded(px(6.))
