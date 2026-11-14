@@ -495,6 +495,14 @@ impl OutputView {
         cx.notify();
     }
 
+    pub fn follow_to_end(&mut self, cx: &mut Context<OutputView>) {
+        self.sync(cx);
+        self.follow = true;
+        self.highlight = None;
+        self.scroll_to_end();
+        cx.notify();
+    }
+
     fn cached(view: Entity<OutputView>) -> AnyElement {
         view.cached(StyleRefinement::default().flex_1().min_h_0().w_full())
             .into_any_element()

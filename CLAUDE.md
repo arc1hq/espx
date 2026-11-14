@@ -272,8 +272,11 @@ crates/espx-desktop/
                    flex_none action column; first drops its top margin), Card (fills its container: a grid cell or a sized wrapper), Banner (optionally a title and an
                    element below the message), Callout (a bordered note
                    with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
-                   StatusStrip, Timeline and Mark (marks along a track at a fraction, each
-                   with a tone, a Tooltip and a click, and an optional playhead)
+                   StatusStrip, Timeline and Mark (the scrubber: a track that seeks on a
+                   click or a drag, released, with a hairline and the time under the pointer,
+                   a handle at the position, the position and the duration under it, and marks
+                   with a tone, a Tooltip and a click; its drag state is a keyed `Scrub`),
+                   clock_of, part_of (a fraction of a length, without a float cast)
       overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
                    actions; centred on a scrim that dismisses on outside click, or in place for the
                    gallery), Popover (title, rows, footer), Tooltip (Tooltip::text, the view
@@ -335,7 +338,9 @@ crates/espx-desktop/
     replay.rs      Replay: one opened recording in its own unbounded Console (ReplayId,
                    Playback: Loading, Shown, Playing, Paused, Finished, Failed; SPEEDS): read
                    with recording::open on the background executor and shown whole, then
-                   play, pause, resume, set_speed, seek and show_all, a worker thread pacing
+                   play (from the cursor when one is set), pause, resume, set_speed, seek (a
+                   moment), scrub (a fraction of the length), playhead, cursor and show_all,
+                   a worker thread pacing
                    the events with monitor::play_at; position, elapsed and fraction for the
                    strip and the timeline, sequence_of an event's console entry; title and
                    started_of
@@ -397,7 +402,7 @@ crates/espx-desktop/
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
                    stream as a virtualized gpui list over the filtered rows; reuse keeps one
                    per console and returns it as a cached view; reveal scrolls to an entry
-                   and highlights it; the Recorder and its Record
+                   and highlights it, follow_to_end; the Recorder and its Record
                    button or RecordingBadge), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
@@ -1851,10 +1856,21 @@ and Delete are offered only for recordings under ~/.espx/sessions, so a
 file opened from elsewhere gets no `.toml` beside it. Under it the board,
 project, time, `facts` and size, and the problem tags. "Jump to" has a
 button per kind of moment (panics, exceptions, boots, unplugs, with their
-counts) that reveals the next one, wrapping around, and the `ui::Timeline`
+counts) that reveals the next one, wrapping around. Under them the
+`ui::Timeline` is the scrubber, shown for every loaded recording: the track
 draws every moment (up to 400) at its time, red for a crash, amber for an
-alarming boot, with a tooltip and a click; the playhead shows while playing
-or paused. A jump `seek`s: during playback a moment not yet played is
+alarming boot, each with a tooltip and a click; hovering shows a hairline
+and the time under the pointer, and pressing or dragging anywhere on the
+track moves the handle and seeks when the button is released
+(`Replay::scrub`), the drag followed outside the track through gpui's
+`on_drag_move`. Seeking while playing or paused goes to that time in either
+direction (backwards clears the console and delivers everything before
+it) and keeps playing or stays paused, with the output following again;
+while everything is shown it sets the replay's cursor, reveals the entry
+at that time, and Play becomes "Play from 01:12", delivering what comes
+before at once and pacing from there. The handle is the playback position,
+else the cursor, else the end; Show all from a pause keeps the position as
+the cursor. A jump `seek`s: during playback a moment not yet played is
 delivered at once with everything before it, and `OutputView::reveal`
 scrolls to its entry (`Replay::sequence_of`, the console sequence of an
 event index), highlights it and turns Follow off. Close (`CloseRecording`)

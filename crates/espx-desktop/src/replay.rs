@@ -52,6 +52,7 @@ pub struct Replay {
     pub state: Playback,
     pub speed: u32,
     pub position: usize,
+    pub cursor: Option<usize>,
     pub opened: Option<Arc<Opened>>,
     pub console: Entity<Console>,
     play_on_load: bool,
@@ -92,6 +93,7 @@ impl Replay {
             state: Playback::Loading,
             speed: 1,
             position: 0,
+            cursor: None,
             opened: None,
             console: cx.new(|_| Console::unbounded()),
             play_on_load: false,
@@ -176,6 +178,80 @@ impl Replay {
         (self.elapsed() as f32 / total as f32).clamp(0., 1.)
     }
 
+    fn fraction_of(&self, index: usize) -> f32 {
+        let Some(opened) = self.opened.as_ref() else {
+            return 0.;
+        };
+        let total = opened.summary.duration_ms();
+        let start = opened.summary.started.unwrap_or_default();
+        match opened.events.get(index) {
+            Some(stamped) if total > 0 => {
+                (stamped.ts.saturating_sub(start) as f32 / total as f32).clamp(0., 1.)
+            }
+            Some(_) => 0.,
+            None => 1.,
+        }
+    }
+
+    fn index_at(&self, fraction: f32) -> usize {
+        let Some(opened) = self.opened.as_ref() else {
+            return 0;
+        };
+        let start = opened.summary.started.unwrap_or_default();
+        let target = start + espx_desktop::ui::part_of(opened.summary.duration_ms(), fraction);
+        opened.events.partition_point(|stamped| stamped.ts < target)
+    }
+
+    pub fn cursor_ms(&self) -> u64 {
+        let Some(opened) = self.opened.as_ref() else {
+            return 0;
+        };
+        let start = opened.summary.started.unwrap_or_default();
+        self.cursor
+            .and_then(|at| opened.events.get(at))
+            .map_or(0, |stamped| stamped.ts.saturating_sub(start))
+    }
+
+    pub fn playhead(&self) -> Option<f32> {
+        match self.state {
+            Playback::Playing | Playback::Paused => Some(self.fraction()),
+            Playback::Shown => Some(self.cursor.map_or(1., |at| self.fraction_of(at))),
+            Playback::Finished => Some(1.),
+            Playback::Loading | Playback::Failed(_) => None,
+        }
+    }
+
+    pub fn scrub(&mut self, fraction: f32, cx: &mut Context<Replay>) -> Option<u64> {
+        let opened = self.opened.clone()?;
+        let index = self.index_at(fraction).min(opened.events.len());
+        match self.state {
+            Playback::Playing | Playback::Paused => {
+                let playing = self.state == Playback::Playing;
+                self.cancel.store(true, Ordering::SeqCst);
+                self.pump = None;
+                if index < self.position {
+                    self.restart(cx);
+                    self.deliver(&opened.events[..index], 0, cx);
+                } else {
+                    let from = self.position;
+                    self.deliver(&opened.events[from..index], from, cx);
+                }
+                if playing {
+                    self.spawn(index, cx);
+                }
+                cx.notify();
+                None
+            }
+            Playback::Shown | Playback::Finished => {
+                self.cursor = (index < opened.events.len()).then_some(index);
+                self.state = Playback::Shown;
+                cx.notify();
+                self.sequence_of(index.min(opened.events.len().saturating_sub(1)))
+            }
+            Playback::Loading | Playback::Failed(_) => None,
+        }
+    }
+
     fn restart(&mut self, cx: &mut Context<Replay>) {
         self.cancel.store(true, Ordering::SeqCst);
         self.pump = None;
@@ -194,6 +270,7 @@ impl Replay {
             self.restart(cx);
             self.deliver(&opened.events, 0, cx);
         } else {
+            self.cursor = Some(self.position).filter(|at| *at < opened.events.len());
             self.cancel.store(true, Ordering::SeqCst);
             self.pump = None;
             let from = self.position;
@@ -211,8 +288,22 @@ impl Replay {
     }
 
     pub fn play(&mut self, cx: &mut Context<Replay>) {
+        let from = match self.state {
+            Playback::Shown => self.cursor.take(),
+            Playback::Loading
+            | Playback::Playing
+            | Playback::Paused
+            | Playback::Finished
+            | Playback::Failed(_) => None,
+        };
+        self.cursor = None;
         self.restart(cx);
-        self.spawn(0, cx);
+        if let (Some(from), Some(opened)) = (from, self.opened.clone()) {
+            self.deliver(&opened.events[..from.min(opened.events.len())], 0, cx);
+            self.spawn(self.position, cx);
+        } else {
+            self.spawn(0, cx);
+        }
     }
 
     pub fn pause(&mut self, cx: &mut Context<Replay>) {
@@ -256,6 +347,10 @@ impl Replay {
             if playing {
                 self.spawn(self.position, cx);
             }
+            cx.notify();
+        } else if matches!(self.state, Playback::Shown | Playback::Finished) {
+            self.cursor = Some(index);
+            self.state = Playback::Shown;
             cx.notify();
         }
         self.sequence_of(index)

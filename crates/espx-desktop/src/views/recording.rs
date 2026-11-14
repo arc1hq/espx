@@ -7,9 +7,9 @@ use crate::store::Store;
 use espx_core::recording::{MomentKind, Summary};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Button, ButtonSize, ButtonStyle, Headline, Icon, IconName, IconSize, Indicator, InputEvent,
-    InputField, Label, LabelSize, Mark, Page as PageLayout, SegmentedControl, StatusStrip,
-    TextInput, Timeline,
+    clock_of, Button, ButtonSize, ButtonStyle, Headline, Icon, IconName, IconSize, Indicator,
+    InputEvent, InputField, Label, LabelSize, Mark, Page as PageLayout, SegmentedControl,
+    StatusStrip, TextInput, Timeline,
 };
 use gpui::{
     actions, AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Render,
@@ -217,6 +217,20 @@ impl RecordingView {
         cx.notify();
     }
 
+    fn scrub(&mut self, at: f32, cx: &mut Context<RecordingView>) {
+        let Some(replay) = self.replay(cx) else {
+            return;
+        };
+        let sequence = replay.update(cx, |replay, cx| replay.scrub(at, cx));
+        if let Some(output) = self.output.as_ref() {
+            output.update(cx, |output, cx| match sequence {
+                Some(sequence) => output.reveal(sequence, cx),
+                None => output.follow_to_end(cx),
+            });
+        }
+        cx.notify();
+    }
+
     fn jump(&mut self, jump: Jump, cx: &mut Context<RecordingView>) {
         let Some(replay) = self.replay(cx) else {
             return;
@@ -395,14 +409,7 @@ impl RecordingView {
             .into_any_element()
     }
 
-    fn moments(
-        replay: &Replay,
-        summary: &Summary,
-        cx: &Context<RecordingView>,
-    ) -> Option<AnyElement> {
-        if summary.moments.is_empty() {
-            return None;
-        }
+    fn moments(replay: &Replay, summary: &Summary, cx: &Context<RecordingView>) -> AnyElement {
         let started = summary.started.unwrap_or_default();
         let total = summary.duration_ms().max(1);
         let marks = summary
@@ -422,10 +429,7 @@ impl RecordingView {
                 .tone(moment_tone(&moment.kind))
             })
             .collect::<Vec<_>>();
-        let playhead = match replay.state {
-            Playback::Playing | Playback::Paused => Some(replay.fraction()),
-            Playback::Loading | Playback::Shown | Playback::Finished | Playback::Failed(_) => None,
-        };
+        let playhead = replay.playhead();
         let view = cx.entity().downgrade();
         let jumps = Jump::ALL.into_iter().filter_map(|jump| {
             let count = summary.count(|kind| jump.matches(kind));
@@ -442,19 +446,24 @@ impl RecordingView {
             })
         });
         let jumps: Vec<Button> = jumps.collect();
+        let scrubbed = view.clone();
         let timeline = Timeline::new("recording-timeline")
             .marks(marks)
             .playhead(playhead)
+            .duration(summary.duration_ms())
             .on_mark(move |index, _, cx| {
                 view.update(cx, |view, cx| view.jump_to(index, cx)).ok();
+            })
+            .on_seek(move |at, _, cx| {
+                scrubbed.update(cx, |view, cx| view.scrub(at, cx)).ok();
             });
-        Some(
-            v_flex()
-                .flex_none()
-                .px(PageLayout::MARGIN.px())
-                .pb(Spacing::Small.px())
-                .gap(Spacing::XSmall.px())
-                .child(
+        v_flex()
+            .flex_none()
+            .px(PageLayout::MARGIN.px())
+            .pb(Spacing::Small.px())
+            .gap(Spacing::XSmall.px())
+            .when(!jumps.is_empty(), |column| {
+                column.child(
                     h_flex()
                         .gap(Spacing::XSmall.px())
                         .child(
@@ -464,9 +473,9 @@ impl RecordingView {
                         )
                         .children(jumps),
                 )
-                .child(timeline)
-                .into_any_element(),
-        )
+            })
+            .child(timeline)
+            .into_any_element()
     }
 
     fn speed(replay: &Replay, handle: &Entity<Replay>) -> SegmentedControl {
@@ -521,9 +530,17 @@ impl RecordingView {
             Playback::Shown => StatusStrip::new("Showing everything")
                 .leading(Indicator::idle())
                 .end_slot(controls(
-                    button("recording-play", "Play", IconName::Play)
-                        .style(ButtonStyle::Filled)
-                        .on_click(act(Replay::play)),
+                    Button::new(
+                        "recording-play",
+                        replay.cursor.map_or_else(
+                            || "Play".to_string(),
+                            |_| format!("Play from {}", clock_of(replay.cursor_ms())),
+                        ),
+                    )
+                    .size(ButtonSize::Compact)
+                    .icon(IconName::Play)
+                    .style(ButtonStyle::Filled)
+                    .on_click(act(Replay::play)),
                     None,
                 )),
             Playback::Playing => StatusStrip::new(format!("Playing at {}×", replay.speed))
@@ -600,7 +617,7 @@ impl Render for RecordingView {
         let moments = replay
             .opened
             .as_ref()
-            .and_then(|opened| RecordingView::moments(replay, &opened.summary, cx));
+            .map(|opened| RecordingView::moments(replay, &opened.summary, cx));
         root.child(self.header(replay, cx))
             .children(moments)
             .child(RecordingView::status(replay, &handle))

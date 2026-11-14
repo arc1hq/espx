@@ -1253,7 +1253,7 @@ fn indicator_samples() -> Vec<AnyElement> {
             .description("RecordingBadge: what is being recorded, with its time and size, and a stop button that can be busy.")
             .into_any_element(),
         Section::new("Timeline")
-            .description("Timeline: marks along a recording, each with a tooltip and a click, and a playhead.")
+            .description("Timeline: a scrubber. Click or drag the track to seek (the time under the pointer shows while hovering), the handle is the position, and the marks have tooltips and clicks.")
             .into_any_element(),
         Timeline::new("timeline-sample")
             .marks([
@@ -1263,7 +1263,9 @@ fn indicator_samples() -> Vec<AnyElement> {
                 Mark::new(0.8, "01:47 · Unplugged"),
             ])
             .playhead(Some(0.55))
+            .duration(134_000)
             .on_mark(|_, _, _| {})
+            .on_seek(|_, _, _| {})
             .into_any_element(),
         row()
             .child(RecordingBadge::new("badge-plain", "REC 00:12"))

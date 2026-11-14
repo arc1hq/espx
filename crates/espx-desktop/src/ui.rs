@@ -24,8 +24,8 @@ pub use label::{
     Headline, HeadlineSize, HighlightedLabel, KeyHint, Label, LabelSize, RecordingBadge, Tag,
 };
 pub use layout::{
-    Banner, Callout, Card, EmptyState, Mark, Page, ProgressBar, Section, StatusStrip, Tab, TabBar,
-    Timeline,
+    clock_of, part_of, Banner, Callout, Card, EmptyState, Mark, Page, ProgressBar, Section,
+    StatusStrip, Tab, TabBar, Timeline,
 };
 pub use list::{Details, Disclosure, List, ListItem, SettingGroup, SettingRow};
 pub use menu::{bind_keys as bind_menu_keys, ContextMenu, DropdownMenu, MenuEntry, SplitButton};
