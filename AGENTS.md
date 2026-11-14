@@ -39,6 +39,10 @@ of it. The rules below are the ones no tool can check, so they are on you.
   `subschema_for` line in `schema::document`.
 - Capture a tool's real output into `tests/fixtures/` before writing a parser
   for it, and test the parser against that fixture.
+- Text the desktop app shows is written for the person at the window: no CLI
+  commands, no backticks, no "ask a person". The core's error messages are
+  worded for the CLI and for agents; when the app shows one, it says it in
+  its own words, keyed on the error code or `NeedsHuman.action`.
 
 ## Code
 
