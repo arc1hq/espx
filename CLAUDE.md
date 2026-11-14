@@ -399,6 +399,9 @@ tests/
                    recording-c6-{swreset,watchdog,panicreset,exception}.jsonl are the
                    boot-reason and exception captures, the last two with their ELFs
                    (panicreset-c6.elf, exception-c6.elf), recorded from /private/tmp/espx-b/sig;
+                   recording-s3-{exception,panic}.jsonl are the same planted exception and
+                   panic on an ESP32-S3 (Xtensa), with exception-s3.elf and panic-s3.elf,
+                   recorded from /private/tmp/espx-s3/sig;
                    cargo-build-c6-{error,ok}.jsonl are trimmed cargo JSON message streams;
                    flash-busy-c6.txt is espflash on a port another program held;
                    connect-nosync-debug.txt is espflash with the connection log on a port
@@ -870,12 +873,16 @@ into one `Frame` per inlined function, falling back to the symbol table
 with unresolved frames. esp-backtrace 0.19 has no exception handler of its
 own: esp-hal's `ExceptionHandler` panics with `Exception '<kind>'
 mepc=0x.., mtval=0x..` (RISC-V) or `Exception occurred on <cpu> '<cause>'`
-plus a context dump with `PC=`/`EXCVADDR=` (Xtensa). `backtrace::exception`
+plus the context as Rust's `Debug` prints it, `Context { PC: 1107385268, ..,
+EXCVADDR: 4, .. }`, in decimal (Xtensa; `backtrace::register` also reads the
+`NAME=0x..` form). `backtrace::exception`
 recognises that message and the decoder emits `Exception { kind, address,
 frames }` in place of `Panic`: `address` is `mtval` for access faults and
-misaligned accesses (for other kinds `mtval` is not an address, so it is
-`None`) or `EXCVADDR`, and the first frame is the faulting `mepc`/`PC`
-followed by the backtrace. Each line is also offered to `boot::parse`: a
+misaligned accesses, or `EXCVADDR` for the load, store, fetch, TLB and PIF
+causes (for other kinds neither is an address, so it is `None`), and the
+first frame is the faulting `mepc`/`PC` followed by the backtrace. On Xtensa
+that backtrace starts in the handler (`panic_fmt`, `__user_exception`,
+`.HandleException`) before it reaches the faulting function again. Each line is also offered to `boot::parse`: a
 `rst:0x<code> (…)` line becomes `Boot { reason, code, raw }` just before the
 `Line` itself, like `Panic`, so a watch that stops on the `rst:` line has
 already delivered the `Boot`. The codes mean different things on the original ESP32 (`ets
@@ -2067,6 +2074,13 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   CP210x, CH34x, FTDI and PL2303 bridges. The VID is all that pair can tell you:
   every ESP32 with native USB reports `303A:1001`, so it identifies the
   interface, never the dev board.
+- On macOS a WCH bridge (CH343, CH9102; VID `1A86`) without WCH's own
+  driver runs on Apple's CDC driver (the port is `cu.usbmodem…`, not
+  `cu.wchusbserial…`), which corrupts large writes: sync and register reads
+  work, the monitor reads fine, but every stub upload (`MemData`) and every
+  flash block (`FlashData`) fails, `Other (0x1)` in espflash 4.5 and
+  `Received message has invalid CRC` in 4.7, at any baud and with
+  `--no-stub` too. Install WCH's driver, or use the board's native USB port.
 - espflash errors are miette-formatted: `Error: espflash::no_serial` then a
   `×` line with the readable message. `espflash::parse_error` prefers the `×`
   line.

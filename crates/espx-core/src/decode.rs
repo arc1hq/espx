@@ -458,6 +458,7 @@ mod signal_fixture_tests {
     use crate::event::unhex;
 
     const ROOT: &str = "/private/tmp/espx-b/sig";
+    const S3_ROOT: &str = "/private/tmp/espx-s3/sig";
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -466,9 +467,13 @@ mod signal_fixture_tests {
     }
 
     fn decode(recording: &str, elf: Option<&str>) -> Vec<Event> {
+        decode_in(ROOT, recording, elf)
+    }
+
+    fn decode_in(root: &str, recording: &str, elf: Option<&str>) -> Vec<Event> {
         let elf = elf.map(fixture);
         let mut out = Vec::new();
-        let mut decoder = Decoder::new(elf.as_deref(), false, Some(Path::new(ROOT)), &mut out);
+        let mut decoder = Decoder::new(elf.as_deref(), false, Some(Path::new(root)), &mut out);
         for stamped in crate::monitor::read_recording(&fixture(recording)).unwrap() {
             if let Event::Bytes { hex } = &stamped.event {
                 decoder.feed(&unhex(hex).unwrap(), &mut out);
@@ -606,5 +611,94 @@ mod signal_fixture_tests {
         };
         assert_eq!(frames[0].address, 0x4201_015c);
         assert_eq!(frames[0].function, None);
+    }
+
+    #[test]
+    fn an_s3_load_from_an_invalid_address_is_load_prohibited_at_the_load() {
+        let events = decode_in(
+            S3_ROOT,
+            "recording-s3-exception.jsonl",
+            Some("exception-s3.elf"),
+        );
+        assert_eq!(boots(&events), [(BootReason::Usb, Some(0x15))]);
+        assert!(!events.iter().any(|e| matches!(e, Event::Panic { .. })));
+        let Some(Event::Exception {
+            kind,
+            address,
+            frames,
+        }) = events.iter().find(|e| matches!(e, Event::Exception { .. }))
+        else {
+            panic!("no exception in {events:?}");
+        };
+        assert_eq!(kind, "LoadProhibited");
+        assert_eq!(*address, Some(4));
+        assert_eq!(frames[0].address, 0x4201_5bb4);
+        let load = frames
+            .iter()
+            .find(|f| f.function.as_deref() == Some("sig::load"))
+            .unwrap();
+        assert_eq!(load.address, 0x4201_5bb4);
+        assert_eq!(load.file.as_deref(), Some("src/bin/main.rs"));
+        assert_eq!(load.line, Some(27));
+
+        let raw = decode_in(S3_ROOT, "recording-s3-exception.jsonl", None);
+        let Some(Event::Exception { frames, .. }) =
+            raw.iter().find(|e| matches!(e, Event::Exception { .. }))
+        else {
+            panic!("no unresolved exception in {raw:?}");
+        };
+        assert_eq!(frames[0].address, 0x4201_5bb4);
+        assert_eq!(frames[0].function, None);
+    }
+
+    #[test]
+    fn an_s3_panic_resolves_to_the_planted_line() {
+        let events = decode_in(S3_ROOT, "recording-s3-panic.jsonl", Some("panic-s3.elf"));
+        assert_eq!(boots(&events), [(BootReason::Usb, Some(0x15))]);
+        let Some(Event::Panic { message, frames }) =
+            events.iter().find(|e| matches!(e, Event::Panic { .. }))
+        else {
+            panic!("no panic in {events:?}");
+        };
+        assert_eq!(
+            message,
+            "panicked at src/bin/main.rs:20:9:\nplanted panic at depth 3"
+        );
+        let explode = frames
+            .iter()
+            .find(|f| f.function.as_deref() == Some("sig::explode"))
+            .unwrap();
+        assert_eq!(explode.file.as_deref(), Some("src/bin/main.rs"));
+        assert_eq!(explode.line, Some(20));
+        assert!(frames
+            .iter()
+            .any(|f| f.function.as_deref() == Some("main") && f.line == Some(30)));
+    }
+
+    #[test]
+    fn the_s3_recordings_decode_back_to_what_was_recorded() {
+        for (recording, elf) in [
+            ("recording-s3-exception.jsonl", "exception-s3.elf"),
+            ("recording-s3-panic.jsonl", "panic-s3.elf"),
+        ] {
+            let recorded: Vec<Event> = crate::monitor::read_recording(&fixture(recording))
+                .unwrap()
+                .into_iter()
+                .map(|stamped| stamped.event)
+                .filter(|event| !matches!(event, Event::Bytes { .. }))
+                .collect();
+            let decoded = decode_in(S3_ROOT, recording, Some(elf));
+            for event in decoded.iter().filter(|e| {
+                matches!(
+                    e,
+                    Event::Exception { .. } | Event::Panic { .. } | Event::Boot { .. }
+                )
+            }) {
+                assert!(
+                    recorded.contains(event),
+                    "{recording}: {event:?} was not recorded"
+                );
+            }
+        }
     }
 }

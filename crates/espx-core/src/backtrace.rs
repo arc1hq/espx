@@ -74,34 +74,49 @@ pub fn exception(message: &str) -> Option<Exception> {
         let lower = kind.to_ascii_lowercase();
         let faulted = lower.contains("fault") || lower.contains("misaligned");
         return Some(Exception {
-            address: hex_after(line, "mtval=").filter(|_| faulted),
-            pc: hex_after(line, "mepc="),
+            address: register(line, "mtval").filter(|_| faulted),
+            pc: register(line, "mepc"),
             kind,
         });
     }
     let line = message
         .lines()
         .find(|line| line.trim_start().starts_with("Exception occurred on "))?;
+    let kind = quoted(line)?;
+    let lower = kind.to_ascii_lowercase();
+    let faulted = XTENSA_ADDRESSED.iter().any(|cause| lower.contains(cause));
     Some(Exception {
-        kind: quoted(line)?,
-        address: hex_after(message, "EXCVADDR="),
-        pc: hex_after(message, "PC="),
+        address: register(message, "EXCVADDR").filter(|_| faulted),
+        pc: register(message, "PC"),
+        kind,
     })
 }
 
-fn hex_after(text: &str, key: &str) -> Option<u64> {
+const XTENSA_ADDRESSED: [&str; 5] = ["load", "store", "fetch", "tlb", "pif"];
+
+fn register(text: &str, name: &str) -> Option<u64> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut rest = text;
-    while let Some(at) = rest.find(key) {
+    while let Some(at) = rest.find(name) {
         let before = rest[..at].chars().last();
-        rest = &rest[at + key.len()..];
-        if before.is_some_and(|c| c.is_ascii_alphanumeric()) {
+        rest = &rest[at + name.len()..];
+        if before.is_some_and(word) {
             continue;
         }
-        let hex = rest.strip_prefix("0x")?;
-        let end = hex
-            .find(|c: char| !c.is_ascii_hexdigit())
-            .unwrap_or(hex.len());
-        return u64::from_str_radix(&hex[..end], 16).ok();
+        let Some(value) = rest
+            .strip_prefix('=')
+            .or_else(|| rest.strip_prefix(':').map(str::trim_start))
+        else {
+            continue;
+        };
+        let (digits, radix) = match value.strip_prefix("0x") {
+            Some(hex) => (hex, 16),
+            None => (value, 10),
+        };
+        let end = digits
+            .find(|c: char| !c.is_digit(radix))
+            .unwrap_or(digits.len());
+        return u64::from_str_radix(&digits[..end], radix).ok();
     }
     None
 }
@@ -300,17 +315,21 @@ mod tests {
         );
         let illegal = "Exception 'Illegal instruction' mepc=0x42000a5c, mtval=0x00000000";
         assert_eq!(exception(illegal).unwrap().address, None);
-        let xtensa = "panicked at src/exception_handler/mod.rs:10:5:\n\nException occurred on ProCpu 'LoadProhibited'\nContext\nPC=0x400d1234       PS=0x00060530\nEXCCAUSE=0x0000001c EXCVADDR=0x00000000";
+        let xtensa = "panicked at esp-hal-1.1.2/src/exception_handler/mod.rs:10:5:\n\n\nException occurred on ProCpu 'LoadProhibited'\nContext { PC: 1107385268, PS: 396848, A0: 2181111771, SAR: 4, EXCCAUSE: 28, EXCVADDR: 4, LBEG: 1077730126, F64R_LO_CPENABLE: 1107384448 }";
         assert_eq!(
             exception(xtensa),
             Some(Exception {
                 kind: "LoadProhibited".to_string(),
-                address: Some(0),
-                pc: Some(0x400d_1234),
+                address: Some(4),
+                pc: Some(0x4201_5bb4),
             })
         );
+        let illegal = "Exception occurred on ProCpu 'IllegalInstruction'\nContext { PC: 1107385268, EXCVADDR: 4 }";
+        assert_eq!(exception(illegal).unwrap().address, None);
         assert_eq!(exception("panicked at src/bin/main.rs:3:5:\nboom"), None);
-        assert_eq!(hex_after("EPC=0x1 PC=0x2", "PC="), Some(2));
+        assert_eq!(register("EPC=0x1 PC=0x2", "PC"), Some(2));
+        assert_eq!(register("EPC1: 7, PC: 9", "PC"), Some(9));
+        assert_eq!(register("PCX: 1, PC: 0x10", "PC"), Some(16));
     }
 
     #[test]
