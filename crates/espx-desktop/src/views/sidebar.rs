@@ -9,17 +9,31 @@ use espx_desktop::ui::{
 use gpui::{Entity, MouseButton, MouseUpEvent, Pixels, WindowControlArea};
 
 const RECENT_ACTIVITY_MS: u64 = 60_000;
+const TRAFFIC_LIGHTS: Pixels = px(80.);
+const SIDEBAR_INSET: Pixels = px(8.);
 
 #[derive(IntoElement)]
 pub struct Sidebar {
     store: Entity<Store>,
     page: Page,
     width: Pixels,
+    travel: Option<AnyElement>,
 }
 
 impl Sidebar {
     pub fn new(store: Entity<Store>, page: Page, width: Pixels) -> Sidebar {
-        Sidebar { store, page, width }
+        Sidebar {
+            store,
+            page,
+            width,
+            travel: None,
+        }
+    }
+
+    #[must_use]
+    pub fn travel(mut self, travel: Option<AnyElement>) -> Sidebar {
+        self.travel = travel;
+        self
     }
 }
 
@@ -119,15 +133,17 @@ fn agents_state(store: &Store, cx: &App) -> Vec<AnyElement> {
     }
 }
 
-fn titlebar_strip() -> Div {
-    div().h(px(42.)).flex_none().on_mouse_up(
-        MouseButton::Left,
-        |event: &MouseUpEvent, window, _| {
+fn titlebar_strip(travel: Option<AnyElement>) -> Div {
+    h_flex()
+        .h(px(42.))
+        .flex_none()
+        .pl(TRAFFIC_LIGHTS - SIDEBAR_INSET)
+        .children(travel)
+        .on_mouse_up(MouseButton::Left, |event: &MouseUpEvent, window, _| {
             if event.click_count == 2 {
                 window.titlebar_double_click();
             }
-        },
-    )
+        })
 }
 
 fn heading(text: &'static str) -> Div {
@@ -225,7 +241,8 @@ fn board_items(store: &Store, page: &Page) -> Vec<AnyElement> {
 }
 
 impl RenderOnce for Sidebar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let travel = self.travel.take();
         let store = self.store.read(cx);
         let page = &self.page;
         let projects = project_items(store, page, cx);
@@ -234,10 +251,10 @@ impl RenderOnce for Sidebar {
             .w(self.width)
             .flex_none()
             .pb(Spacing::Medium.px())
-            .pl(Spacing::Medium.px())
+            .pl(SIDEBAR_INSET)
             .pr(Spacing::Small.px())
             .window_control_area(WindowControlArea::Drag)
-            .child(titlebar_strip())
+            .child(titlebar_strip(travel))
             .child(
                 item("home", IconName::Home, "Home", *page == Page::Home, false)
                     .on_click(navigate(Page::Home)),

@@ -386,7 +386,8 @@ crates/espx-desktop/
                    Summary read on the background executor and cached by size (summary_of),
                    rename_recording, delete_recording, saved_recording, saved_board
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
-                   1px divider, no inset or shadow, crumb bar with back and forward, Stop, the
+                   1px divider, no inset or shadow, crumb bar with back and forward unless the
+                   sidebar is open on the left, Stop, the
                    Run split button with Run and record, Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
                    the overlay layers (the popover handed to the status bar and its backdrop,
                    erase and allow dialogs, the ToastManager in the bottom right corner, the
@@ -397,7 +398,9 @@ crates/espx-desktop/
     views/
       sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
                    recent activity) and Recordings (what is recording now), then projects and
-                   boards (REC on a board being recorded); its top strip zooms on a double click
+                   boards (REC on a board being recorded); its top strip holds back and forward
+                   right of the traffic lights when the workspace hands them in, and zooms
+                   on a double click
       new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board,
                    bound board and template choices, validation through scaffold::check_name and
                    check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
@@ -1492,12 +1495,14 @@ Projects are keyed by `ProjectId`, never by index.
 
 **Page history.** Every page change through `Workspace::navigate` pushes
 the page left onto `history::History`'s back stack and clears the forward
-stack; `GoBack` and `GoForward` (the crumb bar's chevrons, Cmd-[ and
+stack; `GoBack` and `GoForward` (the chevrons, Cmd-[ and
 Cmd-Left, Cmd-] and Cmd-Right, the Go menu, the palette) move between the
 stacks without recording a visit. A page that is gone (`Page::exists`: a
 closed project, an unplugged board) is skipped and dropped, and so is the
 page already shown; the chevrons are disabled when nothing is left to go
-to. The Cmd-arrow bindings are in the `Workspace` context, so a focused
+to. The chevrons sit right of the traffic lights: in the sidebar's top strip
+while the sidebar is open on the left, else at the start of the crumb bar,
+which keeps 80 px clear for the traffic lights then. The Cmd-arrow bindings are in the `Workspace` context, so a focused
 `TextInput`, whose context is deeper, keeps them for moving the caret.
 With a transparent titlebar macOS does not handle a double click on the
 window's top edge, so the crumb bar and the sidebar's top strip call

@@ -1018,6 +1018,7 @@ impl Workspace {
     fn sidebar(
         &self,
         position: SidebarPosition,
+        travel: Option<AnyElement>,
         window: &Window,
         cx: &mut Context<Workspace>,
     ) -> Div {
@@ -1062,11 +1063,14 @@ impl Workspace {
             .flex()
             .flex_none()
             .relative()
-            .child(sidebar::Sidebar::new(
-                self.store.clone(),
-                self.page.clone(),
-                settings::sidebar_pixels(width),
-            ))
+            .child(
+                sidebar::Sidebar::new(
+                    self.store.clone(),
+                    self.page.clone(),
+                    settings::sidebar_pixels(width),
+                )
+                .travel(travel),
+            )
             .child(deferred(handle))
     }
 
@@ -1396,7 +1400,8 @@ impl Render for Workspace {
         let (status_bar, backdrop) = self.status_bar(layout.status_bar, cx);
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
-        let travel = self.travel_buttons(cx);
+        let mut travel = Some(self.travel_buttons(cx));
+        let sidebar_travel = if sidebar_left { travel.take() } else { None };
         let needs = self.needs_layer(cx);
         let search = self.search_field(window);
         let root = div().track_focus(&self.focus).key_context("Workspace");
@@ -1415,7 +1420,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .when(sidebar_left, |row| {
-                        row.child(self.sidebar(SidebarPosition::Left, window, cx))
+                        row.child(self.sidebar(SidebarPosition::Left, sidebar_travel, window, cx))
                     })
                     .child(
                         v_flex()
@@ -1445,7 +1450,7 @@ impl Render for Workspace {
                                             }
                                         },
                                     )
-                                    .child(travel)
+                                    .children(travel)
                                     .child(
                                         h_flex()
                                             .flex_1()
@@ -1474,7 +1479,7 @@ impl Render for Workspace {
                             }),
                     )
                     .when(sidebar_right, |row| {
-                        row.child(self.sidebar(SidebarPosition::Right, window, cx))
+                        row.child(self.sidebar(SidebarPosition::Right, None, window, cx))
                     }),
             )
             .children(status_bar)
