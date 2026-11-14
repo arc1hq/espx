@@ -1,6 +1,6 @@
 use super::output::OutputView;
 use super::{dispatch, navigate, ConfirmErase, Page, ReadBoardInfo, ResetBoard};
-use crate::live::{ago, uptime, Board, Opened};
+use crate::live::{ago, Board, Now, Opened};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::store::{BoardTask, Store};
 use espx_core::boards;
@@ -426,8 +426,8 @@ impl BoardView {
                     .tone(Some(Severity::Success))
                     .leading(Indicator::dot(Color::Success))
                     .detail(format!(
-                        "{detail} · up {}",
-                        uptime(store.now.saturating_sub(*since))
+                        "{detail} · since {}",
+                        Now::system().time_of(*since)
                     ))
                     .end_slot(
                         h_flex()

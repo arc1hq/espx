@@ -337,13 +337,10 @@ fn work(store: &Store, detailed: bool, cx: &App) -> Option<(Page, Vec<AnyElement
                 parts.icon(IconName::Loader, Color::ChromeMuted),
                 "flashing".to_string(),
             ),
-            Phase::Running { since, .. } => {
-                let seconds = store.now.saturating_sub(*since) / 1000;
-                (
-                    parts.dot(Color::Success),
-                    format!("running {:02}:{:02}", seconds / 60, seconds % 60),
-                )
-            }
+            Phase::Running { since, .. } => (
+                parts.dot(Color::Success),
+                format!("running since {}", live::Now::system().time_of(*since)),
+            ),
             Phase::Cleaning => (
                 parts.icon(IconName::Loader, Color::ChromeMuted),
                 "cleaning".to_string(),

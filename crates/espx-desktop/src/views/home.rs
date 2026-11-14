@@ -145,7 +145,6 @@ fn guide(store: &Store, handle: &Entity<Store>) -> Checklist {
 }
 
 fn run_state(session: &RunSession, store: &Store) -> (AnyElement, String) {
-    let now = store.now;
     let board = store.board_label(session.board.as_deref());
     let spinner = || {
         Icon::new(IconName::Loader)
@@ -164,8 +163,8 @@ fn run_state(session: &RunSession, store: &Store) -> (AnyElement, String) {
         Phase::Running { since } => (
             Indicator::dot(Color::Success).into_any_element(),
             format!(
-                "Running on {board} · up {}",
-                live::uptime(now.saturating_sub(*since))
+                "Running on {board} · since {}",
+                live::Now::system().time_of(*since)
             ),
         ),
         Phase::Cleaning => (spinner(), "Cleaning".to_string()),

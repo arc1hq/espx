@@ -340,8 +340,8 @@ crates/espx-desktop/
                    strip and the timeline, sequence_of an event's console entry; title and
                    started_of
     store.rs       Store: the model entity: the 1 s poll (board plug/unplug events; it notifies
-                   only when Live changed, a run or monitor shows an uptime, or every 10 s for
-                   the "ago" times), doctor
+                   only when Live changed, every second while a recording's elapsed time
+                   shows, or every 10 s for the "ago" times), doctor
                    checks, the setup run, the folder picker and open_dir, opened projects and
                    their RunSessions, the recent projects (DesktopState, restored at launch),
                    the board monitors, the one shared Hub and its Server (hub.sock), board
@@ -1718,6 +1718,15 @@ store keeps the `BoardInfo` (chip, revision, crystal, flash size, features,
 MAC) or the error per board for the rest of the session. The button says
 that it resets the board, because board-info does.
 
+**Since, not up.** The board monitor's strip ("Watching <board> · reading
+the port, no reset · since 15:31:07"), a project's "Running on <board>"
+strip, its row on Home and the status bar's running project say when
+watching or running started, as the time of day (`Now::time_of`), not a
+ticking "up 00:12": that counter started at the same moment as the
+output's elapsed timestamps and read as the board's own uptime, which the
+app cannot know. The recording badge keeps its elapsed time, because there
+it is the length of the file being made.
+
 **The board monitor.** The Monitor tab, and the palette's "Open monitor on
 <board>" (`OpenMonitor`), call `Store::start_monitor`, which keeps one
 `monitor::BoardMonitor` per board for the app's lifetime. Its worker thread
@@ -1766,7 +1775,9 @@ session is refused, so recording never opens a port), calls
 keeps a `Recording` (board, path, start, size, whether it is `quiet`, and
 that `Attachment`) per board. Holding the attachment keeps the hub session,
 and so the recorder, open across Run again, a flash and a monitor restart.
-On every poll `check_recordings` updates each recording's size and stops it
+On every poll `check_recordings` updates each recording's size (the poll
+notifies every second while any recording runs, which is what keeps its
+elapsed time ticking; nothing else needs a per-second notify) and stops it
 when the hub no longer records to its path (`hub.recording`: a write
 failed) or when nothing uses the board any more (no busy run on it, no
 active monitor); stopping calls `hub.record(None)` and drops the attachment

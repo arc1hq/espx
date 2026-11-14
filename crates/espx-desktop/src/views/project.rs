@@ -1,6 +1,6 @@
 use super::output::{self, OutputView};
 use super::{dispatch, mode_action, navigate, on_store, BuildProject, Page, RunProject};
-use crate::live::{uptime, Opened, ProjectId};
+use crate::live::{Now, Opened, ProjectId};
 use crate::session::{Mode, Phase, RunSession};
 use crate::store::Store;
 use espx_core::context::Context as ProjectContext;
@@ -166,7 +166,7 @@ impl ProjectView {
             Phase::Running { since } => StatusStrip::new(format!("Running on {on}"))
                 .tone(Some(Severity::Success))
                 .leading(Indicator::dot(Color::Success))
-                .detail(format!("up {}", uptime(store.now.saturating_sub(*since)))),
+                .detail(format!("since {}", Now::system().time_of(*since))),
             Phase::Cleaning => StatusStrip::new("Cleaning")
                 .leading(
                     Icon::new(IconName::Loader)

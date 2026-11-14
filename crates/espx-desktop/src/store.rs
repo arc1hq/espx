@@ -7,7 +7,7 @@ use crate::connections::Connections;
 use crate::live::{
     self, Asker, Bound, Live, Need, Opened, ProjectId, Readers, Reading, Setup, Toolchain,
 };
-use crate::monitor::{BoardMonitor, Watching};
+use crate::monitor::BoardMonitor;
 use crate::replay::{Replay, ReplayId};
 use crate::session::{Mode, Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
@@ -1089,7 +1089,7 @@ impl Store {
         if changed {
             self.update_agent_needs(cx);
         }
-        if changed || ticked || self.counting(cx) {
+        if changed || ticked || !self.recordings.is_empty() {
             cx.notify();
         }
     }
@@ -1121,18 +1121,6 @@ impl Store {
                 .get(dir)
                 .and_then(|read| read.policy.as_ref().ok()),
         }
-    }
-
-    fn counting(&self, cx: &Context<Store>) -> bool {
-        let running = self
-            .sessions
-            .values()
-            .any(|running| matches!(running.session.read(cx).phase, Phase::Running { .. }));
-        let watching = self
-            .monitors
-            .values()
-            .any(|monitoring| matches!(monitoring.monitor.read(cx).state, Watching::Live { .. }));
-        running || watching
     }
 
     pub fn close_project(&mut self, id: ProjectId, cx: &mut Context<Store>) {
