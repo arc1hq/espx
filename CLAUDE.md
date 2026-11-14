@@ -197,7 +197,8 @@ crates/espx-desktop/
                    back), visit, back and forward skipping pages that are gone
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
-    settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
+    settings.rs    Settings (one section struct per category, value enums such as ThemeMode;
+                   appearance.light_theme and dark_theme name a theme, DEFAULT_THEME,
                    UiFontSize, SidebarPosition, ProjectsView, OutputClock, ToastDuration,
                    KeepRecordings, RecordingSpace; RecordingSettings::keep, the core's
                    recording::Keep), parse (unknown keys and
@@ -209,16 +210,29 @@ crates/espx-desktop/
                    empty), save (staged, then renamed); ~/.espx/desktop-state.toml
     settings_ui.rs SettingsWindow: the separate settings window (Cmd-,): search field and
                    category navigation on the left, the page or the search results on the right,
-                   problems with desktop.toml as banners; its key bindings, open (for the
+                   problems with desktop.toml and the theme files as banners (the themes are
+                   read again on each open); its key bindings, open (for the
                    `views::OpenSettings` action), open_key_bindings (`ShowKeyBindings`) and
                    open_recordings (`ShowRecordingSettings`)
     settings_ui/
       page_data.rs Category, SettingItem (title, description, Control), Field and the
-                   SelectField presets: the table of every setting, one function per category,
+                   SelectField presets, Control::Theme (a select over the themes of one
+                   appearance): the table of every setting, one function per category,
                    the Key bindings category (each action with the keys the keymap has for it)
-    theme.rs       Theme (Appearance, ThemeColors, StatusColors), the Stone
-                   light and dark palettes, the GlobalTheme and ActiveTheme (`cx.theme()`),
-                   init (follows `appearance.theme` in the settings), toggle and system_changed
+    theme.rs       Theme (name, Appearance, ThemeColors, StatusColors; tokens, every token
+                   by its name), Registry (the built-in themes and the user's, find by name
+                   and appearance), Problem (a theme file's mistakes, an unknown theme name),
+                   the GlobalTheme and ActiveTheme (`cx.theme()`), init and reload (read
+                   ~/.espx/themes), toggle, system_changed, themes, chosen, choose, preview
+                   (a theme shown until it ends, without writing the setting) and problems;
+                   the contrast test over every built-in theme
+    theme/
+      palettes.rs  the built-in themes, each a light and a dark Theme: Stone, Fern,
+                   Graphite, Heather and Tide; stone (the fallback for any missing token)
+      file.rs      the user's theme files: load (every *.toml in ~/.espx/themes, in file
+                   name order), parse (name, a light and a dark table of tokens, each
+                   optional and Stone's when missing; mistakes become Problems),
+                   parse_colour (#rrggbb or #rrggbbaa)
     ui.rs          the design system: prelude, Color and Severity (semantic, resolved against
                    the theme), Spacing (the spacing scale), ClickHandler, the
                    Clickable/Disableable/Toggleable traits, StyledExt, h_flex/v_flex
@@ -443,7 +457,8 @@ crates/espx-desktop/
                    tabs (crates, the esp-hal examples link, agent context)
   examples/
     gallery.rs     the component gallery, Zed's storybook: GalleryView (every ui component
-                   and theme colour, a live TextInput and chip Picker) in its own window;
+                   and theme token, a live TextInput and chip Picker, a bar that switches
+                   between every theme and the mode) in its own window;
                    `cargo run -p espx-desktop --example gallery`, never part of the app
 crates/espx-cli/
   src/
@@ -2049,7 +2064,7 @@ Saving overlays the known values onto the table that was read, so keys a
 later version wrote survive. A file that is not TOML at all
 (`Problem::Syntax`) is never overwritten; changes then apply for the session
 only. Every setting is wired: `theme::init` observes the store and applies
-`appearance.theme` (Cmd-Shift-D and the status bar's button go through
+`appearance.theme`, `light_theme` and `dark_theme` (Cmd-Shift-D and the status bar's button go through
 `theme::toggle`, which writes the setting, so the window's select and the
 toggle stay in step); `Workspace` and `SettingsWindow` call
 `window.set_rem_size(ui_font_size.rem_size())` in render, so every size in
@@ -2087,8 +2102,11 @@ Shift-Tab move through the search field, the navigation, switches and
 selects, Escape clears the search, Cmd-W closes the window. Each
 `SettingItem` has a `Control`: `Switch` and `Select` take a `Field` of
 plain `fn` pointers into `Settings` (a `Presets` table of values and labels
-for selects), and `Button`, `Value`, `Path` and `Link` cover the Toolchain,
-Agents and About rows. Buttons that act on the main window (check the
+for selects), `Theme` is a select over the registry's themes of one
+appearance (Appearance has Mode, Light theme, Dark theme and Your own
+themes, whose Show folder creates `~/.espx/themes` and reveals it), and
+`Button`, `Value`, `Path` and `Link` cover the Toolchain, Agents and About
+rows. Buttons that act on the main window (check the
 toolchain, show the toolchain or agents page) dispatch the workspace's own
 action into its window (`dispatch_to_workspace`). `ui::Switch` and the
 `ui::Select` trigger prevent the focus that a mouse down would give them, so
@@ -2242,9 +2260,51 @@ follows it (`observe_window_appearance` calls `theme::system_changed`);
 the sun/moon button in the status bar, View > Toggle Dark Mode and
 Cmd-Shift-D call `theme::toggle`, which pins the other appearance, or goes
 back to following the system when the toggle lands on the system's own.
-Changing it replaces the global and calls `cx.refresh_windows()`. A new
-colour is a new token with a light and a dark value, never a literal in a
-view.
+Changing it replaces the global and calls `cx.refresh_windows()` (which
+also re-renders the cached views). A new colour is a new token with a
+value in every built-in theme, light and dark, never a literal in a view.
+
+Themes come in families, as in Zed: a theme has a `name` and an
+`Appearance`, and `theme::Registry` holds the built-in ones
+(`theme/palettes.rs`: Stone, Fern, Graphite, Heather and Tide, each a light
+and a dark version) and then the user's, found by name and appearance,
+case-insensitively. `appearance.theme` stays the mode;
+`appearance.light_theme` and `appearance.dark_theme` name the theme each
+appearance uses (Stone by default), so following the system switches
+between the two chosen themes. `theme::toggle` changes only the mode, never
+the chosen themes. The global keeps the registry, the system appearance, an
+optional preview and the problems, and `apply` resolves the active theme
+from them whenever the settings, the system appearance, the registry or the
+preview change, refreshing the windows only when the theme or the problems
+differ. A name no theme has is `theme::Problem::UnknownTheme` and Stone is
+used for that appearance.
+
+The palettes were made for contrast, and `theme.rs`'s test checks every
+built-in theme with WCAG's ratio, translucent tokens composited over what
+they sit on: text 7:1 and muted text, the accent and the status colours
+4.5:1 on the background, the surfaces, the element and status bar
+backgrounds and the hover and selected rows (status colours also on their
+own tinted background), placeholders 3:1 (Graphite, the high-contrast one,
+asks 7:1 of muted text and 4.5:1 of placeholders), `text_inverse` 7:1 on
+`text` (the filled button) and 4.5:1 on each status colour (a strong tag),
+and the focus ring 3:1 on the surface and the background. Disabled text and
+borders are not checked. Stone's light placeholders, status colours and
+focus ring and its dark placeholder, accent, error and focus ring were
+darkened or lightened to pass; nothing else of Stone changed.
+
+People's own themes are TOML files in `~/.espx/themes` (`theme::folder()`),
+read with the workspace's `toml` at launch and each time the settings
+window opens (`theme::reload`). A file is
+one family: an optional `name` (else the file's stem) and a `[light]` and
+a `[dark]` table, either optional, of tokens by their field name
+(`background`, `text_accent`, `success`, ..), each `"#rrggbb"` or
+`"#rrggbbaa"`; a missing token is Stone's. Mistakes never stop the app:
+TOML that does not parse leaves the file out, an unknown key or a value
+that is not a colour is ignored (Stone's colour stays), a file with neither
+table adds nothing, and a theme whose name another theme of that appearance
+already has is left out (built-ins win, then file name order). Each is a
+`theme::Problem` that the settings window shows as a banner beside
+desktop.toml's, with Show file.
 
 ## Adding things
 

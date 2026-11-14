@@ -13,6 +13,7 @@ pub const FILE: &str = "desktop.toml";
 pub const OUTPUT_LINES: std::ops::RangeInclusive<usize> = 100..=20_000;
 pub const SIDEBAR_WIDTHS: std::ops::RangeInclusive<u16> = 160..=400;
 pub const DEFAULT_SIDEBAR_WIDTH: u16 = 208;
+pub const DEFAULT_THEME: &str = "Stone";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -27,12 +28,26 @@ pub struct Settings {
     pub agents: AgentSettings,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceSettings {
     pub theme: ThemeMode,
+    pub light_theme: String,
+    pub dark_theme: String,
     pub ui_font_size: UiFontSize,
     pub reduce_motion: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> AppearanceSettings {
+        AppearanceSettings {
+            theme: ThemeMode::System,
+            light_theme: DEFAULT_THEME.to_string(),
+            dark_theme: DEFAULT_THEME.to_string(),
+            ui_font_size: UiFontSize::Default,
+            reduce_motion: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +607,8 @@ mod tests {
     fn defaults_are_what_the_app_ships_with() {
         let settings = Settings::default();
         assert_eq!(settings.appearance.theme, ThemeMode::System);
+        assert_eq!(settings.appearance.light_theme, "Stone");
+        assert_eq!(settings.appearance.dark_theme, "Stone");
         assert_eq!(settings.appearance.ui_font_size.rem_size(), px(16.));
         assert!(!settings.appearance.reduce_motion);
         assert_eq!(settings.layout.sidebar, SidebarPosition::Left);
@@ -619,6 +636,8 @@ mod tests {
             r#"
 [appearance]
 theme = "dark"
+light_theme = "Fern"
+dark_theme = "Tide"
 ui_font_size = "extra_large"
 reduce_motion = true
 
@@ -661,6 +680,8 @@ status_bar = false
         assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
         let settings = loaded.settings;
         assert_eq!(settings.appearance.theme, ThemeMode::Dark);
+        assert_eq!(settings.appearance.light_theme, "Fern");
+        assert_eq!(settings.appearance.dark_theme, "Tide");
         assert_eq!(settings.appearance.ui_font_size, UiFontSize::ExtraLarge);
         assert!(settings.appearance.reduce_motion);
         assert_eq!(settings.layout.sidebar, SidebarPosition::Right);

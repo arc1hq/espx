@@ -1,7 +1,7 @@
 use espx_core::chips::{Chip, CHIPS};
 use espx_desktop::fuzzy;
-use espx_desktop::settings::SettingsStore;
-use espx_desktop::theme::{ThemeColors, UI_FONT};
+use espx_desktop::settings::{SettingsStore, ThemeMode};
+use espx_desktop::theme::UI_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, Disclosure,
@@ -406,30 +406,6 @@ fn callouts() -> Div {
         ))
 }
 
-fn swatches(colors: &ThemeColors) -> Vec<(&'static str, Hsla)> {
-    vec![
-        ("background", colors.background),
-        ("surface", colors.surface),
-        ("surface_subtle", colors.surface_subtle),
-        ("element_background", colors.element_background),
-        ("ghost_element_hover", colors.ghost_element_hover),
-        ("ghost_element_selected", colors.ghost_element_selected),
-        ("border", colors.border),
-        ("border_strong", colors.border_strong),
-        ("border_chrome", colors.border_chrome),
-        ("border_focused", colors.border_focused),
-        ("text", colors.text),
-        ("text_muted", colors.text_muted),
-        ("text_placeholder", colors.text_placeholder),
-        ("text_disabled", colors.text_disabled),
-        ("text_accent", colors.text_accent),
-        ("text_inverse", colors.text_inverse),
-        ("accent_background", colors.accent_background),
-        ("scrim", colors.scrim),
-        ("status_bar_background", colors.status_bar_background),
-    ]
-}
-
 fn swatch(name: &'static str, fill: Hsla, edge: Hsla) -> Div {
     v_flex()
         .w(px(160.))
@@ -616,26 +592,13 @@ fn key_hints() -> Div {
 
 fn colors_section(cx: &App) -> Div {
     let theme = cx.theme();
-    let colors = theme.colors();
-    let status = theme.status();
-    let edge = colors.border;
-    v_flex()
-        .gap(px(10.))
-        .child(
-            row().children(
-                swatches(colors)
-                    .into_iter()
-                    .map(|(name, fill)| swatch(name, fill, edge)),
-            ),
-        )
-        .child(row().children([
-            swatch("success", status.success, edge),
-            swatch("success_background", status.success_background, edge),
-            swatch("warning", status.warning, edge),
-            swatch("warning_background", status.warning_background, edge),
-            swatch("error", status.error, edge),
-            swatch("error_background", status.error_background, edge),
-        ]))
+    let edge = theme.colors().border;
+    row().children(
+        theme
+            .tokens()
+            .into_iter()
+            .map(|(name, fill)| swatch(name, fill, edge)),
+    )
 }
 
 fn status_samples() -> Div {
@@ -1034,6 +997,47 @@ impl GalleryView {
     }
 }
 
+fn theme_bar(cx: &App) -> Div {
+    let shown = cx.theme().clone();
+    let colors = shown.colors();
+    let mode = cx.settings().appearance.theme;
+    let themes = theme::themes(shown.appearance, cx).into_iter().fold(
+        SegmentedControl::new("gallery-themes").size(ButtonSize::Compact),
+        |control, choice| {
+            let selected = choice.name == shown.name;
+            control.option(choice.name.clone(), selected, move |_, _, cx| {
+                theme::choose(&choice, cx);
+            })
+        },
+    );
+    let modes = [
+        ("Light", ThemeMode::Light),
+        ("Dark", ThemeMode::Dark),
+        ("Follow system", ThemeMode::System),
+    ]
+    .into_iter()
+    .fold(
+        SegmentedControl::new("gallery-mode").size(ButtonSize::Compact),
+        |control, (label, choice)| {
+            control.option(label, choice == mode, move |_, _, cx| {
+                settings::update(cx, |settings| settings.appearance.theme = choice);
+            })
+        },
+    );
+    h_flex()
+        .h(px(40.))
+        .flex_none()
+        .pl(px(80.))
+        .pr(Spacing::Large.px())
+        .gap(Spacing::Large.px())
+        .border_b_1()
+        .border_color(colors.border)
+        .window_control_area(WindowControlArea::Drag)
+        .child(div().flex_1())
+        .child(themes)
+        .child(modes)
+}
+
 fn open(cx: &mut App) -> gpui::Result<()> {
     let bounds = Bounds::centered(None, size(px(860.), px(720.)), cx);
     let options = WindowOptions {
@@ -1073,14 +1077,7 @@ impl Render for GalleryView {
             .bg(colors.surface)
             .font_family(UI_FONT)
             .text_color(colors.text)
-            .child(
-                div()
-                    .h(px(40.))
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(theme_bar(cx))
             .child(
                 div()
                     .id("gallery")
@@ -1104,7 +1101,7 @@ impl GalleryView {
         Page::new()
             .child(Headline::new("Component gallery"))
             .child(div().mt(px(4.)).child(
-                Label::new("Every design-system component in the current theme. Toggle dark mode to check both.")
+                Label::new("Every design-system component in the theme chosen above. Cmd-Shift-D switches between its light and dark versions.")
                     .color(Color::Muted),
             ))
             .child(Section::new("Colors"))

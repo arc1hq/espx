@@ -37,6 +37,24 @@ The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
   Allow for a denied one
 - a prompt when a flash needs you to press BOOT or replug the board
 - a settings window on Cmd-, saved to `~/.espx/desktop.toml`
+- themes: Stone, Fern, Graphite (high contrast), Heather and Tide, each in a
+  light and a dark version; Settings > Appearance picks one for light mode
+  and one for dark mode; a TOML file in `~/.espx/themes` adds your own,
+  for example:
+
+  ```toml
+  name = "Harbour"
+
+  [light]
+  background = "#f4f2ee"
+  text_accent = "#2f6fd0"
+
+  [dark]
+  background = "#11161c"
+  ```
+
+  Every colour is optional and falls back to Stone's; a mistake shows in the
+  settings window.
 
 espx never reimplements the toolchain. It downloads `espflash`,
 `cargo-espflash` and `esp-generate` into a directory it owns, and drives

@@ -15,6 +15,7 @@ use gpui::{
     WindowOptions,
 };
 use page_data::{Category, Control, SettingItem};
+use std::path::Path;
 use std::rc::Rc;
 
 actions!(
@@ -61,6 +62,7 @@ pub fn open_recordings(cx: &mut App) -> gpui::Result<()> {
 }
 
 fn open_at(category: Option<Category>, cx: &mut App) -> gpui::Result<()> {
+    theme::reload(cx);
     let existing = cx
         .windows()
         .into_iter()
@@ -363,13 +365,21 @@ impl SettingsWindow {
     fn problems(cx: &App) -> Vec<AnyElement> {
         let store = cx.global::<SettingsStore>();
         let path = store.path().to_path_buf();
-        store
+        let settings = store
             .problems()
             .iter()
+            .map(|problem| (problem.to_string(), path.clone()));
+        let themes = theme::problems(cx).iter().map(|problem| {
+            let file = problem
+                .path()
+                .map_or_else(|| path.clone(), Path::to_path_buf);
+            (problem.to_string(), file)
+        });
+        settings
+            .chain(themes)
             .enumerate()
-            .map(|(index, problem)| {
-                let path = path.clone();
-                Banner::new(Severity::Warning, problem.to_string())
+            .map(|(index, (message, path))| {
+                Banner::new(Severity::Warning, message)
                     .end_slot(
                         Button::new(("reveal-settings", index), "Show file")
                             .style(ButtonStyle::Subtle)
@@ -451,6 +461,19 @@ fn control(
                 },
             )
             .into_any_element(),
+        Control::Theme(appearance) => {
+            let appearance = *appearance;
+            let current = theme::chosen(appearance, cx);
+            theme::themes(appearance, cx)
+                .into_iter()
+                .fold(Select::new(id, current.clone()), |select, choice| {
+                    let selected = choice.name == current;
+                    select.option(choice.name.clone(), selected, move |_, cx| {
+                        theme::choose(&choice, cx);
+                    })
+                })
+                .into_any_element()
+        }
         Control::Button { label, run } => {
             let run = *run;
             Button::new(id, *label)

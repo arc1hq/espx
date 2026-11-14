@@ -9,8 +9,10 @@ use espx_desktop::settings::{
     self, KeepRecordings, OutputClock, ProjectsView, RecordingSpace, Settings, SettingsStore,
     SidebarPosition, ThemeMode, ToastDuration, UiFontSize, DEFAULT_SIDEBAR_WIDTH,
 };
+use espx_desktop::theme::{self, Appearance};
 use espx_desktop::ui::FocusToasts;
 use gpui::{Action, App, SharedString, Window};
+use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -106,6 +108,7 @@ impl<T: Copy + PartialEq> SelectField for Presets<T> {
 pub enum Control {
     Switch(Field<bool>),
     Select(Rc<dyn SelectField>),
+    Theme(Appearance),
     Button {
         label: &'static str,
         run: fn(&mut Window, &mut App),
@@ -176,7 +179,7 @@ fn grouped(value: usize) -> String {
 
 fn theme_label(mode: ThemeMode) -> String {
     match mode {
-        ThemeMode::System => "System",
+        ThemeMode::System => "Follow system",
         ThemeMode::Light => "Light",
         ThemeMode::Dark => "Dark",
     }
@@ -254,6 +257,13 @@ fn show_toolchain(_: &mut Window, cx: &mut App) {
     );
 }
 
+fn show_themes(_: &mut Window, cx: &mut App) {
+    let folder = theme::folder();
+    if fs::create_dir_all(&folder).is_ok() {
+        cx.reveal_path(&folder);
+    }
+}
+
 fn show_agents(_: &mut Window, cx: &mut App) {
     super::dispatch_to_workspace(Box::new(Navigate { page: Page::Agents }), true, cx);
 }
@@ -262,7 +272,7 @@ fn appearance() -> Vec<SettingItem> {
     vec![
         item(
             Category::Appearance,
-            "Theme",
+            "Mode",
             "Light, dark, or follow the system.",
             presets(
                 |settings| settings.appearance.theme,
@@ -270,6 +280,27 @@ fn appearance() -> Vec<SettingItem> {
                 &[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark],
                 theme_label,
             ),
+        ),
+        item(
+            Category::Appearance,
+            "Light theme",
+            "The theme in light mode.",
+            Control::Theme(Appearance::Light),
+        ),
+        item(
+            Category::Appearance,
+            "Dark theme",
+            "The theme in dark mode.",
+            Control::Theme(Appearance::Dark),
+        ),
+        item(
+            Category::Appearance,
+            "Your own themes",
+            "Each TOML file in this folder adds a theme to the lists.",
+            Control::Button {
+                label: "Show folder",
+                run: show_themes,
+            },
         ),
         item(
             Category::Appearance,
