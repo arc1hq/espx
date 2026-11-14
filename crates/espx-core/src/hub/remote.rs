@@ -1,6 +1,6 @@
 use super::wire::{self, Attached, Filtering, Request, Response};
 use super::{
-    Batch, BoardState, Cursor, Filter, FlashOptions, MonitorOptions, Sequenced, SessionId,
+    Batch, BoardState, Cursor, Filter, FlashOptions, MonitorOptions, Sequenced, SessionId, Since,
 };
 use crate::board::BoardId;
 use crate::cargo::Project;
@@ -205,9 +205,19 @@ impl Remote {
     }
 
     pub fn record(&self, board: &BoardId, path: Option<&Path>) -> Result<(), Error> {
+        self.record_since(board, path, Since::Now)
+    }
+
+    pub fn record_since(
+        &self,
+        board: &BoardId,
+        path: Option<&Path>,
+        since: Since,
+    ) -> Result<(), Error> {
         let request = Request::Record {
             board: board.clone(),
             path: path.map(Path::to_path_buf),
+            since,
         };
         let response = self.request(&request).map_err(|e| for_board(e, board))?;
         self.done(response)

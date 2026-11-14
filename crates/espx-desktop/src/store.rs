@@ -15,8 +15,9 @@ use espx_core::doctor;
 use espx_core::espflash::{self, BoardInfo};
 use espx_core::event::now_ms;
 use espx_core::exec::Sink;
-use espx_core::hub::{self, Hub, Server, SessionFile};
+use espx_core::hub::{self, Hub, Server};
 use espx_core::paths;
+use espx_core::recording::{self, Saved};
 use espx_core::recover::HumanAction;
 use espx_core::setup;
 use espx_core::tools::{self, Tool};
@@ -60,6 +61,9 @@ pub enum StoreEvent {
     RecordingSaved {
         board: String,
         path: PathBuf,
+    },
+    RecordingEmpty {
+        board: String,
     },
     RecordingFailed(Report),
 }
@@ -173,7 +177,7 @@ pub struct Store {
     recording_work: HashMap<String, Task<gpui::Result<()>>>,
     replays: Vec<(ReplayId, Entity<Replay>)>,
     next_replay: u64,
-    pub recording_files: Vec<SessionFile>,
+    pub recording_files: Vec<Saved>,
     listing: Option<Task<gpui::Result<()>>>,
 }
 
@@ -631,7 +635,7 @@ impl Store {
             self.stop_recording(id, cx);
             return;
         }
-        let path = hub::session_file(&BoardId(id.to_string()));
+        let path = recording::next_path(&BoardId(id.to_string()));
         let hub = Arc::clone(&self.hub);
         let board = BoardId(id.to_string());
         let target = path.clone();
@@ -681,11 +685,18 @@ impl Store {
                 store.recording_work.remove(&key);
                 match result {
                     Ok(()) | Err(Error::NotAttached(_) | Error::BoardNotAttached(_)) => {
+                        let empty =
+                            std::fs::metadata(&recording.path).map_or(true, |meta| meta.len() == 0);
+                        if empty {
+                            let _ = std::fs::remove_file(&recording.path);
+                            cx.emit(StoreEvent::RecordingEmpty { board });
+                        } else {
+                            cx.emit(StoreEvent::RecordingSaved {
+                                board,
+                                path: recording.path,
+                            });
+                        }
                         store.list_recordings(cx);
-                        cx.emit(StoreEvent::RecordingSaved {
-                            board,
-                            path: recording.path,
-                        });
                     }
                     Err(error) => cx.emit(StoreEvent::RecordingFailed(Report::failed(
                         "Could not stop the recording".to_string(),
@@ -711,9 +722,7 @@ impl Store {
     }
 
     pub fn list_recordings(&mut self, cx: &mut Context<Store>) {
-        let listed = cx
-            .background_executor()
-            .spawn(async { hub::session_files() });
+        let listed = cx.background_executor().spawn(async { recording::saved() });
         self.listing = Some(cx.spawn(async move |this, cx| {
             let files = listed.await;
             this.update(cx, |store, cx| {

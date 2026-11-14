@@ -1,5 +1,5 @@
 use super::{
-    Batch, BoardState, Cursor, Filter, FlashOptions, MonitorOptions, Sequenced, SessionId,
+    Batch, BoardState, Cursor, Filter, FlashOptions, MonitorOptions, Sequenced, SessionId, Since,
 };
 use crate::board::BoardId;
 use crate::error::{Error, ErrorReport};
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const MAX_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -47,6 +47,8 @@ pub enum Request {
     Record {
         board: BoardId,
         path: Option<PathBuf>,
+        #[serde(default)]
+        since: Since,
     },
     Reset {
         board: BoardId,

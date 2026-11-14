@@ -21,10 +21,10 @@ use crate::board::{self, BoardId};
 use crate::cargo::{self, Project};
 use crate::error::Error;
 use crate::espflash::{self, FlashLine, FlashOutput, Port};
-use crate::event::{self, Event};
+use crate::event::Event;
 use crate::lease::Leases;
 use crate::monitor::{self, Link, Recorder, Session};
-use reader::{Command, Reader};
+use reader::{Command, Reader, Recording};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -117,58 +117,17 @@ pub fn decoding(project: Option<&Project>) -> Decoding {
     }
 }
 
-pub fn session_file(board: &BoardId) -> PathBuf {
-    crate::paths::sessions()
-        .join(board.file_name())
-        .join(format!("{}.jsonl", event::now_ms()))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionFile {
-    pub path: PathBuf,
-    pub folder: String,
-    pub started: Option<u64>,
-    pub bytes: u64,
-}
-
-pub fn session_files() -> Vec<SessionFile> {
-    session_files_in(&crate::paths::sessions())
-}
-
-pub fn session_files_in(root: &Path) -> Vec<SessionFile> {
-    let mut found = Vec::new();
-    let Ok(folders) = std::fs::read_dir(root) else {
-        return found;
-    };
-    for folder in folders.flatten().filter(|entry| entry.path().is_dir()) {
-        let name = folder.file_name().to_string_lossy().into_owned();
-        let Ok(files) = std::fs::read_dir(folder.path()) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let path = file.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
-                continue;
-            }
-            let started = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .and_then(|stem| stem.parse().ok());
-            let bytes = file.metadata().map_or(0, |meta| meta.len());
-            found.push(SessionFile {
-                path,
-                folder: name.clone(),
-                started,
-                bytes,
-            });
-        }
-    }
-    found.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| a.path.cmp(&b.path)));
-    found
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Since {
+    #[default]
+    Now,
+    Boot,
 }
 
 struct Open {
     session: SessionId,
+    recording: Recording,
     commands: Sender<Command>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -350,6 +309,7 @@ impl Hub {
             .as_deref()
             .map(Recorder::create)
             .transpose()?;
+        let recording: Recording = Arc::new(Mutex::new(options.record.clone()));
         let ring = self.ring(&id, &port);
         let start = ring.end();
         let session = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
@@ -364,6 +324,7 @@ impl Hub {
             ring,
             decoding: options.decoding,
             recorder,
+            recording: Arc::clone(&recording),
             commands: receiver,
             stop: Arc::clone(&stop),
         };
@@ -372,6 +333,7 @@ impl Hub {
         if let Some(slot) = self.slots().get_mut(&id) {
             slot.open = Some(Open {
                 session,
+                recording,
                 commands,
                 stop,
                 thread: Some(thread),
@@ -421,12 +383,31 @@ impl Hub {
     }
 
     pub fn record(&self, board: &BoardId, path: Option<&Path>) -> Result<(), Error> {
+        self.record_since(board, path, Since::Now)
+    }
+
+    pub fn record_since(
+        &self,
+        board: &BoardId,
+        path: Option<&Path>,
+        since: Since,
+    ) -> Result<(), Error> {
         let (id, _) = self.resolve(board)?;
         let commands = self
             .commands(&id)
             .ok_or_else(|| Error::NotAttached(id.to_string()))?;
         let recorder = path.map(monitor::Recorder::create).transpose()?;
-        ask(&commands, |reply| Command::Record(recorder, reply))
+        ask(&commands, |reply| Command::Record(recorder, since, reply))
+    }
+
+    pub fn recording(&self, board: &BoardId) -> Option<PathBuf> {
+        let (id, _) = self.known(board)?;
+        let recording = Arc::clone(&self.slots().get(&id)?.open.as_ref()?.recording);
+        let path = recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        path
     }
 
     pub fn reset(&self, board: &BoardId, holder: Option<&str>) -> Result<(), Error> {

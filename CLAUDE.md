@@ -131,11 +131,16 @@ crates/espx-core/
     board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
-    monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder, replay and
-                   play (a recording's events with their original gaps, to a callback)
+    monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder (write_at for an
+                   event's own time), replay, play and play_at (a recording's events with their
+                   original gaps, or divided by a Speed, to a callback)
+    recording.rs   the recordings under sessions/: next_path, Saved and saved (newest first,
+                   empty files skipped), Details (name, board label, project) in a `<ms>.toml`
+                   beside each, rename, delete, Keep and prune (age and size, named and
+                   protected ones kept), Summary and Moment (boots with reasons, panics,
+                   exceptions, unplugs), summarize, open (the events without bytes, summarized)
     hub/           the board hub: mod.rs (Hub, Backend, System, options, stream, holder,
-                   last_boot, record, session_file, session_files and SessionFile: the
-                   recordings under sessions/, newest first), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
+                   last_boot, record and record_since with Since, recording), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
                    per-board reader thread), share.rs (Attachment: a reference-counted
                    attach, detached when the last one drops, with its start cursor),
                    wire.rs (the socket protocol: Request, Response, Attached, Filtering,
@@ -390,7 +395,7 @@ crates/espx-desktop/
                    agent.log activity per client (the newest five each, Show more, an Allow
                    button on a denied call), all on one ListItem::ACTION_COLUMN grid;
                    connection_tag and connection_action
-      recordings.rs RecordingsPage: every recording in ~/.espx/sessions (hub::session_files,
+      recordings.rs RecordingsPage: every recording in ~/.espx/sessions (recording::saved,
                    the store's recording_files), grouped by board, newest first, each with
                    Play and Show in Finder and an "open" tag when its page is open; Open file…
       recording.rs RecordingView (an entity per open recording: title, when it was
@@ -463,7 +468,7 @@ espx-desktop: main → settings_ui → views → (store, creation) → (session,
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
-espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording) → (env, fetch, exec)
                                                           ↓                                                   ↓
                                                  error, paths, manifest, shell, size             decode → (defmt, backtrace, boot)
 ```
@@ -780,7 +785,7 @@ progress) before its `done`, and `borrow` answers
 `borrowed { port }`, waits while the client runs its tool on the port,
 takes the client's `return` and answers `done` once the reader has the port
 back. A failure is `error { error: ErrorReport }`. The requests: `hello`
-(client name and `wire::VERSION`, 3 since `record`, answered with the
+(client name and `wire::VERSION`, 4 since `record`'s `since`, answered with the
 server's name),
 `boards`, `attach` (board, `MonitorOptions`; answered with `Attached {
 session, joined, start }`), `detach`, `read` (session, cursor, max,
@@ -879,16 +884,41 @@ server reports each step as job progress (`Writing 0x10000: 2/4 blocks
 espflash on the terminal and keep espflash's own bars.
 
 **Session recordings.** `MonitorOptions.record` is the recorder's path; the
-CLI passes `--record`, an agent interface can use `hub::session_file(&id)`,
+CLI passes `--record`, an agent interface can use `recording::next_path(&id)`,
 `~/.espx/sessions/<board id as a file name>/<ms>.jsonl`. A session that is
 already open is recorded with `hub.record(board, Some(path))`, which sends
 the reader thread a `Record` command carrying a fresh `Recorder` (the file is
 created by the caller, so a path that cannot be written fails there), and
 `hub.record(board, None)` stops it; the reader swaps its recorder between
-reads, so the file starts at a chunk boundary. A session holds one
+reads, so the file starts at a chunk boundary. `hub.record_since(board,
+path, Since::Boot)` (the wire's `record` with `since: "boot"`) first writes
+what the board's ring holds since its last boot marker (`Ring::since_boot`,
+each event at its own `ts` through `Recorder::write_at`), so a recording
+started after a panic still has the boot that led to it; the ring holds no
+`bytes`, so that part of the file is decoded events only (it replays, but a
+`replay:` port, which plays bytes, starts after it). A session holds one
 recording: starting another replaces it. The recording ends with the
-session, when its last attachment lets go. A board with no open session is
-`NotAttached`.
+session, when its last attachment lets go, or when a write fails (the reader
+drops the recorder and pushes a `Warning`). `hub.recording(board)` is the
+path the open session is recording to right now, `None` once it stopped for
+any of those reasons; the reader keeps it in a mutex the hub shares. A board
+with no open session is `NotAttached`.
+
+`core::recording` owns the files. `saved()` lists `sessions/`, newest first,
+skipping empty files, each a `Saved` with its `Details`: an optional name,
+the board's label and the project it was recorded from, kept in a
+`<ms>.toml` beside the `<ms>.jsonl` (missing or unreadable is the
+defaults; `write_details` with the defaults removes it). `rename` cleans a
+name to one line of at most `NAME_LIMIT` characters, `delete` removes the
+recording, its details and the board folder once it is empty
+(`Error::DeleteFailed`). `prune(Keep { age, bytes }, protect)` deletes
+recordings older than `age`, then the oldest until the folder holds at most
+`bytes`, never one that has a name or is in `protect` (the ones being
+written). `open` reads a recording without its `bytes` and `summarize`s it:
+duration, event and line counts (warnings and errors by level) and the
+`Moment`s, each at its event index: a boot at every `Reset` or
+`Reconnected` that takes its `BootReason` from a `Boot` within 2 s, a lone
+`Boot`, a `Panic`, an `Exception` and a `Detached` (unplugged).
 
 `decode::Decoder` is the only stage that knows about content. Plain bytes are
 split at `\n` (`\r` stripped, lossy UTF-8); a partial line is flushed when the
@@ -1680,13 +1710,15 @@ also in the palette as "Record <board>"); the page hands the `OutputView` a
 the cached view does not re-render for the store's poll. While recording
 the control is a red "REC 00:12" pill with its own stop button, so it is
 never confused with the strip's Stop. `Store::toggle_recording` calls
-`hub.record` with `hub::session_file` on the background executor and keeps
+`hub.record` with `recording::next_path` on the background executor and keeps
 a `Recording` (path, start) per board. Stopping, or the run or monitor
 ending (the store's poll checks `Store::streaming`), stops the recorder,
 lists the recordings again and raises `StoreEvent::RecordingSaved`, a toast
-with Play and All recordings. Every recording lives on the Recordings page
+with Play and All recordings; a recording that holds nothing (the board
+printed nothing) is deleted instead and raises `RecordingEmpty`, "Nothing
+was recorded", and `recording::saved` skips empty files. Every recording lives on the Recordings page
 (`Page::Recordings`, a fixed sidebar item and in the Go menu), which
-`hub::session_files` fills, newest first per board folder, labelled with
+`recording::saved` fills, newest first per board folder, labelled with
 the board's name through `Store::folder_label`; it is listed again at
 launch, on each visit and after each save. File > Open Recording…, the
 page's Open file…, the palette's "Open recording…" and Play

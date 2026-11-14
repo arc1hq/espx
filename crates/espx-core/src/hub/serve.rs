@@ -263,7 +263,9 @@ impl Peer {
                 cursor: hub.end(session)?,
             },
             Request::Write { board, hex } => done(hub.write(&board, &bytes(&hex)?))?,
-            Request::Record { board, path } => done(hub.record(&board, path.as_deref()))?,
+            Request::Record { board, path, since } => {
+                done(hub.record_since(&board, path.as_deref(), since))?
+            }
             Request::Reset { board, holder } => done(hub.reset(&board, Some(&holder)))?,
             Request::Flash {
                 board,

@@ -494,6 +494,10 @@ impl Workspace {
                 self.toasts.recording_saved(&label, path, cx);
             }
             StoreEvent::RecordingFailed(report) => self.toasts.recording_failed(report, cx),
+            StoreEvent::RecordingEmpty { board } => {
+                let label = self.store.read(cx).board_label(Some(board));
+                self.toasts.recording_empty(&label, cx);
+            }
             StoreEvent::BoardAttached { .. }
             | StoreEvent::BoardDetached { .. }
             | StoreEvent::BoardTaskStarted { .. }

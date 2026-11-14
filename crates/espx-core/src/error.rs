@@ -48,6 +48,9 @@ pub enum Error {
     #[error("failed to write {path}: {source}")]
     WriteFailed { path: String, source: io::Error },
 
+    #[error("could not delete {path}: {source}. Check that you may change that folder, or delete the file yourself.")]
+    DeleteFailed { path: String, source: io::Error },
+
     #[error("unsupported shell '{0}': add `eval \"$(espx env)\"` (or the lines `espx env` prints) to your shell config yourself")]
     ShellUnsupported(String),
 
@@ -211,6 +214,7 @@ pub enum ErrorCode {
     Spawn,
     CommandFailed,
     WriteFailed,
+    DeleteFailed,
     ShellUnsupported,
     ToolMissing,
     BoardUnreachable,
@@ -278,6 +282,7 @@ impl Error {
             Error::Spawn { .. } => ErrorCode::Spawn,
             Error::CommandFailed(..) => ErrorCode::CommandFailed,
             Error::WriteFailed { .. } => ErrorCode::WriteFailed,
+            Error::DeleteFailed { .. } => ErrorCode::DeleteFailed,
             Error::ShellUnsupported(..) => ErrorCode::ShellUnsupported,
             Error::ToolMissing(..) => ErrorCode::ToolMissing,
             Error::BoardUnreachable { .. } => ErrorCode::BoardUnreachable,

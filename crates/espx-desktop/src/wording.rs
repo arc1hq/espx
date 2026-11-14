@@ -51,6 +51,9 @@ pub fn error(error: &Error) -> String {
                 .unwrap_or_default()
         ),
         Error::InstallFailed { path, source } => format!("Could not replace {path}: {source}."),
+        Error::DeleteFailed { path, source } => format!(
+            "Could not delete {path}: {source}. Check that you may change that folder in Finder."
+        ),
         Error::Timeout { after, .. } => format!("Timed out after {after}."),
         Error::BuildFailed { errors, .. } => build_failed(*errors),
         Error::ImageTooLarge { flash, partition } => format!(
@@ -132,6 +135,7 @@ fn worded(code: ErrorCode, message: &str) -> String {
         }
         ErrorCode::UnsupportedPlatform => "No espx release is published for this computer.",
         ErrorCode::InstallFailed => "Could not replace an installed file.",
+        ErrorCode::DeleteFailed => "Could not delete the file.",
         ErrorCode::ShellUnsupported
         | ErrorCode::NotATty
         | ErrorCode::NothingSelected

@@ -162,9 +162,24 @@ impl Recorder {
         })
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn write(&mut self, event: &Event) -> Result<(), Error> {
-        let text = serde_json::to_string(&event.stamped())
-            .map_err(|e| Error::CommandFailed(e.to_string()))?;
+        self.write_stamped(&event.stamped())
+    }
+
+    pub fn write_at(&mut self, ts: u64, event: &Event) -> Result<(), Error> {
+        self.write_stamped(&Stamped {
+            ts,
+            event: event.clone(),
+        })
+    }
+
+    fn write_stamped(&mut self, stamped: &Stamped) -> Result<(), Error> {
+        let text =
+            serde_json::to_string(stamped).map_err(|e| Error::CommandFailed(e.to_string()))?;
         self.file
             .write_all(text.as_bytes())
             .and_then(|()| self.file.write_all(b"\n"))
@@ -203,9 +218,29 @@ pub fn replay(path: &Path, fast: bool) -> Result<Session, Error> {
     }))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+    Times(u32),
+    Instant,
+}
+
 pub fn play(
     recorded: Vec<Stamped>,
     fast: bool,
+    stop: &AtomicBool,
+    each: impl FnMut(Stamped) -> bool,
+) {
+    let speed = if fast {
+        Speed::Instant
+    } else {
+        Speed::Times(1)
+    };
+    play_at(recorded, speed, stop, each);
+}
+
+pub fn play_at(
+    recorded: impl IntoIterator<Item = Stamped>,
+    speed: Speed,
     stop: &AtomicBool,
     mut each: impl FnMut(Stamped) -> bool,
 ) {
@@ -216,19 +251,17 @@ pub fn play(
         if matches!(stamped.event, Event::Bytes { .. }) {
             continue;
         }
-        if !fast {
-            if let Some(previous) = previous {
-                offset += Duration::from_millis(stamped.ts.saturating_sub(previous));
-                loop {
-                    let left = offset.saturating_sub(started.elapsed());
-                    if left.is_zero() {
-                        break;
-                    }
-                    if stop.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    thread::sleep(left.min(Duration::from_millis(50)));
+        if let (Speed::Times(times), Some(previous)) = (speed, previous) {
+            offset += Duration::from_millis(stamped.ts.saturating_sub(previous)) / times.max(1);
+            loop {
+                let left = offset.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    break;
                 }
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                thread::sleep(left.min(Duration::from_millis(50)));
             }
         }
         previous = Some(stamped.ts);
@@ -279,6 +312,34 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, Event::Line { text, .. } if text.contains("Hello world!"))));
+    }
+
+    #[test]
+    fn a_faster_speed_divides_the_gaps() {
+        let recorded = vec![
+            Stamped {
+                ts: 1000,
+                event: Event::line("first"),
+            },
+            Stamped {
+                ts: 1400,
+                event: Event::line("second"),
+            },
+        ];
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        let mut seen = 0;
+        play_at(recorded.clone(), Speed::Times(4), &stop, |_| {
+            seen += 1;
+            true
+        });
+        let quick = started.elapsed();
+        assert_eq!(seen, 2);
+        assert!(quick >= Duration::from_millis(100), "{quick:?}");
+        assert!(quick < Duration::from_millis(350), "{quick:?}");
+        let started = Instant::now();
+        play_at(recorded, Speed::Instant, &stop, |_| true);
+        assert!(started.elapsed() < Duration::from_millis(50));
     }
 
     #[test]

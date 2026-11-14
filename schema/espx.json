@@ -1601,6 +1601,7 @@
         "spawn",
         "command_failed",
         "write_failed",
+        "delete_failed",
         "shell_unsupported",
         "tool_missing",
         "board_unreachable",
@@ -2313,6 +2314,10 @@
                 "null"
               ]
             },
+            "since": {
+              "$ref": "#/$defs/Since",
+              "default": "now"
+            },
             "request": {
               "type": "string",
               "const": "record"
@@ -2555,6 +2560,13 @@
           "default": false
         }
       }
+    },
+    "Since": {
+      "type": "string",
+      "enum": [
+        "now",
+        "boot"
+      ]
     },
     "FlashOptions": {
       "type": "object",

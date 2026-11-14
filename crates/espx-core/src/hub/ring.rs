@@ -160,6 +160,18 @@ impl Ring {
             .cloned()
     }
 
+    pub fn since_boot(&self) -> Vec<Sequenced> {
+        let state = self.lock();
+        let boot = state.boot;
+        state
+            .events
+            .iter()
+            .map(|(item, _)| item)
+            .filter(|item| item.seq >= boot)
+            .cloned()
+            .collect()
+    }
+
     pub fn end(&self) -> Cursor {
         Cursor(self.lock().next)
     }

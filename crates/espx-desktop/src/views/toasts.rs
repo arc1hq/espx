@@ -151,6 +151,15 @@ impl Toasts {
         self.show(None, toast, cx);
     }
 
+    pub fn recording_empty(&mut self, label: &str, cx: &mut App) {
+        let toast = Toast::new("Nothing was recorded")
+            .severity(Severity::Info)
+            .description(format!(
+                "{label} printed nothing while it was recording, so no file was kept."
+            ));
+        self.show(None, toast, cx);
+    }
+
     pub fn recording_failed(&mut self, report: &Report, cx: &mut App) {
         self.show(None, reported(report), cx);
     }

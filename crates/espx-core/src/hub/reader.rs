@@ -1,5 +1,6 @@
 use super::ring::Ring;
 use super::Backend;
+use super::Since;
 use crate::board::BoardId;
 use crate::decode::Decoder;
 use crate::error::Error;
@@ -10,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+pub type Recording = Arc<Mutex<Option<PathBuf>>>;
 
 pub const RECONNECT: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(500);
@@ -36,7 +39,7 @@ pub enum Command {
     Reset(Sender<Result<(), Error>>),
     Release(Sender<()>),
     Reacquire(Option<Decoding>, Sender<Result<(), Error>>),
-    Record(Option<Recorder>, Sender<Result<(), Error>>),
+    Record(Option<Recorder>, Since, Sender<Result<(), Error>>),
 }
 
 struct Waiter {
@@ -54,6 +57,7 @@ pub struct Reader {
     pub ring: Arc<Ring>,
     pub decoding: Decoding,
     pub recorder: Option<Recorder>,
+    pub recording: Recording,
     pub commands: Receiver<Command>,
     pub stop: Arc<AtomicBool>,
 }
@@ -146,9 +150,8 @@ impl Reader {
                 live.released = true;
                 let _ = reply.send(());
             }
-            Command::Record(recorder, reply) => {
-                self.recorder = recorder;
-                let _ = reply.send(Ok(()));
+            Command::Record(recorder, since, reply) => {
+                let _ = reply.send(self.start_recording(recorder, since, live));
             }
             Command::Reacquire(decoding, reply) => {
                 if let Some(decoding) = decoding {
@@ -225,12 +228,42 @@ impl Reader {
         }
     }
 
+    fn set_recorder(&mut self, recorder: Option<Recorder>) {
+        *self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = recorder
+            .as_ref()
+            .map(|recorder| recorder.path().to_path_buf());
+        self.recorder = recorder;
+    }
+
+    fn start_recording(
+        &mut self,
+        recorder: Option<Recorder>,
+        since: Since,
+        live: &mut Live,
+    ) -> Result<(), Error> {
+        let Some(mut recorder) = recorder else {
+            self.set_recorder(None);
+            return Ok(());
+        };
+        if since == Since::Boot {
+            self.publish(&mut live.out);
+            for item in self.ring.since_boot() {
+                recorder.write_at(item.ts, &item.event)?;
+            }
+        }
+        self.set_recorder(Some(recorder));
+        Ok(())
+    }
+
     fn record(&mut self, event: &Event, out: &mut Vec<Event>) {
         let Some(recorder) = self.recorder.as_mut() else {
             return;
         };
         if let Err(e) = recorder.write(event) {
-            self.recorder = None;
+            self.set_recorder(None);
             out.push(Event::Warning {
                 message: format!("stopped recording: {e}"),
             });

@@ -2,7 +2,7 @@ use super::{dispatch, navigate, OpenRecording, Page, PlayRecording};
 use crate::console::kilobytes;
 use crate::live::Now;
 use crate::store::Store;
-use espx_core::hub::SessionFile;
+use espx_core::recording::Saved as SessionFile;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Button, ButtonSize, ButtonStyle, EmptyState, Headline, IconButton, IconName, Label, List,

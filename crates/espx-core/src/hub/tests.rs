@@ -703,7 +703,8 @@ fn a_recorded_session_is_byte_exact() {
         .collect();
     assert_eq!(bytes, boot_bytes().concat());
     assert!(recorded.iter().any(|s| s.event == Event::Reset));
-    assert!(session_file(&board).starts_with(crate::paths::sessions().join("58_8C_81_53_AD_2C")));
+    assert!(crate::recording::next_path(&board)
+        .starts_with(crate::paths::sessions().join("58_8C_81_53_AD_2C")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -750,23 +751,33 @@ fn recording_starts_and_stops_on_an_open_session() {
 }
 
 #[test]
-fn session_files_list_each_boards_recordings_newest_first() {
-    let root = std::env::temp_dir().join(format!("espx-session-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let board = root.join("58_8C_81_53_AD_2C");
-    std::fs::create_dir_all(&board).unwrap();
-    std::fs::write(board.join("1000.jsonl"), "{}\n").unwrap();
-    std::fs::write(board.join("2000.jsonl"), "{}\n{}\n").unwrap();
-    std::fs::write(board.join("notes.txt"), "not a recording").unwrap();
-    std::fs::create_dir_all(root.join("other")).unwrap();
-    std::fs::write(root.join("other").join("1500.jsonl"), "").unwrap();
-    let files = super::session_files_in(&root);
-    let started: Vec<Option<u64>> = files.iter().map(|file| file.started).collect();
-    assert_eq!(started, [Some(2000), Some(1500), Some(1000)]);
-    assert_eq!(files[0].folder, "58_8C_81_53_AD_2C");
-    assert_eq!(files[0].bytes, 6);
-    assert!(super::session_files_in(&root.join("missing")).is_empty());
-    let _ = std::fs::remove_dir_all(&root);
+fn a_recording_from_the_last_boot_starts_with_what_the_ring_already_holds() {
+    let dir = std::env::temp_dir().join(format!("espx-hub-record-boot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("boot.jsonl");
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let session = hub.attach(&board, options(None)).unwrap();
+    let mut cursor = Cursor::START;
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    assert_eq!(hub.recording(&board), None);
+
+    hub.record_since(&board, Some(&path), Since::Boot).unwrap();
+    assert_eq!(hub.recording(&board).as_deref(), Some(path.as_path()));
+    let recorded = monitor::read_recording(&path).unwrap();
+    assert_eq!(recorded.first().map(|s| &s.event), Some(&Event::Reset));
+    assert!(recorded
+        .iter()
+        .any(|s| matches!(&s.event, Event::Line { text, .. } if text.contains("Hello world!"))));
+    assert!(recorded.windows(2).all(|pair| pair[0].ts <= pair[1].ts));
+
+    hub.record(&board, None).unwrap();
+    assert_eq!(hub.recording(&board), None);
+    hub.record(&board, Some(&dir.join("again.jsonl"))).unwrap();
+    hub.detach(session);
+    assert_eq!(hub.recording(&board), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn socket(name: &str) -> PathBuf {

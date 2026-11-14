@@ -23,6 +23,7 @@ pub mod lease;
 pub mod manifest;
 pub mod monitor;
 pub mod paths;
+pub mod recording;
 pub mod recover;
 pub mod rustup;
 pub mod scaffold;

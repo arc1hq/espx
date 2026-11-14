@@ -3,7 +3,7 @@ use super::serve::{serve, Server};
 use super::wire::Attached;
 use super::{
     Attachment, Batch, BoardState, Cursor, Filter, FlashOptions, Hub, MonitorOptions, Sequenced,
-    SessionId,
+    SessionId, Since,
 };
 use crate::board::BoardId;
 use crate::cargo::Project;
@@ -166,9 +166,18 @@ impl Handle {
     }
 
     pub fn record(&self, board: &BoardId, path: Option<&Path>) -> Result<(), Error> {
+        self.record_since(board, path, Since::Now)
+    }
+
+    pub fn record_since(
+        &self,
+        board: &BoardId,
+        path: Option<&Path>,
+        since: Since,
+    ) -> Result<(), Error> {
         match &self.kind {
-            Kind::Local { hub, .. } => hub.record(board, path),
-            Kind::Remote(remote) => remote.record(board, path),
+            Kind::Local { hub, .. } => hub.record_since(board, path, since),
+            Kind::Remote(remote) => remote.record_since(board, path, since),
         }
     }
 
