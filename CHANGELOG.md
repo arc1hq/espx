@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 (2026-11-14) cli, desktop
+
 ### First release
 
 espx sets up the Rust toolchain for ESP32, creates esp-hal projects, and builds, flashes and watches the boards on your desk, as a desktop app for Apple silicon Macs, the `espx` command for macOS and Linux, and an MCP server for coding agents. It began as esparc 1.3.0, renamed and rebuilt as one Rust core behind those three.
