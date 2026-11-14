@@ -91,17 +91,6 @@ pub struct Dir {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Example {
-    #[schemars(
-        description = "Example name or path from examples_list, for example `blinky` or `examples/peripheral/gpio/src/main.rs`."
-    )]
-    pub name: String,
-    #[schemars(description = DIR)]
-    pub dir: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct Context {
     #[schemars(description = DIR)]
     pub dir: Option<String>,

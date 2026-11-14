@@ -1,6 +1,6 @@
 use crate::output;
 use espx_core::paths::resolve_dir;
-use espx_core::{boards, cargo::Project, deps, examples, Error};
+use espx_core::{boards, cargo::Project, deps, Error};
 
 pub fn boards(json: bool) {
     if json {
@@ -25,9 +25,5 @@ pub fn deps(dir: &str, json: bool) -> Result<(), Error> {
     } else {
         output::print_deps(&deps);
     }
-    Ok(())
-}
-pub fn examples(dir: &str, name: Option<&str>) -> Result<(), Error> {
-    output::print_source(&examples::read(&Project::open(&resolve_dir(dir))?, name)?);
     Ok(())
 }

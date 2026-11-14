@@ -24,7 +24,7 @@ use std::time::Duration;
 
 const INSTRUCTIONS: &str = "espx builds, flashes and watches bare-metal Rust (esp-hal) firmware on ESP32 boards attached to this machine. \
 Work in a loop: build, flash (or run, which also watches the boot log), monitor_read, fix, repeat. \
-Read context (or the project's AGENTS.md) before writing code, and take pins from board_catalog and API usage from example_read, which serve the project's exact esp-hal release. \
+Read context (or the project's AGENTS.md) before writing code, and take pins from board_catalog and API usage from the esp-hal examples context links to, at the project's exact esp-hal release. \
 Long tools return {job, state: \"running\"} after wait_s; continue with job_wait. \
 Panics come back symbolized, with the source lines around each frame in the project. \
 Only ask a person for help when a result carries needs_human.";
@@ -269,8 +269,6 @@ fn run_direct(
         "project_new" => with!(params::New, |a| tools::project_new(call, &a)),
         "project_info" => with!(params::Dir, |a| tools::project_info(call, &a)),
         "deps" => with!(params::Dir, |a| tools::deps(call, &a)),
-        "examples_list" => with!(params::Dir, |a| tools::examples_list(call, &a)),
-        "example_read" => with!(params::Example, |a| tools::example_read(call, &a)),
         "context" => with!(params::Context, |a| tools::context(call, &a)),
         "reset" => with!(params::Board, |a| tools::reset(call, &a)),
         "monitor_start" => with!(params::MonitorStart, |a| tools::monitor_start(call, &a)),

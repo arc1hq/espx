@@ -192,83 +192,6 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
         }))
 }
 
-pub fn source_archive(url: &str, dest: &Path) -> Result<PathBuf, Error> {
-    static CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let _guard = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if dest.join(".complete").is_file() {
-        return Ok(dest.to_path_buf());
-    }
-    let parent = dest
-        .parent()
-        .ok_or_else(|| Error::Examples("cache path has no parent".into()))?;
-    fs::create_dir_all(parent)?;
-    let stage = parent.join(format!(
-        ".fetch-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    fs::create_dir(&stage)?;
-    let result = (|| {
-        let archive = stage.join("source.tar.gz");
-        let output = exec::capture(
-            "curl",
-            &[
-                "-fsSL",
-                "--retry",
-                "2",
-                "--max-time",
-                "120",
-                "-o",
-                &archive.to_string_lossy(),
-                url,
-            ],
-            None,
-            None,
-        )?;
-        if output.status.code().is_none() {
-            return Err(Error::Interrupted);
-        }
-        if !output.status.success() {
-            return Err(Error::Fetch {
-                url: url.into(),
-                detail: String::from_utf8_lossy(&output.stderr).trim().into(),
-            });
-        }
-        let unpacked = stage.join("source");
-        fs::create_dir(&unpacked)?;
-        let output = exec::capture(
-            "tar",
-            &[
-                "-xzf",
-                &archive.to_string_lossy(),
-                "--strip-components=1",
-                "-C",
-                &unpacked.to_string_lossy(),
-            ],
-            None,
-            None,
-        )?;
-        exec::check_status(output.status, "extracting esp-hal examples")?;
-        if !unpacked.join("examples").is_dir() {
-            return Err(Error::Examples(
-                "tag archive contains no examples directory".into(),
-            ));
-        }
-        fs::write(unpacked.join(".complete"), url)?;
-        match fs::rename(&unpacked, dest) {
-            Ok(()) => (),
-            Err(_) if dest.join(".complete").is_file() => (),
-            Err(error) => return Err(error.into()),
-        }
-        Ok(dest.to_path_buf())
-    })();
-    let _ = fs::remove_dir_all(stage);
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,27 +209,6 @@ mod tests {
         let dir = dir.to_str().unwrap();
         let output = exec::capture("tar", &["-czf", archive, "-C", dir, name], None, None).unwrap();
         assert!(output.status.success());
-    }
-
-    #[test]
-    fn source_cache_is_published_after_extraction_and_reused_offline() {
-        let root = scratch("source-cache");
-        let source = root.join("tag/examples");
-        fs::create_dir_all(&source).unwrap();
-        fs::write(source.join("hello.rs"), "fn main() {}\n").unwrap();
-        let archive = root.join("source.tar.gz");
-        tar(&archive, &root, "tag");
-        let url = format!("file://{}", archive.display());
-        let dest = root.join("cache/esp-hal-v1.1.0");
-        assert_eq!(source_archive(&url, &dest).unwrap(), dest);
-        fs::remove_file(&archive).unwrap();
-        assert_eq!(source_archive(&url, &dest).unwrap(), dest);
-        assert!(dest.join("examples/hello.rs").is_file());
-        let failed = root.join("cache/failed");
-        assert!(source_archive(&url, &failed).is_err());
-        assert!(!failed.exists());
-        assert_eq!(fs::read_dir(root.join("cache")).unwrap().count(), 1);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

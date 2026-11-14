@@ -22,7 +22,7 @@ pub fn list() -> Vec<Resource> {
             .with_mime_type(JSON),
         Resource::new("espx://project/context", "project-context")
             .with_title("Project context")
-            .with_description("Chip, board pins, esp-hal version, matching examples and attached boards for the project espx mcp was started in.")
+            .with_description("Chip, board pins, esp-hal version, the link to its examples and attached boards for the project espx mcp was started in.")
             .with_mime_type(MARKDOWN),
     ];
     for board in boards::BOARDS {
@@ -49,10 +49,6 @@ pub fn templates() -> Vec<ResourceTemplate> {
             .with_title("Board catalog entry")
             .with_description("Pin facts for a known dev board.")
             .with_mime_type(JSON),
-        ResourceTemplate::new("espx://examples/{name}", "example")
-            .with_title("esp-hal example")
-            .with_description("An example from the project's exact esp-hal release, by name or path.")
-            .with_mime_type("text/x-rust"),
     ]
 }
 
@@ -100,15 +96,6 @@ pub fn read(shared: &Arc<Shared>, uri: &str) -> Result<ResourceContents, Error> 
     } else if let Some(id) = path.strip_prefix("catalog/") {
         let board = boards::find(&decode(id))?;
         (serde_json::to_string(board).unwrap_or_default(), JSON)
-    } else if let Some(name) = path.strip_prefix("examples/") {
-        let reply = tools::example_read(
-            &call,
-            &params::Example {
-                name: decode(name),
-                dir: None,
-            },
-        )?;
-        (reply.body.unwrap_or_default(), "text/x-rust")
     } else if let Some(id) = path
         .strip_prefix("boards/")
         .and_then(|rest| rest.strip_suffix("/log"))
@@ -122,7 +109,7 @@ pub fn read(shared: &Arc<Shared>, uri: &str) -> Result<ResourceContents, Error> 
 
 fn unknown(uri: &str) -> Error {
     Error::CommandFailed(format!(
-        "unknown resource {uri}; espx serves espx://boards, espx://boards/{{id}}/log, espx://project/context, espx://catalog/{{board}} and espx://examples/{{name}}"
+        "unknown resource {uri}; espx serves espx://boards, espx://boards/{{id}}/log, espx://project/context and espx://catalog/{{board}}"
     ))
 }
 
@@ -148,7 +135,7 @@ pub fn prompts() -> Vec<Prompt> {
             "port-example",
             Some("Bring an esp-hal example from the project's exact release onto this board."),
             Some(vec![
-                PromptArgument::new("example").with_description("Example name or path from examples_list.").with_required(true),
+                PromptArgument::new("example").with_description("Example name or path under esp-hal's examples directory.").with_required(true),
             ]),
         ),
     ]
@@ -181,7 +168,7 @@ pub fn prompt(
                  1. Run doctor; if anything required is missing, run setup.\n\
                  2. {board}\n\
                  3. Run devices and note the attached board's id. Create the project with project_new (name `{project}`, `board` if known, `board_id` set to that id so flashing is allowed).\n\
-                 4. Build it once so Cargo.lock pins esp-hal, then read context and use examples_list / example_read for the peripherals you need. Use the pins from context or board_catalog, never from memory.\n\
+                 4. Build it once so Cargo.lock pins esp-hal, then read context and take the peripherals you need from the esp-hal examples it links to, which match the release Cargo.lock pins. Use the pins from context or board_catalog, never from memory.\n\
                  5. Write the code in src/bin/main.rs. Log what the firmware does with log::info! (or defmt) so it can be verified.\n\
                  6. build; fix every error from the diagnostics. Then run with `until` set to a line that proves the goal works.\n\
                  7. If the log shows a panic or a reset loop, read monitor_read since \"boot\": the panic frames carry the source lines. Fix, then build and run again.\n\
@@ -209,7 +196,7 @@ pub fn prompt(
             format!(
                 "Port the esp-hal example `{example}` to this project and board.\n\n\
                  1. Read context for the chip, board pins and esp-hal version. If Cargo.lock is missing, build once.\n\
-                 2. example_read `{example}`; it comes from the exact esp-hal release this project resolves, so its API is the one to use.\n\
+                 2. Read `{example}` from the esp-hal examples context links to; the link is the exact esp-hal release this project resolves, so its API is the one to use.\n\
                  3. Adapt the pins to the board (context or board_catalog), keep the project's logging setup, and add any crates or esp-hal features the example needs to Cargo.toml.\n\
                  4. build until it compiles cleanly, then run with `until` set to a line the example prints.\n\
                  5. Report what changed relative to the example and the log lines that show it working."
@@ -247,6 +234,6 @@ mod tests {
         assert!(list()
             .iter()
             .any(|r| r.uri == "espx://catalog/xiao-esp32c6"));
-        assert_eq!(templates().len(), 3);
+        assert_eq!(templates().len(), 2);
     }
 }

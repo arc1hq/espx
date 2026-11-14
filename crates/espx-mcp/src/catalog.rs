@@ -54,12 +54,8 @@ pub fn tools() -> Vec<Tool> {
             "Name, chip, target, toolchain, release binary and size, espx.toml binding and resolved esp-rs crates of a project."),
         tool::<params::Dir>("deps", "Resolved crate versions", Reads, false,
             "The esp-hal family crates (esp-hal, esp-println, esp-backtrace, esp-radio, embassy-executor, defmt, ...) and their exact versions from Cargo.lock."),
-        tool::<params::Dir>("examples_list", "List matching examples", Reads, true,
-            "List the esp-hal examples from the exact release in Cargo.lock that support the project's chip. Fetches that release once."),
-        tool::<params::Example>("example_read", "Read an example", Reads, true,
-            "Print one esp-hal example from the project's exact esp-hal release. Use it instead of remembered esp-hal code: the API changes between releases."),
         tool::<params::Context>("context", "Project context", Reads, false,
-            "Everything an agent needs to write firmware for this project: chip, board pins, esp-hal version and features, matching examples, attached boards and open monitor sessions. The same text as AGENTS.md plus live state."),
+            "Everything an agent needs to write firmware for this project: chip, board pins, esp-hal version and features, the link to the esp-hal examples of that exact release, attached boards and open monitor sessions. The same text as AGENTS.md plus live state."),
         tool::<params::Build>("build", "Build", Changes, false,
             "cargo build --release. Compiler errors and warnings come back as diagnostics with file, line and rustc's rendered message. A job: returns {job, state: \"running\"} after wait_s, with progress notifications."),
         tool::<params::Flash>("flash", "Flash", Destroys, false,
@@ -94,7 +90,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_and_honest_hints() {
         let tools = tools();
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 22);
         for tool in &tools {
             assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
             let hints = tool.annotations.as_ref().unwrap();

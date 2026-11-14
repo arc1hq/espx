@@ -36,9 +36,6 @@ pub enum Error {
     #[error("cannot resolve dependencies: {0}")]
     Dependencies(String),
 
-    #[error("cannot read examples: {0}")]
-    Examples(String),
-
     #[error("failed to load the environment from {path}:\n{message}")]
     EnvCapture { path: String, message: String },
 
@@ -207,7 +204,6 @@ pub enum ErrorCode {
     ProjectExists,
     NotADirectory,
     Dependencies,
-    Examples,
     EnvCapture,
     Spawn,
     CommandFailed,
@@ -274,7 +270,6 @@ impl Error {
             Error::ProjectExists(..) => ErrorCode::ProjectExists,
             Error::NotADirectory(..) => ErrorCode::NotADirectory,
             Error::Dependencies(..) => ErrorCode::Dependencies,
-            Error::Examples(..) => ErrorCode::Examples,
             Error::EnvCapture { .. } => ErrorCode::EnvCapture,
             Error::Spawn { .. } => ErrorCode::Spawn,
             Error::CommandFailed(..) => ErrorCode::CommandFailed,

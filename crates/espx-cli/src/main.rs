@@ -201,7 +201,6 @@ fn run_tooling(command: Command) -> Result<(), Error> {
         } => ops::agent::allow(&dir, json, action, board.as_deref()),
         Command::Board { id, json } => ops::grounding::board(&id, json),
         Command::Deps { dir, json } => ops::grounding::deps(&dir, json),
-        Command::Examples { dir, name } => ops::grounding::examples(&dir, name.as_deref()),
         Command::Doctor { json } => {
             ops::doctor::run(json);
             Ok(())

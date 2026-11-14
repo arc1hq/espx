@@ -223,12 +223,6 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Read examples from the project's exact esp-hal release
-    Examples {
-        name: Option<String>,
-        #[arg(long, default_value = ".")]
-        dir: String,
-    },
     /// Check rustup, cargo, the tools and the Rust targets, offline
     Doctor {
         /// One JSON document on stdout
@@ -291,7 +285,7 @@ pub enum Command {
     },
     /// Print the shell exports that put espx's tools on the PATH: eval "$(espx env)"
     Env,
-    /// Print what an agent needs to write firmware here: chip, board pins, esp-hal version and features, matching examples, attached boards
+    /// Print what an agent needs to write firmware here: chip, board pins, esp-hal version and features, the esp-hal examples link for its exact release, attached boards
     Context {
         /// Project directory
         #[arg(long, default_value = ".")]

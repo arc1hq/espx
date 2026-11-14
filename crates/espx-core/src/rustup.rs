@@ -4,6 +4,7 @@ use crate::exec::{self, Sink};
 use crate::tools;
 
 pub const XTENSA_TOOLCHAIN: &str = "esp";
+pub const RISCV_TOOLCHAIN: &str = "stable";
 
 pub fn ensure() -> Result<(), Error> {
     let env = env::get()?;
@@ -57,19 +58,28 @@ fn program_version(program: &str) -> Option<String> {
 }
 
 pub fn installed_targets() -> Result<Vec<String>, Error> {
-    Ok(parse_first_words(&capture(&[
-        "target",
-        "list",
-        "--installed",
-    ])?))
+    installed("target")
 }
 
 pub fn installed_components() -> Result<Vec<String>, Error> {
-    Ok(parse_first_words(&capture(&[
-        "component",
-        "list",
-        "--installed",
-    ])?))
+    installed("component")
+}
+
+fn installed(kind: &str) -> Result<Vec<String>, Error> {
+    if !has_toolchain(RISCV_TOOLCHAIN) {
+        return Ok(Vec::new());
+    }
+    Ok(parse_first_words(&capture(&list_args(kind))?))
+}
+
+fn list_args(kind: &str) -> [&str; 5] {
+    [kind, "list", "--installed", "--toolchain", RISCV_TOOLCHAIN]
+}
+
+fn change_args<'a>(kind: &'a str, verb: &'a str, names: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![kind, verb, "--toolchain", RISCV_TOOLCHAIN];
+    args.extend_from_slice(names);
+    args
 }
 
 pub fn missing<'a>(wanted: &[&'a str], installed: &[String]) -> Vec<&'a str> {
@@ -87,19 +97,15 @@ fn run(args: &[&str]) -> Result<(), Error> {
 }
 
 pub fn add_targets(targets: &[&str]) -> Result<(), Error> {
-    let mut args = vec!["target", "add"];
-    args.extend_from_slice(targets);
-    run(&args)
+    run(&change_args("target", "add", targets))
 }
 
 pub fn add_component(component: &str) -> Result<(), Error> {
-    run(&["component", "add", component])
+    run(&change_args("component", "add", &[component]))
 }
 
 pub fn remove_targets(targets: &[&str]) -> Result<(), Error> {
-    let mut args = vec!["target", "remove"];
-    args.extend_from_slice(targets);
-    run(&args)
+    run(&change_args("target", "remove", targets))
 }
 
 pub fn uninstall_toolchain(name: &str) -> Result<(), Error> {
@@ -143,6 +149,24 @@ mod tests {
         ));
         assert!(missing(&["rust-src"], &components).is_empty());
         assert_eq!(missing(&["llvm-tools"], &components), vec!["llvm-tools"]);
+    }
+
+    #[test]
+    fn target_and_component_calls_name_the_riscv_toolchain() {
+        assert_eq!(
+            list_args("target"),
+            ["target", "list", "--installed", "--toolchain", "stable"]
+        );
+        assert_eq!(
+            change_args("target", "add", &["riscv32imc-unknown-none-elf"]),
+            [
+                "target",
+                "add",
+                "--toolchain",
+                "stable",
+                "riscv32imc-unknown-none-elf"
+            ]
+        );
     }
 
     #[test]

@@ -509,13 +509,17 @@ fn grounding_on_real_project(project: &Path) {
         .unwrap()
         .iter()
         .any(|dep| dep["name"] == "esp-hal"));
-    let output = espx_ok(&["examples"], project);
-    let listing = stdout(&output);
-    let first = listing.lines().next().expect("at least one example");
-    let source = espx_ok(&["examples", first], project);
-    assert!(stdout(&source).contains("fn main"));
-    let again = espx_ok(&["examples"], project);
-    assert_eq!(listing, stdout(&again));
+    let hal = deps
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dep| dep["name"] == "esp-hal")
+        .unwrap();
+    let context = espx_ok(&["context"], project);
+    assert!(stdout(&context).contains(&format!(
+        "https://github.com/esp-rs/esp-hal/tree/esp-hal-v{}/examples",
+        hal["version"].as_str().unwrap()
+    )));
     let boards = espx_ok(&["boards", "--json"], project);
     let boards: Value = serde_json::from_slice(&boards.stdout).unwrap();
     assert!(boards

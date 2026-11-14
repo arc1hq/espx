@@ -247,7 +247,7 @@ fn tools_list_and_data_tools() {
     let (mut server, _) = Server::start("list");
     let tools = server.request("tools/list", json!({})).result["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 24);
+    assert_eq!(tools.len(), 22);
     let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
     assert_eq!(find("flash")["annotations"]["destructiveHint"], true);
     assert_eq!(find("erase")["annotations"]["destructiveHint"], true);

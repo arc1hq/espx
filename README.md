@@ -17,7 +17,8 @@ The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
   next launch
 - Run builds, flashes and shows the board's output and problems, with Build,
   Flash and Clean beside it on their own
-- each project's crates, its matching esp-hal examples and the agent context
+- each project's crates, a link to the esp-hal examples of its exact release
+  and the agent context
   to copy
 - the toolchain, installed in one click, Xtensa's too
 - attached boards with their pins, espflash's board info, reset, erase, an
@@ -97,8 +98,7 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx boards name <id-or-port> <name>` | name a physical board in `~/.espx/boards.toml` |
 | `espx board <id> [--json]` | one catalog board: its LED, BOOT button and UART pins, USB ids and documentation link |
 | `espx deps [--dir .] [--json]` | the esp-hal crate family versions resolved in the project's `Cargo.lock` |
-| `espx examples [<name>] [--dir .]` | the esp-hal examples for the project's chip from its exact esp-hal release (fetched once, then cached): the list, or one example's source |
-| `espx context [--dir .] [--board B] [--json]` | what an agent needs to write firmware here: chip, board pins, bound board, esp-hal version and features, matching examples, attached boards. The same text `espx new` writes to `AGENTS.md` |
+| `espx context [--dir .] [--board B] [--json]` | what an agent needs to write firmware here: chip, board pins, bound board, esp-hal version and features, the link to the esp-hal examples of that exact release on GitHub, attached boards. The same text `espx new` writes to `AGENTS.md` |
 | `espx mcp` | the Model Context Protocol server for AI agents, on stdio (see [AI agents over MCP](#ai-agents-over-mcp)) |
 | `espx mcp install --client claude-code\|claude-desktop\|cursor\|codex\|vscode [--print]` | add espx to an MCP client: prints the `claude mcp add` / `codex mcp add` command, or writes the client's config file |
 | `espx agent [--dir .] [--json]` | what AI agents may do to boards in the project: the `[agent]` policy in `espx.toml`, boards resolved to ids |
@@ -107,7 +107,7 @@ disk. `ESPX_HOME` overrides `~/.espx`. Nothing is written to `~/.cargo/bin`.
 | `espx log [--json] [--tail N]` | the agent audit log, `~/.espx/agent.log`: every tool call an agent made, with its board, outcome and duration |
 | `espx info [--port P] [--json]` | `espflash board-info` |
 | `espx chips [--json]` | the chip table: id, name, architecture, Rust target, stable or preview |
-| `espx doctor [--json]` | offline check of rustup, cargo, the tools, the RISC-V targets and the optional Xtensa rows |
+| `espx doctor [--json]` | offline check of rustup, cargo, the tools, the RISC-V targets of the `stable` toolchain (whatever the current directory pins) and the optional Xtensa rows |
 | `espx env` | the `export` lines that put the tools (and, for Xtensa, the fork) on your PATH: `eval "$(espx env)"` |
 | `espx update [--check] [--force]` | update espx itself. Tools are updated by re-running `espx setup` |
 | `espx uninstall [--home] [--xtensa] [--targets] [--shell] [--self] [--all] [-i]` | remove what `setup` installed: `~/.espx`, the `esp` toolchain (`espup uninstall`), the RISC-V targets, the shell line, the binary. Flags say what; `-i` asks per item |
@@ -228,8 +228,7 @@ espx board xiao-esp32c6
 cd blinky
 espx build
 espx deps
-espx examples
-espx examples hello_world
+espx context
 ```
 
 `new --board` selects the chip and records the board ID in the generated
@@ -243,13 +242,11 @@ lockfile), reporting every resolved version of esp-hal, esp-radio, esp-rtos,
 esp-println, esp-backtrace, esp-alloc, embassy-executor and defmt. JSON also
 includes each dependency's source. Build first when no lockfile exists.
 
-`examples [name] [--dir .]` downloads the exact `esp-hal-v<version>` tag
-into `~/.espx/cache` (or `$ESPX_HOME/cache`). A completed tag is reused
-without a network request. Without a name it prints repository-relative
-source paths; with a path or an unambiguous example name it prints source.
-Chip restrictions in upstream comments and manifest features filter both
-listing and selection. Git/path dependencies and multiple esp-hal versions
-are errors because a release tag cannot reliably represent them.
+espx does not download the esp-hal examples. `context` (and the `AGENTS.md`
+`espx new` writes) links to them on GitHub at the exact release in
+Cargo.lock, `https://github.com/esp-rs/esp-hal/tree/esp-hal-v<version>/examples`.
+The link appears once a build has pinned one crates.io esp-hal version; a
+git or path dependency has no release tag to link to.
 
 Board and dependency results are covered by the generated schema.
 
@@ -348,7 +345,7 @@ touching nothing but espx's entry.
 | Tools | |
 | --- | --- |
 | `doctor` `setup` `chips` `board_catalog` `devices` `board_info` | the toolchain, the chip and board tables, attached boards by id |
-| `project_new` `project_info` `deps` `examples_list` `example_read` `context` | create and describe a project; the examples come from the exact esp-hal release in Cargo.lock |
+| `project_new` `project_info` `deps` `context` | create and describe a project; `context` links to the esp-hal examples of the exact release in Cargo.lock |
 | `build` `flash` `erase` `reset` `run` | compiler errors as diagnostics with file and line, the image size against the app partition; `run` is build, flash and watch the boot log with `expect` and `reject` patterns |
 | `monitor_start` `monitor_read` `monitor_write` `monitor_stop` | espx's board hub: since boot, filtered by level, module or regex, repeats collapsed, boot reasons named (a watchdog reset says so), panics and CPU exceptions with the source lines around each frame |
 | `job_status` `job_wait` `job_cancel` | long tools return `{job, state: "running"}` after `wait_s` (25 s) and keep going |
@@ -356,7 +353,7 @@ touching nothing but espx's entry.
 Every tool carries `readOnlyHint`/`destructiveHint`, every result a short
 summary plus structured data, and cancelling a call stops its build.
 Resources: `espx://boards`, `espx://boards/{id}/log`,
-`espx://project/context`, `espx://catalog/{board}`, `espx://examples/{name}`.
+`espx://project/context`, `espx://catalog/{board}`.
 Prompts: `new-firmware`, `debug-crash`, `port-example`. An agent may only
 flash, reset or erase a board the project binds in `espx.toml` (see
 [Agents](#agents)), so create projects with `project_new {board_id}` or
@@ -367,7 +364,7 @@ RESET, or replug). `monitor_start {replay}` plays a `monitor --record` file
 through the same tools, for debugging a crash you captured earlier.
 
 `espx new` writes `AGENTS.md` into every project: the espx loop, the
-board's pins, the esp-hal version and where the matching examples are, for
+board's pins, the esp-hal version and the link to its examples, for
 agents that read it before they write code.
 
 ## Xtensa chips

@@ -6,13 +6,13 @@ use crate::config::ProjectConfig;
 use crate::deps::{self, Dependency, API_CRATES};
 use crate::error::Error;
 use crate::espflash::Port;
-use crate::examples;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const BOARD_MARK: &str = "Board: `";
+const EXAMPLES: &str = "https://github.com/esp-rs/esp-hal";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -25,17 +25,9 @@ pub struct Context {
     pub crates: Vec<Dependency>,
     pub hal_features: Vec<String>,
     pub binary: Option<PathBuf>,
-    pub examples: Examples,
+    pub examples: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached: Option<Vec<Port>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub struct Examples {
-    pub tag: Option<String>,
-    pub cache: Option<PathBuf>,
-    pub files: Option<Vec<String>>,
 }
 
 impl Context {
@@ -56,18 +48,9 @@ pub fn gather(dir: &Path, board: Option<&str>) -> Result<Context, Error> {
         Some(id) => Some(boards::find(id)?),
         None => recorded_board(dir),
     };
-    let examples = match examples::cache(&project) {
-        Ok(cache) => Examples {
-            files: examples::cached(&project),
-            tag: Some(cache.tag),
-            cache: Some(cache.dir),
-        },
-        Err(_) => Examples {
-            tag: None,
-            cache: None,
-            files: None,
-        },
-    };
+    let examples = deps::hal(&project)
+        .ok()
+        .and_then(|hal| examples_url(&hal.version));
     let bound = ProjectConfig::load(dir)
         .ok()
         .and_then(|config| config.board_id().map(str::to_string));
@@ -86,6 +69,14 @@ pub fn gather(dir: &Path, board: Option<&str>) -> Result<Context, Error> {
         attached: None,
         project,
     })
+}
+
+pub fn examples_url(version: &str) -> Option<String> {
+    let valid = !version.is_empty()
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte));
+    valid.then(|| format!("{EXAMPLES}/tree/esp-hal-v{version}/examples"))
 }
 
 pub fn attached() -> Vec<Port> {
@@ -245,32 +236,12 @@ fn target_section(context: &Context, text: &mut String) {
 
 fn examples_section(context: &Context, text: &mut String) {
     text.push_str("\n## Examples\n\n");
-    text.push_str("Use the examples from the exact esp-hal release this project resolves, never ones from memory or from another version: the API changes between releases. ");
-    text.push_str("`examples_list` and `example_read` over MCP, or `espx examples` and `espx examples <name>`, list and print the ones that support this chip. ");
-    match (&context.examples.tag, &context.examples.cache) {
-        (Some(tag), Some(cache)) => {
-            let state = if context.examples.files.is_some() {
-                "cached in"
-            } else {
-                "fetched on first use into"
-            };
-            let _ = writeln!(
-                text,
-                "They come from the `{tag}` tag, {state} `{}`.",
-                cache.display()
-            );
+    text.push_str("Take esp-hal usage from the examples of the exact esp-hal release this project resolves, never from memory or from another version: the API changes between releases. ");
+    match &context.examples {
+        Some(url) => {
+            let _ = writeln!(text, "They are at {url}; keep to the ones that support this chip.");
         }
-        _ => text.push_str("They are fetched once Cargo.lock pins esp-hal, so build first.\n"),
-    }
-    if let Some(files) = &context.examples.files {
-        let _ = writeln!(
-            text,
-            "\n{} examples match this chip, for example:\n",
-            files.len()
-        );
-        for file in files.iter().take(12) {
-            let _ = writeln!(text, "- `{file}`");
-        }
+        None => text.push_str("Their link appears here once Cargo.lock pins esp-hal from crates.io, so build first.\n"),
     }
 }
 
@@ -329,6 +300,16 @@ mod tests {
     }
 
     #[test]
+    fn the_examples_link_names_the_exact_release_tag() {
+        assert_eq!(
+            examples_url("1.0.0-rc.1").as_deref(),
+            Some("https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0-rc.1/examples")
+        );
+        assert_eq!(examples_url(""), None);
+        assert_eq!(examples_url("1.0/../x"), None);
+    }
+
+    #[test]
     fn the_board_line_round_trips_through_the_markdown() {
         assert_eq!(
             parse_board("x\n- Board: `xiao-esp32c6` (Seeed)\n").as_deref(),
@@ -357,6 +338,8 @@ mod tests {
         assert!(text.contains("`monitor_read`"));
         assert!(text.contains("Bound board: none"));
         assert!(!text.contains("## Attached"));
+        assert_eq!(context.examples, None);
+        assert!(text.contains("so build first"));
 
         std::fs::write(dir.join("AGENTS.md"), &text).unwrap();
         std::fs::write(
@@ -369,6 +352,16 @@ mod tests {
         assert_eq!(again.bound.as_deref(), Some("58:8C:81:53:AD:2C"));
         assert!(markdown(&again).contains("Bound board: `58:8C:81:53:AD:2C`"));
         assert!(gather(&dir, Some("no-such-board")).is_err());
+
+        std::fs::write(
+            dir.join("Cargo.lock"),
+            "[[package]]\nname = \"esp-hal\"\nversion = \"1.1.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+        )
+        .unwrap();
+        let again = gather(&dir, None).unwrap();
+        let url = "https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples";
+        assert_eq!(again.examples.as_deref(), Some(url));
+        assert!(markdown(&again).contains(url));
 
         let live = Context {
             attached: Some(Vec::new()),

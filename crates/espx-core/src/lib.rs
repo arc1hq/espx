@@ -16,7 +16,6 @@ pub mod env;
 pub mod error;
 pub mod espflash;
 pub mod event;
-pub mod examples;
 pub mod exec;
 pub mod fetch;
 pub mod hub;

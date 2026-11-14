@@ -22,7 +22,7 @@ use espx_core::setup::{self, Progress};
 use espx_core::size::Size;
 use espx_core::tools::{self as toolset, Tool};
 use espx_core::watch::Watch as Script;
-use espx_core::{boards, chips, context, deps, doctor, espflash, examples};
+use espx_core::{boards, chips, context, deps, doctor, espflash};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -516,41 +516,6 @@ pub fn deps(call: &Call, args: &params::Dir) -> Result<Reply, Error> {
         format!("Cargo.lock resolves {}.", listed.join(", ")),
         json!({ "crates": crates }),
     ))
-}
-
-pub fn examples_list(call: &Call, args: &params::Dir) -> Result<Reply, Error> {
-    let project = call.project(args.dir.as_deref())?;
-    let cache = examples::cache(&project)?;
-    let list: Vec<String> = examples::read(&project, None)?
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let chip = project.chip.map_or("this chip", |chip| chip.name);
-    Ok(Reply::ok(
-        format!(
-            "{} from {} support the {chip}. Read one with example_read.",
-            plural(list.len(), "example", "examples"),
-            cache.tag
-        ),
-        json!({ "tag": cache.tag, "examples": list }),
-    )
-    .with_body(list.join("\n")))
-}
-
-pub fn example_read(call: &Call, args: &params::Example) -> Result<Reply, Error> {
-    let project = call.project(args.dir.as_deref())?;
-    let cache = examples::cache(&project)?;
-    let source = examples::read(&project, Some(&args.name))?;
-    Ok(Reply::ok(
-        format!(
-            "{} from {} ({} lines). Adapt it to this project's board pins; the API matches the esp-hal this project resolves.",
-            args.name,
-            cache.tag,
-            source.lines().count()
-        ),
-        json!({ "name": args.name, "tag": cache.tag, "source": source }),
-    )
-    .with_body(source))
 }
 
 pub fn context(call: &Call, args: &params::Context) -> Result<Reply, Error> {

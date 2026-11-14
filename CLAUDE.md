@@ -101,7 +101,6 @@ crates/espx-core/
     chips.rs       Chip table and lookups (id, name, arch, rust_target, stable)
     boards.rs      board table, pin facts, USB identification
     deps.rs        Cargo.lock reader for the esp-hal crate family
-    examples.rs    version-matched esp-hal examples from the release tag
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
                    hub.sock, resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
@@ -113,7 +112,8 @@ crates/espx-core/
     clients.rs     MCP clients (Claude Code, Codex, Cursor, VS Code, Claude Desktop): Machine
                    (where their files and programs are), State (installed, espx's entry),
                    connect/disconnect as a Change (command or file), apply, the espx binary
-    context.rs     Context (project, chip, board, bound board, crates, features, examples, attached), gather, markdown
+    context.rs     Context (project, chip, board, bound board, crates, features, the examples link, attached), gather,
+                   examples_url, markdown
     recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD,
                    flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose)
     env.rs         the process environment every cargo/rustup call gets
@@ -121,7 +121,8 @@ crates/espx-core/
     fetch.rs       curl + sha256 + tar + rename, shared by update and tools
     lease.rs       Lease (wire) and Leases, the hub's table of board leases
     tools.rs       Tool enum, versions, install, esp-generate and espup calls
-    rustup.rs      toolchain/target/component lists, add, version parsers
+    rustup.rs      toolchain/target/component lists (targets and components of
+                   RISCV_TOOLCHAIN, `stable`), add, version parsers
     cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash,
                    flash_logged (piped, with espflash's connection log for progress)
     size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml
@@ -313,7 +314,7 @@ crates/espx-desktop/
                    (config::name_board), the Connections entity, agent policy edits
                    (set_agent, allow_agent, PolicyEdit per project folder), the needs of runs
                    and agents (needs, dismiss_need, cleared when the board is back or a flash
-                   succeeds), gather, fetch_examples and agent_context (core reads on the
+                   succeeds), gather and agent_context (core reads on the
                    background executor for the project's Details); StoreEvent (board plugged
                    in and unplugged, board task started and done, policy changed, needs you),
                    Report (a result's title, detail and whether it failed), BoardTask
@@ -372,9 +373,9 @@ crates/espx-desktop/
                    agent.log activity per client (the newest five each, Show more, an Allow
                    button on a denied call), all on one ListItem::ACTION_COLUMN grid;
                    connection_tag and connection_action
-      project.rs   ProjectView (an entity: tab, its OutputView, the gathered context, the
-                   examples download and the context copy): the status strip and the
-                   Output, Problems and Details tabs (crates, esp-hal examples, agent context)
+      project.rs   ProjectView (an entity: tab, its OutputView, the gathered context and
+                   the context copy): the status strip and the Output, Problems and Details
+                   tabs (crates, the esp-hal examples link, agent context)
   examples/
     gallery.rs     the component gallery, Zed's storybook: GalleryView (every ui component
                    and theme colour, a live TextInput and chip Picker) in its own window;
@@ -485,14 +486,12 @@ pin code generation.
 
 `deps.rs` reads repeated Cargo.lock package sections with `cargo::toml_string`
 and reports the API crates, preserving duplicate versions and source IDs.
-`examples.rs` requires one crates.io esp-hal version and uses
-`fetch::source_archive` to cache its exact release tag. The cache is staged
-under ESPX_HOME/cache and renamed only after extraction, with a completion
-marker. Concurrent callers use separate staging directories; a completed
-tag is never fetched again. Example traversal ignores symlinks and only
-selects listed source files. Both legacy CHIPS comments and newer manifest
-chip features restrict results. Their wire types are part of the generated
-schema.
+espx does not download the esp-hal examples. `context::examples_url` links
+to them at the exact release tag on GitHub,
+`https://github.com/esp-rs/esp-hal/tree/esp-hal-v<version>/examples`, and
+`context::gather` fills `Context.examples` with it only when `deps::hal`
+finds one crates.io esp-hal version in Cargo.lock (a git or path dependency,
+or several versions, have no release tag to link to).
 
 ## Conventions
 
@@ -1195,8 +1194,9 @@ flash needs a person.
 reads the project, the catalog board (`--board`, else the `Board: \`id\``
 line in AGENTS.md or README.md), the bound board id from espx.toml, the
 esp-rs crates from Cargo.lock (or the requirements in Cargo.toml before the
-first build), the esp-hal features, and the matching examples when their tag
-is cached (never fetched here). `espx context` and the `context` tool print
+first build), the esp-hal features, and the link to the esp-hal examples at the
+release Cargo.lock pins (`Context.examples`; before the first build the
+markdown says to build first). `espx context` and the `context` tool print
 the same markdown plus attached boards (`attached: Some(..)`); the tool adds
 open sessions.
 
@@ -1309,7 +1309,15 @@ install. `setup` runs `espup install --targets <xtensa chips> --export-file
 exist. `new` (for an Xtensa chip) and `cargo::run_cargo` (for a project whose
 channel is `esp`) fail with `XtensaToolchainMissing` naming `espx setup
 --chip <chip>` when `rustup toolchain list` has no `esp`, because rustup's own
-failure does not say how to get it. `doctor` shows espup, the `esp` toolchain
+failure does not say how to get it. Targets and `rust-src` belong to
+`rustup::RISCV_TOOLCHAIN`, `stable`, the channel esp-generate writes for
+RISC-V projects: every target and component list, add and remove passes
+`--toolchain stable`, because without it rustup uses whatever the working
+directory's `rust-toolchain.toml` pins (a doctor run inside a project or a
+repository on another channel listed that toolchain's targets). A toolchain
+named that way is installed on demand by rustup, so the list calls first
+check `rustup toolchain list` and report nothing installed when `stable` is
+missing, which keeps `doctor` offline; `setup`'s adds then install it. `doctor` shows espup, the `esp` toolchain
 and the export file as optional rows: dim when absent, never red.
 
 **Tools.** `tools::Tool` knows each tool's name, path (`~/.espx/bin/<name>`)
@@ -1554,19 +1562,15 @@ store and the workspace) only when their phase, problems or state
 changed (a run also when its first output arrives), not for every batch
 of lines.
 
-**Project details.** The Details tab shows what `espx deps`, `espx
-examples` and `espx context` print, read-only. Opening the tab calls
+**Project details.** The Details tab shows what `espx deps` and `espx
+context` print, read-only. Opening the tab calls
 `Store::gather`, `context::gather` on the background executor (each time
 the tab is chosen, so a build that wrote Cargo.lock shows up): the esp-rs
 crates from Cargo.lock (or Cargo.toml's requirements, said so, before the
-first build) and esp-hal's features as `Details` rows, and the examples:
-`context::Examples` lists them only when the exact release tag is already
-in `~/.espx/cache` (never fetched on render), as a `Disclosure` of rows that
-open the file with the system's editor (`cx.open_with_system`) or reveal
-it. When the tag is known but not cached, Download examples runs
-`Store::fetch_examples` (`examples::read`, which fetches the tag through
-`fetch::source_archive`) off the UI thread and gathers again; no Cargo.lock
-says to build first. Copy agent context is `Store::agent_context`:
+first build) and esp-hal's features as `Details` rows, and an esp-hal
+examples section whose Open on GitHub opens `Context.examples` with
+`cx.open_url`; without that link (no Cargo.lock yet) it says to build
+first. Copy agent context is `Store::agent_context`:
 `context::markdown` of the gathered context with the attached boards, the
 exact text `espx context` prints, put on the clipboard.
 

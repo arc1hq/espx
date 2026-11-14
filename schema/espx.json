@@ -215,7 +215,10 @@
           ]
         },
         "examples": {
-          "$ref": "#/$defs/Examples"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "attached": {
           "type": [
@@ -231,8 +234,7 @@
         "project",
         "locked",
         "crates",
-        "hal_features",
-        "examples"
+        "hal_features"
       ]
     },
     "Project": {
@@ -275,32 +277,6 @@
         "name",
         "defmt"
       ]
-    },
-    "Examples": {
-      "type": "object",
-      "properties": {
-        "tag": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cache": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "files": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
-        }
-      }
     },
     "Port": {
       "type": "object",
@@ -1586,7 +1562,6 @@
         "project_exists",
         "not_a_directory",
         "dependencies",
-        "examples",
         "env_capture",
         "spawn",
         "command_failed",
