@@ -21,6 +21,23 @@ pub fn user_home() -> Option<PathBuf> {
     dirs::home_dir()
 }
 
+pub fn cargo_bin() -> Option<PathBuf> {
+    std::env::var_os("CARGO_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| user_home().map(|home| home.join(".cargo")))
+        .map(|dir| dir.join("bin"))
+}
+
+pub const SYSTEM_BINS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
+
+pub fn fallback_bins() -> Vec<PathBuf> {
+    cargo_bin()
+        .into_iter()
+        .chain(SYSTEM_BINS.iter().map(PathBuf::from))
+        .collect()
+}
+
 pub fn espup_home() -> PathBuf {
     user_home()
         .unwrap_or_else(|| PathBuf::from("/tmp"))

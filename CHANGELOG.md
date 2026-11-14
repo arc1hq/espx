@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Rust found from the app
+
+The app finds rustup and cargo when it is opened from the Finder or the Dock.
+
+#### Fixed
+
+- [The Toolchain page](/docs/desktop/toolchain) no longer reports rustup and cargo missing in an app opened from the Finder
+
 ## 0.1.0 (2026-11-14) cli, desktop
 
 ### First release

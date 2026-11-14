@@ -125,21 +125,13 @@ pub fn workdir(product: Product) -> PathBuf {
     ))
 }
 
-pub fn cargo_bin() -> Option<PathBuf> {
-    std::env::var_os("CARGO_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| paths::user_home().map(|home| home.join(".cargo")))
-        .map(|dir| dir.join("bin"))
-}
-
 pub fn updatable(exe: &Path) -> Result<(), Error> {
     if let Some(app) = bundle::app_of(exe) {
         return Err(Error::ManagedByApp {
             app: app.display().to_string(),
         });
     }
-    let in_cargo = cargo_bin().is_some_and(|bin| {
+    let in_cargo = paths::cargo_bin().is_some_and(|bin| {
         let bin = bin.canonicalize().unwrap_or(bin);
         exe.parent() == Some(bin.as_path())
     });
@@ -393,7 +385,7 @@ mod tests {
             )),
             Err(Error::ManagedByApp { .. })
         ));
-        if let Some(bin) = cargo_bin() {
+        if let Some(bin) = paths::cargo_bin() {
             assert!(matches!(
                 updatable(&bin.canonicalize().unwrap_or(bin).join("espx")),
                 Err(Error::ManagedByCargo { .. })

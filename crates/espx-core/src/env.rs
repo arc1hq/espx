@@ -23,20 +23,26 @@ fn build() -> Result<EnvMap, String> {
     } else {
         std::env::vars().collect()
     };
-    Ok(compose(base, &paths::bin_dir()))
+    Ok(compose(base, &paths::bin_dir(), &paths::fallback_bins()))
 }
 
-pub fn compose(mut env: EnvMap, bin: &Path) -> EnvMap {
+pub fn compose(mut env: EnvMap, bin: &Path, fallbacks: &[PathBuf]) -> EnvMap {
     env.remove("RUSTUP_TOOLCHAIN");
     let bin = bin.display().to_string();
     let path = env.remove("PATH").unwrap_or_default();
-    let rest: Vec<&str> = path.split(':').filter(|dir| *dir != bin).collect();
-    let mut joined = bin;
-    for dir in rest {
-        joined.push(':');
-        joined.push_str(dir);
+    let mut dirs: Vec<String> = vec![bin.clone()];
+    dirs.extend(
+        path.split(':')
+            .filter(|dir| !dir.is_empty() && *dir != bin)
+            .map(str::to_string),
+    );
+    for fallback in fallbacks {
+        let fallback = fallback.display().to_string();
+        if !dirs.contains(&fallback) {
+            dirs.push(fallback);
+        }
     }
-    env.insert("PATH".to_string(), joined.trim_end_matches(':').to_string());
+    env.insert("PATH".to_string(), dirs.join(":"));
     env
 }
 
@@ -128,13 +134,39 @@ mod tests {
         base.insert("RUSTUP_TOOLCHAIN".to_string(), "stable".to_string());
         base.insert("HOME".to_string(), "/home/me".to_string());
 
-        let env = compose(base, Path::new("/home/me/.espx/bin"));
+        let env = compose(base, Path::new("/home/me/.espx/bin"), &[]);
         assert_eq!(env["PATH"], "/home/me/.espx/bin:/usr/bin:/bin");
         assert!(!env.contains_key("RUSTUP_TOOLCHAIN"));
         assert_eq!(env["HOME"], "/home/me");
 
-        let empty = compose(EnvMap::new(), Path::new("/x/bin"));
+        let empty = compose(EnvMap::new(), Path::new("/x/bin"), &[]);
         assert_eq!(empty["PATH"], "/x/bin");
+    }
+
+    #[test]
+    fn compose_appends_cargo_and_homebrew_when_an_app_launch_left_them_out() {
+        let fallbacks = [
+            PathBuf::from("/home/me/.cargo/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+        ];
+        let app = compose(
+            env_with_path("/usr/bin:/bin:/usr/sbin:/sbin"),
+            Path::new("/home/me/.espx/bin"),
+            &fallbacks,
+        );
+        assert_eq!(
+            app["PATH"],
+            "/home/me/.espx/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/me/.cargo/bin:/opt/homebrew/bin"
+        );
+        let shell = compose(
+            env_with_path("/opt/homebrew/bin:/home/me/.cargo/bin:/usr/bin"),
+            Path::new("/home/me/.espx/bin"),
+            &fallbacks,
+        );
+        assert_eq!(
+            shell["PATH"],
+            "/home/me/.espx/bin:/opt/homebrew/bin:/home/me/.cargo/bin:/usr/bin"
+        );
     }
 
     #[test]

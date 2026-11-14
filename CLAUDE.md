@@ -109,7 +109,8 @@ crates/espx-core/
     boards.rs      board table, pin facts, USB identification
     deps.rs        Cargo.lock reader for the esp-hal crate family
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
-                   hub.sock, resolve_dir
+                   hub.sock, cargo_bin and fallback_bins (the bin folders an app launch lacks),
+                   resolve_dir
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
                    set_agent and edit_agent (the [agent] table rewritten in place),
                    AgentConfig::allowing and allow_agent (the change that lets a denied call through),
@@ -1457,8 +1458,13 @@ returns the last `tail` entries. `espx log [--json] [--tail N]` prints them;
 **Environment.** `env::get()` builds one environment per process, memoized in
 a `OnceLock`: ours, or the result of sourcing `~/.espx/export-esp.sh` in a
 throwaway bash when that file exists (`env -0`, the file passed as `$1`, never
-interpolated; `BASH_FUNC_*` skipped), then `RUSTUP_TOOLCHAIN` removed and
-`~/.espx/bin` prepended to `PATH`. cargo and rustup get this environment;
+interpolated; `BASH_FUNC_*` skipped), then `RUSTUP_TOOLCHAIN` removed,
+`~/.espx/bin` prepended to `PATH`, and `paths::fallback_bins()` (cargo's bin
+folder, `CARGO_HOME/bin` or `~/.cargo/bin`, then `/opt/homebrew/bin` and
+`/usr/local/bin`) appended when `PATH` lacks them. An app opened from the
+Finder or the Dock gets launchd's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`),
+which has no rustup or cargo, so without them the installed app reported
+Rust missing; a terminal's `PATH` keeps its own order, the fallbacks go last. cargo and rustup get this environment;
 `exec::build_command` does `env_clear().envs(...)`, full replacement, don't
 make it a merge. espflash, esp-generate and espup are run by absolute path
 with the plain environment: they need nothing from it, and skipping the
