@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(error.code(), crate::error::ErrorCode::UploadCorrupted);
         let message = error.to_string();
         assert!(message.contains("MemData") && message.contains("wch-ic.com"));
-        assert!(message.contains("Privacy & Security") && message.contains("native USB"));
+        assert!(message.contains("Driver Extensions") && message.contains("native USB"));
         let newer = lines("Error:   × The bootloader returned an error\n  ├─▶ Error while running FlashDeflData command\n  ╰─▶ Received message has invalid CRC");
         assert!(matches!(
             upload_corrupted(&newer),

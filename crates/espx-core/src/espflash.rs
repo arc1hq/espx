@@ -88,7 +88,7 @@ impl PortWarning {
             path.starts_with("/dev/cu.usbmodem") || path.starts_with("/dev/tty.usbmodem");
         (macos && usb.vid == 0x1A86 && apple_driver).then(|| PortWarning {
             problem: PortProblem::SystemDriver,
-            message: format!("this CH34x bridge runs on macOS's built-in serial driver ({path}, not /dev/cu.wchusbserial…), which corrupts large writes, so flashing will most likely fail. Install WCH's CH34x driver from {WCH_DRIVER} and allow it in System Settings > Privacy & Security, or plug the cable into the board's native USB port (labelled USB on ESP32-S3 DevKits)."),
+            message: format!("this CH34x bridge runs on macOS's built-in serial driver ({path}, not /dev/cu.wchusbserial…), which corrupts large writes, so flashing will most likely fail. Install WCH's CH34x driver from {WCH_DRIVER} and turn it on in System Settings > General > Login Items & Extensions > Driver Extensions, or plug the cable into the board's native USB port (labelled USB on ESP32-S3 DevKits)."),
             driver: WCH_DRIVER.to_string(),
         })
     }

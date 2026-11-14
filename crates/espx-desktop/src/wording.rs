@@ -15,7 +15,16 @@ pub fn need(action: HumanAction) -> &'static str {
     }
 }
 
-pub const UPLOAD_CORRUPTED: &str = "The board answered, but what was sent to it arrived corrupted, so it could not be flashed. Its USB serial chip is probably on the Mac's built-in driver. Install the chip maker's driver and allow it in System Settings, under Privacy & Security, or plug the cable into the board's other USB port, labelled USB.";
+pub fn not_flashed(action: HumanAction) -> &'static str {
+    match action {
+        HumanAction::DownloadMode => {
+            "The board's bootloader did not answer, so nothing was flashed."
+        }
+        HumanAction::Replug => "The board is not plugged in, so nothing was flashed.",
+    }
+}
+
+pub const UPLOAD_CORRUPTED: &str = "The board answered, but what was sent to it arrived corrupted, so it could not be flashed. Its USB serial chip is probably on the Mac's built-in driver. Install the chip maker's driver and turn it on in System Settings, under General, Login Items & Extensions, Driver Extensions, or plug the cable into the board's other USB port, labelled USB.";
 
 pub fn error(error: &Error) -> String {
     match error {
