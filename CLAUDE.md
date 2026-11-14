@@ -1586,6 +1586,13 @@ key is beside it and compiled into the core); its password is the Keychain
 item `espx-release-minisign` of account `espx-release`, piped into minisign
 for each file and never printed. The key never leaves that folder.
 
+CHANGELOG.md is what espx.dev's /changelog renders as a timeline, so each
+release keeps one shape: the `## <version> (<date>) <products>` heading
+(written by the script from `## Unreleased`), a `### ` title, a one-paragraph
+summary, an optional `![alt](/changelog/<version>-light.webp)` screenshot,
+then `#### Added`, `#### Changed` and `#### Fixed`, each a list of short items
+that may link a doc on espx.dev by its root-relative path (`/docs/cli/monitor`).
+
 `scripts/release <version> [--only cli|desktop]` runs these steps, and
 stops at the first failure:
 
