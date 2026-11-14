@@ -389,7 +389,12 @@ flash, reset or erase a board the project binds in `espx.toml` (see
 client's name. When espx cannot get the bootloader to answer, even at 115200
 baud, the result says `needs_human` and what to ask for (hold BOOT and tap
 RESET, or replug). `monitor_start {replay}` plays a `monitor --record` file
-through the same tools, for debugging a crash you captured earlier.
+through the same tools, for debugging a crash you captured earlier. When the
+desktop app or a terminal already watches the board, `monitor_start` joins
+that session (`joined: true`): it resets the board if the project's policy
+allows a reset, reads from the moment it joined, and gives the session the
+project's release binary when it had none, so panics resolve for everyone
+watching.
 
 `espx new` writes `AGENTS.md` into every project: the espx loop, the
 board's pins, the esp-hal version and the link to its examples, for

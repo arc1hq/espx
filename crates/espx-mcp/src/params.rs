@@ -172,7 +172,7 @@ pub struct MonitorStart {
     #[schemars(description = "Serial speed (default 115200, or MONITOR_BAUD).")]
     pub baud: Option<u32>,
     #[schemars(
-        description = "Reset the board when the port opens so the log starts at boot (default true)."
+        description = "Reset the board so the log starts at boot (default true). When the session is already open, the reset needs the project's policy to list the board, as the reset tool does."
     )]
     pub reset: Option<bool>,
     #[schemars(

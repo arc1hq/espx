@@ -1300,6 +1300,28 @@ says so when the last one was the watchdog, a panic or a brownout, or when
 the same reason repeats (a reset loop). Each session remembers its last
 cursor, so `monitor_read` with no `since`/`cursor` returns only what is new.
 
+**Joining a session.** `tools::open_session` (behind `monitor_start` and
+`run`) takes what it reports from the hub's `Attached`: a new session's
+cursor starts at `start`, never at `Cursor::START` (the ring outlives
+sessions, so its start may be an older session's output), and so does a
+joined session another process opened (the desktop app's monitor, a
+terminal's `espx monitor`); the agent's own session keeps its cursor. The
+session's root for source snippets is the root of the decoding it has, so
+frames from another project's ELF are not matched against this project's
+files. `monitor_start` on a joined session resets it through `hub.reset`
+when `reset` is true (the default), like `watch::open_board`, but as an
+agent reset: `Call::allow(Action::Reset)` first, under the agent's holder,
+then the cursor moves to the join. A refused or failed reset does not fail
+the call: the session stays joined, the summary says why it was not reset
+and the data carries `reset_error`. The reply's `joined` and `reused` are
+`Attached.joined`, `reset` says whether the board was reset, and `elf` is
+the binary the session decodes with; the summary names that binary, says
+when it is another build than the project's, and says frames stay
+unresolved when the session took no binary (a server older than wire
+version 5). `run` opens without a reset and reads from `hub.end` taken
+before its flash, whose `Reacquire` gives the session the project's ELF,
+so it needs none of this.
+
 **Needing a person.** When cargo-espflash cannot talk to the bootloader
 (`recover::connection_failed` on its output) the flash is retried once at
 `recover::RETRY_BAUD`; if that fails too, or the board is not on the bus at

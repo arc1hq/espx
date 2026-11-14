@@ -439,6 +439,67 @@ fn replayed_boots_and_panics_are_named_in_the_summary() {
     assert_eq!(flash["isError"], true);
 }
 
+#[test]
+fn joining_an_open_session_resets_it_reads_from_the_join_and_gives_it_the_firmware() {
+    let (mut server, project) = Server::start("joined");
+    let panic = format!("{FIXTURES}/recording-c6-panicreset.jsonl");
+    let first = server.call("monitor_start", json!({"replay": panic}));
+    assert_eq!(first["structuredContent"]["joined"], false, "{first}");
+    assert_eq!(first["structuredContent"]["elf"], Value::Null);
+    std::thread::sleep(Duration::from_secs(3));
+
+    let release = project.join("target/riscv32imac-unknown-none-elf/release");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::copy(
+        Path::new(FIXTURES).join("panicreset-c6.elf"),
+        release.join("c6demo"),
+    )
+    .unwrap();
+    let joined = server.call(
+        "monitor_start",
+        json!({"replay": panic, "dir": project, "reset": true}),
+    );
+    let summary = text(&joined);
+    assert_eq!(joined["isError"], false, "{summary}");
+    assert_eq!(
+        joined["structuredContent"]["session"],
+        first["structuredContent"]["session"]
+    );
+    assert_eq!(joined["structuredContent"]["joined"], true);
+    assert_eq!(joined["structuredContent"]["reused"], true);
+    assert_eq!(joined["structuredContent"]["reset"], true);
+    assert!(
+        joined["structuredContent"]["elf"]
+            .as_str()
+            .unwrap()
+            .ends_with("release/c6demo"),
+        "{joined}"
+    );
+    assert!(summary.contains("backtraces resolve against"), "{summary}");
+    assert!(summary.contains("Reset the board"), "{summary}");
+
+    let read = server.call(
+        "monitor_read",
+        json!({"expect": ["planted panic", "ESP-ROM"], "wait_s": 15}),
+    );
+    let body = text(&read);
+    assert_eq!(
+        read["structuredContent"]["events"][0]["event"], "reset",
+        "{body}"
+    );
+    assert!(body.contains("0x42010336 sig::explode"), "{body}");
+
+    let earlier = server.call(
+        "monitor_read",
+        json!({"since": "start", "expect": ["planted panic", "ESP-ROM"], "wait_s": 5}),
+    );
+    assert!(
+        text(&earlier).contains("0x42010336 ??"),
+        "{}",
+        text(&earlier)
+    );
+}
+
 fn urlencode(text: &str) -> String {
     text.bytes()
         .map(|b| {

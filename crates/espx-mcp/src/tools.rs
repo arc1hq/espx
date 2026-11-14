@@ -1291,26 +1291,49 @@ fn store_cursor(call: &Call, session: SessionId, meta: &Meta) {
     }
 }
 
+struct Opened {
+    session: SessionId,
+    joined: bool,
+    own: bool,
+    start: Cursor,
+    elf: Option<PathBuf>,
+    defmt: bool,
+}
+
 fn open_session(
     call: &Call,
     board: BoardId,
     port: String,
     root: Option<PathBuf>,
     options: MonitorOptions,
-) -> Result<(SessionId, bool), Error> {
+) -> Result<Opened, Error> {
     let existing = call.shared.session_for(board.as_str()).map(|(id, _)| id);
-    let id = call.hub(board.as_str()).attach(&board, options)?.session;
+    let attached = call.hub(board.as_str()).attach(&board, options)?;
+    let root = attached.decoding.root.clone().or(root);
     let mut sessions = call.shared.sessions();
-    let meta = sessions.entry(id).or_insert(Meta {
+    let meta = sessions.entry(attached.session).or_insert(Meta {
         board,
         port,
         root: root.clone(),
-        cursor: Cursor::START,
+        cursor: attached.start,
     });
     if root.is_some() {
         meta.root = root;
     }
-    Ok((id, existing == Some(id)))
+    Ok(Opened {
+        session: attached.session,
+        joined: attached.joined,
+        own: existing == Some(attached.session),
+        start: attached.start,
+        elf: attached.decoding.elf,
+        defmt: attached.decoding.defmt,
+    })
+}
+
+fn rewind(call: &Call, session: SessionId, cursor: Cursor) {
+    if let Some(meta) = call.shared.sessions().get_mut(&session) {
+        meta.cursor = cursor;
+    }
 }
 
 pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Error> {
@@ -1325,7 +1348,7 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
         }
     }
     let board = key(&target);
-    let (session, _) = open_session(
+    let session = open_session(
         call,
         board.clone(),
         target.port.clone(),
@@ -1334,7 +1357,8 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
             reset: false,
             ..MonitorOptions::for_project(Some(&project))
         },
-    )?;
+    )?
+    .session;
     let from = call.hub(board.as_str()).end(session)?;
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     if let Err(error) = &flashed.result {
@@ -1395,48 +1419,103 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
 
 pub fn monitor_start(call: &mut Call, args: &params::MonitorStart) -> Result<Reply, Error> {
     let project = call.optional_project(args.dir.as_deref())?;
+    let wanted = hub::decoding(project.as_ref());
+    let reset = args.reset.unwrap_or(true);
     let options = MonitorOptions {
         baud: args.baud,
-        decoding: hub::decoding(project.as_ref()),
+        decoding: wanted.clone(),
         record: None,
-        reset: args.reset.unwrap_or(true),
+        reset,
     };
-    let (board, port) = if let Some(path) = &args.replay {
+    let dir = call.dir(args.dir.as_deref());
+    let (board, port, target) = if let Some(path) = &args.replay {
         let port = call.shared.recordings.add(&call.dir(Some(path)))?;
-        (BoardId(port.path.clone()), port.path)
+        (BoardId(port.path.clone()), port.path, None)
     } else {
-        let dir = call.dir(args.dir.as_deref());
         let target = call.target(Some(&dir), args.port.as_deref())?;
-        (key(&target), target.port)
+        (key(&target), target.port.clone(), Some(target))
     };
-    let decoding = match (&options.decoding.elf, options.decoding.defmt) {
-        (Some(elf), true) => format!(
-            "; defmt frames and backtraces decode against {}",
-            elf.display()
-        ),
-        (Some(elf), false) => format!("; backtraces resolve against {}", elf.display()),
-        (None, true) => {
-            "; the project has not been built, so defmt frames stay raw until it is".to_string()
+    let root = project.map(|project| project.dir);
+    let opened = open_session(call, board.clone(), port.clone(), root, options)?;
+    let session = opened.session;
+    let mut reset_done = false;
+    let mut reset_skipped = None;
+    if opened.joined && reset {
+        let allowed = target.as_ref().map_or(Ok(()), |target| {
+            Call::allow(Action::Reset, target, Some(&dir))
+        });
+        match allowed.and_then(|()| call.hub(board.as_str()).reset(&board, Some(&call.holder()))) {
+            Ok(()) => {
+                rewind(call, session, opened.start);
+                reset_done = true;
+            }
+            Err(Error::Interrupted) => return Err(Error::Interrupted),
+            Err(error) => reset_skipped = Some(error),
+        }
+    }
+    let decoding = decoding_note(&opened, wanted.elf.as_deref(), wanted.defmt);
+    let read = "Read it with monitor_read (since \"boot\" for the whole boot log, until a pattern to wait for a line).";
+    let reset_note = match (&reset_skipped, reset_done) {
+        (Some(error), _) => format!(" It was not reset: {error}"),
+        (None, true) => " Reset the board, so monitor_read starts at the new boot.".to_string(),
+        (None, false) if opened.joined && !opened.own => {
+            " Left it running; monitor_read starts at what arrives after this call.".to_string()
         }
         (None, false) => String::new(),
     };
-    let root = project.map(|project| project.dir);
-    let (session, reused) = open_session(call, board.clone(), port.clone(), root, options)?;
-    let summary = if reused {
+    let summary = if opened.own {
         format!(
-            "Monitor session {} was already open on {port}. Read it with monitor_read.",
+            "Monitor session {} was already open on {port}{decoding}.{reset_note} {read}",
+            session.0
+        )
+    } else if opened.joined {
+        format!(
+            "Joined monitor session {}, which another espx process already had open on {port} (board {board}){decoding}.{reset_note} {read}",
             session.0
         )
     } else {
         format!(
-            "Monitor session {} is open on {port} (board {board}){decoding}. Read it with monitor_read (since \"boot\" for the whole boot log, until a pattern to wait for a line).",
+            "Monitor session {} is open on {port} (board {board}){decoding}. {read}",
             session.0
         )
     };
     Ok(Reply::ok(
         summary,
-        json!({ "session": session.0, "board": board, "port": port, "reused": reused }),
+        json!({
+            "session": session.0,
+            "board": board,
+            "port": port,
+            "reused": opened.joined,
+            "joined": opened.joined,
+            "reset": reset_done || (!opened.joined && reset),
+            "elf": opened.elf,
+            "reset_error": reset_skipped.as_ref().map(Error::report),
+        }),
     ))
+}
+
+fn decoding_note(opened: &Opened, wanted: Option<&Path>, defmt: bool) -> String {
+    let against = if opened.defmt {
+        "defmt frames and backtraces decode against"
+    } else {
+        "backtraces resolve against"
+    };
+    match (opened.elf.as_deref(), wanted) {
+        (Some(elf), Some(wanted)) if elf != wanted => format!(
+            "; the session already decodes with {}, so {against} that binary, not this project's {}",
+            elf.display(),
+            wanted.display()
+        ),
+        (Some(elf), _) => format!("; {against} {}", elf.display()),
+        (None, Some(_)) => {
+            "; the session could not take this project's binary, so backtraces stay unresolved"
+                .to_string()
+        }
+        (None, None) if defmt => {
+            "; the project has not been built, so defmt frames stay raw until it is".to_string()
+        }
+        (None, None) => String::new(),
+    }
 }
 
 pub fn monitor_read(
