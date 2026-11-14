@@ -14,6 +14,7 @@ const DEPENDENCIES: &[&str] = &[
     "gpui",
     "gpui_platform",
     "jiff",
+    "minisign-verify",
     "object",
     "regex-lite",
     "rmcp",
@@ -43,6 +44,7 @@ const FLAG_OWNERS: &[(&str, &str)] = &[
     ("crates/espx-core/src/fetch.rs", "curl and tar"),
     ("crates/espx-core/src/update.rs", "espx's own update child"),
     ("crates/espx-core/src/clients.rs", "claude and codex"),
+    ("crates/espx-core/src/bundle.rs", "ditto and codesign"),
 ];
 
 const CLAP_FILE: &str = "crates/espx-cli/src/cli.rs";

@@ -17,6 +17,7 @@ pub struct Artifact {
     pub url: String,
     pub sha256: String,
     pub size: Option<u64>,
+    pub signature_url: Option<String>,
 }
 
 pub fn base_url() -> String {
@@ -81,11 +82,8 @@ pub fn text(url: &str) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-pub fn download(artifact: &Artifact, workdir: &Path) -> Result<PathBuf, Error> {
-    fs::create_dir_all(workdir)?;
-    let archive = workdir.join(&artifact.file);
-    let archive_arg = archive.to_string_lossy().into_owned();
-
+pub fn get(url: &str, dest: &Path) -> Result<(), Error> {
+    let dest_arg = dest.to_string_lossy().into_owned();
     let output = exec::capture(
         "curl",
         &[
@@ -95,13 +93,32 @@ pub fn download(artifact: &Artifact, workdir: &Path) -> Result<PathBuf, Error> {
             "--max-time",
             "600",
             "-o",
-            &archive_arg,
-            &artifact.url,
+            &dest_arg,
+            url,
         ],
         None,
         None,
     )?;
-    exec::check_status(output.status, &format!("downloading {}", artifact.file))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    if output.status.code().is_none() {
+        return Err(Error::Interrupted);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(Error::Fetch {
+        url: url.to_string(),
+        detail: match stderr.trim() {
+            "" => "the download failed".to_string(),
+            detail => detail.to_string(),
+        },
+    })
+}
+
+pub fn download(artifact: &Artifact, workdir: &Path) -> Result<PathBuf, Error> {
+    fs::create_dir_all(workdir)?;
+    let archive = workdir.join(&artifact.file);
+    get(&artifact.url, &archive)?;
 
     let actual = sha256_file(&archive)?;
     if actual != artifact.sha256.to_ascii_lowercase() {

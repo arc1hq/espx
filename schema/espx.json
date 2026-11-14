@@ -451,6 +451,12 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "signature_url": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -562,6 +568,9 @@
     "UpdateCheck": {
       "type": "object",
       "properties": {
+        "product": {
+          "$ref": "#/$defs/Product"
+        },
         "current": {
           "type": "string"
         },
@@ -589,9 +598,17 @@
         }
       },
       "required": [
+        "product",
         "current",
         "latest",
         "available"
+      ]
+    },
+    "Product": {
+      "type": "string",
+      "enum": [
+        "cli",
+        "desktop"
       ]
     },
     "Check": {
@@ -1612,6 +1629,12 @@
         "archive_missing",
         "checksum_mismatch",
         "unsupported_platform",
+        "signature_missing",
+        "signature_invalid",
+        "managed_by_app",
+        "managed_by_cargo",
+        "bundle_invalid",
+        "not_bundled",
         "install_failed",
         "not_a_tty",
         "nothing_selected",

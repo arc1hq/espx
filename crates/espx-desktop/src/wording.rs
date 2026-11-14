@@ -134,6 +134,18 @@ fn worded(code: ErrorCode, message: &str) -> String {
             "Could not talk to the board. Check the cable, and make sure no other app has the port open."
         }
         ErrorCode::UnsupportedPlatform => "No espx release is published for this computer.",
+        ErrorCode::SignatureMissing | ErrorCode::SignatureInvalid => {
+            "The update did not carry a valid espx signature, so it was not installed. Try again later."
+        }
+        ErrorCode::ManagedByApp | ErrorCode::ManagedByCargo => {
+            "This copy of espx is updated another way."
+        }
+        ErrorCode::BundleInvalid => {
+            "The downloaded update failed its integrity check, so nothing was replaced. Try again later."
+        }
+        ErrorCode::NotBundled => {
+            "espx is running from a build folder, not as an installed app, so it cannot update itself."
+        }
         ErrorCode::InstallFailed => "Could not replace an installed file.",
         ErrorCode::DeleteFailed => "Could not delete the file.",
         ErrorCode::ShellUnsupported

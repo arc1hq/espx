@@ -130,7 +130,15 @@ crates/espx-core/
                    Written segments from the connection log, debug records hidden), monitor/erase/info calls
     board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
-    update.rs      self-update check, cache, background check
+    update.rs      Product (cli, desktop), the update check for either (latest.txt), download
+                   (sha256, then the minisign signature and its trusted comment), the CLI's
+                   self-install, updatable (ManagedByApp, ManagedByCargo), cache, background check
+    signature.rs   the release public key (PUBLIC_KEY, KEY_ID), trusted_comment, verify
+                   (minisign-verify, streamed, the trusted comment compared exactly)
+    bundle.rs      the macOS app bundle: app_of (the .app an executable runs in), running_app,
+                   bundled_cli, install (ditto into a staging folder beside the app, codesign
+                   verify, swap by rename), relaunch (open the app once this process exits),
+                   link_cli and linked_cli (~/.espx/bin/espx as a link to the app's CLI)
     monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder (write_at for an
                    event's own time), replay, play and play_at (a recording's events with their
                    original gaps, or divided by a Speed, to a callback)
@@ -560,7 +568,8 @@ server.
   for cargo and `cargo espflash`, `espflash.rs` for espflash, `rustup.rs` for
   rustup, `tools.rs` for esp-generate and espup, `fetch.rs` for curl and tar,
   `update.rs` for espx's own update child, `clients.rs` for the `claude` and
-  `codex` CLIs (`FLAG_OWNERS` in `tests/tidy.rs`).
+  `codex` CLIs, `bundle.rs` for `ditto` and `codesign` (`FLAG_OWNERS` in
+  `tests/tidy.rs`).
 - Types live next to the module that owns them. `Chip` in `chips.rs`,
   `Project` in `cargo.rs`, `BoardInfo` and `Port` in `espflash.rs`, `Tool` in
   `tools.rs`, `Artifact` in `fetch.rs`, `Check` and `Status` in `doctor.rs`,
@@ -2582,7 +2591,8 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   zone and `/usr/share/zoneinfo` and bundles no database; chosen over `time`,
   whose local offset refuses to work in a multi-threaded process), and
   for the owned monitor `serialport` without default features so Linux needs
-  no libudev, `defmt-decoder`, `addr2line` and `object`); prefer `std` or a
+  no libudev, `defmt-decoder`, `addr2line` and `object`, and `minisign-verify`
+  for the release signatures); prefer `std` or a
   hand-rolled parser over a new crate.
 - rustc stops before its late lints when name resolution fails, so a build
   with an unresolved name reports no `unused_variables` warning. The

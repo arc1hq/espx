@@ -91,9 +91,27 @@ pub enum Error {
     },
 
     #[error(
-        "no espx release is published for {0}. Build from source: cargo install --path crates/espx"
+        "no espx release is published for {0}. Build from source: cargo install --path crates/espx-cli in a checkout of espx"
     )]
     UnsupportedPlatform(String),
+
+    #[error("the release API listed {file} without a signature, so espx will not install it. Nothing was installed; try again later.")]
+    SignatureMissing { file: String },
+
+    #[error("{file} does not carry a valid espx release signature: {reason}. Nothing was installed. Try again later, and report it at https://github.com/arc1hq/espx/issues if it keeps happening.")]
+    SignatureInvalid { file: String, reason: String },
+
+    #[error("this espx is the command-line tool inside {app}, and it updates with the app. Update the app instead; it checks for updates itself.")]
+    ManagedByApp { app: String },
+
+    #[error("this espx ({path}) was installed by cargo. Update it with `cargo install --path crates/espx-cli` in an up-to-date checkout of espx, or switch to the released espx with `curl -fsSL https://espx.dev/install.sh | sh`.")]
+    ManagedByCargo { path: String },
+
+    #[error("the downloaded app {path} failed its integrity check: {detail}. Nothing was replaced; try the update again.")]
+    BundleInvalid { path: String, detail: String },
+
+    #[error("{0} is not an installed app (it runs from a build folder), so it cannot update itself. Install espx with `curl -fsSL https://espx.dev/install.sh | sh -s -- --desktop`.")]
+    NotBundled(String),
 
     #[error("could not replace {path}: {source}. Re-run where you can write that file, or reinstall with `curl -fsSL https://espx.dev/install.sh | sh`")]
     InstallFailed { path: String, source: io::Error },
@@ -225,6 +243,12 @@ pub enum ErrorCode {
     ArchiveMissing,
     ChecksumMismatch,
     UnsupportedPlatform,
+    SignatureMissing,
+    SignatureInvalid,
+    ManagedByApp,
+    ManagedByCargo,
+    BundleInvalid,
+    NotBundled,
     InstallFailed,
     NotATty,
     NothingSelected,
@@ -293,6 +317,12 @@ impl Error {
             Error::ArchiveMissing { .. } => ErrorCode::ArchiveMissing,
             Error::ChecksumMismatch { .. } => ErrorCode::ChecksumMismatch,
             Error::UnsupportedPlatform(..) => ErrorCode::UnsupportedPlatform,
+            Error::SignatureMissing { .. } => ErrorCode::SignatureMissing,
+            Error::SignatureInvalid { .. } => ErrorCode::SignatureInvalid,
+            Error::ManagedByApp { .. } => ErrorCode::ManagedByApp,
+            Error::ManagedByCargo { .. } => ErrorCode::ManagedByCargo,
+            Error::BundleInvalid { .. } => ErrorCode::BundleInvalid,
+            Error::NotBundled(..) => ErrorCode::NotBundled,
             Error::InstallFailed { .. } => ErrorCode::InstallFailed,
             Error::NotATty(..) => ErrorCode::NotATty,
             Error::NothingSelected => ErrorCode::NothingSelected,

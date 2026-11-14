@@ -47,6 +47,7 @@ fn artifact(body: &str, prefix: &str) -> Option<Artifact> {
         url: get("url")?.to_string(),
         sha256: get("sha256")?.to_string(),
         size: get("size").and_then(|s| s.parse().ok()),
+        signature_url: get("signature_url").map(str::to_string),
     })
 }
 
@@ -124,6 +125,7 @@ mod tests {
     use super::*;
 
     const LATEST: &str = include_str!("../../../tests/fixtures/latest.txt");
+    const LATEST_DESKTOP: &str = include_str!("../../../tests/fixtures/latest-desktop.txt");
     const TOOLS: &str = include_str!("../../../tests/fixtures/tools.txt");
 
     #[test]
@@ -146,7 +148,7 @@ mod tests {
         assert_eq!(release.version, "0.2.0");
         assert_eq!(
             release.notes_url.as_deref(),
-            Some("https://github.com/arc1hq/espx/releases/tag/v0.2.0")
+            Some("https://espx.dev/changelog#0.2.0")
         );
         let artifact = release.artifact.unwrap();
         assert_eq!(artifact.file, "espx-0.2.0-aarch64-apple-darwin.tar.gz");
@@ -154,6 +156,21 @@ mod tests {
         assert!(artifact
             .url
             .starts_with("https://espx.dev/v1/download/0.2.0/"));
+        assert_eq!(
+            artifact.signature_url.as_deref(),
+            Some(
+                "https://espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz.minisig"
+            )
+        );
+    }
+
+    #[test]
+    fn parses_a_desktop_latest_response() {
+        let release = parse_release(LATEST_DESKTOP).unwrap();
+        assert_eq!(release.version, "0.2.0");
+        let artifact = release.artifact.unwrap();
+        assert_eq!(artifact.file, "espx-0.2.0-macos-arm64.zip");
+        assert!(artifact.signature_url.unwrap().ends_with(".zip.minisig"));
     }
 
     #[test]

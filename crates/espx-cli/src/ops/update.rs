@@ -3,11 +3,14 @@ use espx_core::error::Error;
 use espx_core::update;
 
 pub fn run(check_only: bool, force: bool, quiet: bool) -> Result<(), Error> {
+    if !check_only {
+        update::updatable(&update::running_cli()?)?;
+    }
     if !quiet {
         output::step("checking for updates");
     }
 
-    let check = update::check()?;
+    let check = update::check(update::Product::Cli)?;
 
     if !check.available && !force {
         if !quiet {
