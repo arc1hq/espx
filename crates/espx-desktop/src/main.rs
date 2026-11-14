@@ -22,7 +22,7 @@ use std::io::Write;
 use views::{
     BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward,
     InstallToolchain, Navigate, NewProject, OpenFolder, OpenRecording, OpenSettings, Page, Quit,
-    RunAndRecord, RunProject, ShowKeyBindings, ShowRecordingSettings, StopProject,
+    RunAndRecord, RunProject, SelectTheme, ShowKeyBindings, ShowRecordingSettings, StopProject,
     ToggleCommandPalette, ToggleRecord, ToggleSidebar, ToggleTheme, Workspace,
 };
 
@@ -50,6 +50,7 @@ fn view_menu() -> Menu {
         MenuItem::separator(),
         MenuItem::action("Toggle Sidebar", ToggleSidebar),
         MenuItem::action("Toggle Dark Mode", ToggleTheme),
+        MenuItem::action("Select Theme…", SelectTheme),
         MenuItem::separator(),
         MenuItem::action("Check Toolchain Again", CheckToolchain),
         MenuItem::action("Install Toolchain", InstallToolchain),
@@ -146,6 +147,7 @@ fn main() {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-shift-d", ToggleTheme, None),
+                KeyBinding::new("cmd-shift-t", SelectTheme, None),
                 KeyBinding::new("cmd-n", NewProject, None),
                 KeyBinding::new("cmd-o", OpenFolder, None),
                 KeyBinding::new("cmd-r", RunProject, None),

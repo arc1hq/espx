@@ -1,6 +1,6 @@
 use crate::views::{
     BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward, Navigate,
-    NewProject, OpenFolder, OpenSettings, Page, Quit, RunProject, StopProject,
+    NewProject, OpenFolder, OpenSettings, Page, Quit, RunProject, SelectTheme, StopProject,
     ToggleCommandPalette, ToggleRecord, ToggleSidebar, ToggleTheme,
 };
 use espx_core::paths;
@@ -738,6 +738,11 @@ fn key_bindings() -> Vec<SettingItem> {
             "Light or dark mode",
             "Switch to the other appearance.",
             || Box::new(ToggleTheme),
+        ),
+        keys(
+            "Select a theme",
+            "Preview each theme as you move through the list. Return keeps it, Escape goes back.",
+            || Box::new(SelectTheme),
         ),
         keys("Settings", "Open this window.", || Box::new(OpenSettings)),
         keys(

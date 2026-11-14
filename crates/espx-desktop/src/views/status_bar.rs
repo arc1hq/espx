@@ -1,7 +1,7 @@
 use super::{
     dispatch, navigate, CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate,
-    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, TogglePopover, ToggleRecording,
-    ToggleSidebar, ToggleTheme,
+    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, SelectTheme, TogglePopover,
+    ToggleRecording, ToggleSidebar, ToggleTheme,
 };
 use crate::live::{self, Setup};
 use crate::session::Phase;
@@ -167,6 +167,7 @@ fn theme_menu(cx: &App) -> Vec<MenuEntry> {
         theme_entry("Light", ThemeMode::Light, current),
         theme_entry("Dark", ThemeMode::Dark, current),
         theme_entry("Follow system", ThemeMode::System, current),
+        MenuEntry::action("Select theme…", SelectTheme),
     ]
 }
 

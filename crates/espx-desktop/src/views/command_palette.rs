@@ -2,8 +2,8 @@ use super::{
     BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
     GoForward, InstallToolchain, InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor,
     OpenRecording, OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunAndRecord, RunProject,
-    ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme,
-    Travel,
+    SelectTheme, ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar,
+    ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -98,6 +98,7 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
     commands.push(Command::new("Open settings", OpenSettings));
     commands.push(Command::new("Toggle sidebar", ToggleSidebar));
     commands.push(Command::new("Toggle dark mode", ToggleTheme));
+    commands.push(Command::new("Select theme…", SelectTheme));
     match (&store.setup, &store.toolchain) {
         (Setup::Idle | Setup::Failed(_), Some(toolchain)) => {
             commands.push(Command::new("Check toolchain again", CheckToolchain));

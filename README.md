@@ -39,7 +39,8 @@ The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
 - a settings window on Cmd-, saved to `~/.espx/desktop.toml`
 - themes: Stone, Fern, Graphite (high contrast), Heather and Tide, each in a
   light and a dark version; Settings > Appearance picks one for light mode
-  and one for dark mode; a TOML file in `~/.espx/themes` adds your own,
+  and one for dark mode, and Select theme… (Cmd-Shift-T) previews them as
+  you move through the list; a TOML file in `~/.espx/themes` adds your own,
   for example:
 
   ```toml

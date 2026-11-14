@@ -42,6 +42,8 @@ pub trait PickerDelegate: Sized + 'static {
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>);
 
+    fn selection_changed(&mut self, _cx: &mut Context<Picker<Self>>) {}
+
     fn render_match(
         &self,
         index: usize,
@@ -93,6 +95,7 @@ impl<D: PickerDelegate> Picker<D> {
             return;
         }
         self.delegate.set_selected_index(index);
+        self.delegate.selection_changed(cx);
         if scroll {
             self.scroll.scroll_to_item(index);
         }
@@ -115,6 +118,7 @@ impl<D: PickerDelegate> Picker<D> {
         match event {
             InputEvent::Changed(query) => {
                 self.delegate.update_matches(query);
+                self.delegate.selection_changed(cx);
                 self.scroll.scroll_to_item(self.delegate.selected_index());
                 cx.notify();
             }

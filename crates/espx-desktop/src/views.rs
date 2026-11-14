@@ -10,6 +10,7 @@ mod recording;
 mod recordings;
 mod sidebar;
 mod status_bar;
+mod theme_selector;
 mod toasts;
 mod toolchain;
 
@@ -43,6 +44,7 @@ use toasts::Toasts;
 
 pub use board::bind_keys as bind_board_keys;
 pub use recording::bind_keys as bind_recording_keys;
+pub use theme_selector::SelectTheme;
 
 const RESIZE_HANDLE: Pixels = px(6.);
 const CONTENT_MIN_WIDTH: Pixels = px(400.);
@@ -297,7 +299,7 @@ enum Dialog {
 }
 
 struct PaletteLayer {
-    palette: Entity<CommandPalette>,
+    palette: gpui::AnyView,
     _dismissed: Subscription,
 }
 
@@ -440,7 +442,7 @@ impl Workspace {
         palette.focus_handle(cx).focus(window, cx);
         self.popover = None;
         self.command_palette = Some(PaletteLayer {
-            palette,
+            palette: palette.into(),
             _dismissed: dismissed,
         });
         cx.notify();
@@ -1341,6 +1343,9 @@ impl Workspace {
                     workspace.toggle_command_palette(window, cx);
                 }),
             )
+            .on_action(cx.listener(|workspace, _: &SelectTheme, window, cx| {
+                workspace.toggle_theme_selector(window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &ToggleSidebar, _, cx| {
                 workspace.sidebar_open = !workspace.sidebar_open;
                 cx.notify();

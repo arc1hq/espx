@@ -180,11 +180,12 @@ crates/espx-desktop/
                    the app binary and the gallery example use it as `espx_desktop`
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
                    ToggleTheme, OpenSettings, ShowKeyBindings, ShowRecordingSettings), key bindings (Cmd-Q, Cmd-N,
-                   Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
+                   Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-Shift-T select theme, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
                    Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-R record, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
                    (espx with Settings… and Key Bindings, File with New Project…, Open
-                   Folder… and Open Recording…, View, Project with Run, Stop, Run and Record, Record or Stop
+                   Folder… and Open Recording…, View with Toggle Dark Mode and Select
+                   Theme…, Project with Run, Stop, Run and Record, Record or Stop
                    Recording, Build, Flash and Clean, Go with
                    Back, Forward and the fixed pages), one window with a
                    transparent titlebar holding the views::Workspace
@@ -309,6 +310,7 @@ crates/espx-desktop/
                    focus ring, invalid), InputEvent, scroll_to_caret
       picker.rs    Picker (an entity: query TextInput, scrolled match list, selection, actions
                    in the `Picker` key context, bind_keys, DismissEvent) over a PickerDelegate
+                   (selection_changed, called whenever the selection moves)
     connections.rs Connections: the model entity for MCP clients: a 5 s scan of
                    `clients::states` and each unconnected client's connect plan, Connect and
                    Disconnect on the background executor, what each last changed (a scan
@@ -406,11 +408,14 @@ crates/espx-desktop/
                    Toast (title, description, severity, actions)
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
+      theme_selector.rs ThemeSelector (an entity around a Picker of the current appearance's
+                   themes, previewing the selected one), its PickerDelegate, SelectTheme, and
+                   Workspace::toggle_theme_selector, which shows it in the palette's layer
       status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, what
                    is recording, board, agent, light/dark; the popover items toggle their
                    popover, which the workspace hands in and the item anchors above its own
                    edge; a ContextMenu on the toolchain, recording, board, agent items and the
-                   theme button
+                   theme button (Light, Dark, Follow system, Select theme…)
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
                    client's state, Connect), recordings (each with Stop, Stop all)
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
@@ -1503,7 +1508,9 @@ zoom or minimize setting.
 (espx > Key Bindings, the palette's "Show key bindings", `ShowKeyBindings`)
 lists each app action with every binding the keymap has for it
 (`KeyHint::for_action`, newest first), whatever its context, because the
-settings window's focus is not on the workspace's dispatch path.
+settings window's focus is not on the workspace's dispatch path. Select a
+theme is Cmd-Shift-T rather than Zed's Cmd-K Cmd-T (see The theme
+selector).
 
 The store reads `live::Live` on the background executor every second
 (`board::ports(false)`, `config::Names::load`, and an `audit::Tail` of the
@@ -2293,8 +2300,8 @@ focus ring and its dark placeholder, accent, error and focus ring were
 darkened or lightened to pass; nothing else of Stone changed.
 
 People's own themes are TOML files in `~/.espx/themes` (`theme::folder()`),
-read with the workspace's `toml` at launch and each time the settings
-window opens (`theme::reload`). A file is
+read with the workspace's `toml` at launch, each time the settings window
+opens and each time the theme selector opens (`theme::reload`). A file is
 one family: an optional `name` (else the file's stem) and a `[light]` and
 a `[dark]` table, either optional, of tokens by their field name
 (`background`, `text_accent`, `success`, ..), each `"#rrggbb"` or
@@ -2305,6 +2312,24 @@ table adds nothing, and a theme whose name another theme of that appearance
 already has is left out (built-ins win, then file name order). Each is a
 `theme::Problem` that the settings window shows as a banner beside
 desktop.toml's, with Show file.
+
+**The theme selector.** Select theme… in the palette, View > Select Theme…,
+the status bar theme button's menu and Cmd-Shift-T dispatch `SelectTheme`.
+Zed's chord, Cmd-K Cmd-T, does not fit: gpui holds a keystroke that starts
+a longer binding for up to a second (`PENDING_INPUT_TIMEOUT`) before it runs
+the shorter one, so Cmd-K, the palette's own binding, would open the
+palette a second late. `Workspace::toggle_theme_selector` reloads the themes
+and shows a `ThemeSelector` in the palette's layer (`PaletteLayer` holds
+either as an `AnyView`, so Escape, `Dismiss`, a click outside and opening
+the palette close it the same way). It is a `ui::Picker` over the themes of
+the appearance on screen, with the one in use selected and checked. Every
+move of the selection (arrows, typing, the pointer) calls
+`theme::preview`, which shows that theme in every window without writing
+the setting; Enter calls `theme::choose`, which writes `light_theme` or
+`dark_theme`. The selector clears the preview when it is released
+(`cx.on_release`), so any way of closing it without Enter goes back to the
+theme from before, and after Enter the setting already names the previewed
+theme. `PickerDelegate::selection_changed` is the picker's hook for this.
 
 ## Adding things
 
