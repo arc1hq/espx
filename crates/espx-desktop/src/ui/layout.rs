@@ -1,6 +1,8 @@
 use super::{
     prelude::*, ClickHandler, Headline, HeadlineSize, Icon, IconName, IconSize, Label, LabelSize,
+    Tooltip,
 };
+use std::rc::Rc;
 
 #[derive(IntoElement, Default)]
 pub struct Page {
@@ -622,6 +624,145 @@ impl RenderOnce for StatusStrip {
             )
             .when_some(self.progress, |strip, progress| {
                 strip.child(ProgressBar::new(progress))
+            })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub at: f32,
+    pub tone: Option<Severity>,
+    pub label: SharedString,
+}
+
+impl Mark {
+    pub fn new(at: f32, label: impl Into<SharedString>) -> Mark {
+        Mark {
+            at: at.clamp(0., 1.),
+            tone: None,
+            label: label.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn tone(mut self, tone: Option<Severity>) -> Mark {
+        self.tone = tone;
+        self
+    }
+}
+
+type MarkHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct Timeline {
+    id: ElementId,
+    marks: Vec<Mark>,
+    playhead: Option<f32>,
+    on_mark: Option<MarkHandler>,
+}
+
+impl Timeline {
+    const HEIGHT: f32 = 22.;
+    const TRACK: f32 = 4.;
+    const MARK: f32 = 14.;
+
+    pub fn new(id: impl Into<ElementId>) -> Timeline {
+        Timeline {
+            id: id.into(),
+            marks: Vec::new(),
+            playhead: None,
+            on_mark: None,
+        }
+    }
+
+    #[must_use]
+    pub fn marks(mut self, marks: impl IntoIterator<Item = Mark>) -> Timeline {
+        self.marks.extend(marks);
+        self
+    }
+
+    #[must_use]
+    pub fn playhead(mut self, at: Option<f32>) -> Timeline {
+        self.playhead = at.map(|at| at.clamp(0., 1.));
+        self
+    }
+
+    #[must_use]
+    pub fn on_mark(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Timeline {
+        self.on_mark = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Timeline {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors().clone();
+        let track_top = px((Timeline::HEIGHT - Timeline::TRACK) / 2.);
+        let mark_top = px((Timeline::HEIGHT - Timeline::MARK) / 2.);
+        let on_mark = self.on_mark;
+        let marks = self.marks.into_iter().enumerate().map(|(index, mark)| {
+            let fill = mark
+                .tone
+                .map_or(colors.text_muted, |tone| tone.color().color(cx));
+            let handler = on_mark.clone();
+            div()
+                .id(("mark", index))
+                .absolute()
+                .top(mark_top)
+                .left(gpui::relative(mark.at))
+                .ml(px(-4.))
+                .w(px(8.))
+                .h(px(Timeline::MARK))
+                .flex()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(Tooltip::text(mark.label))
+                .child(div().w(px(3.)).h_full().rounded(px(1.5)).bg(fill))
+                .when_some(handler, |element, handler| {
+                    element.on_click(move |_, window, cx| handler(index, window, cx))
+                })
+        });
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .h(px(Timeline::HEIGHT))
+            .flex_none()
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(track_top)
+                    .h(px(Timeline::TRACK))
+                    .rounded_full()
+                    .bg(colors.border),
+            )
+            .when_some(self.playhead, |timeline, at| {
+                timeline.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(track_top)
+                        .h(px(Timeline::TRACK))
+                        .w(gpui::relative(at))
+                        .rounded_full()
+                        .bg(colors.text_placeholder),
+                )
+            })
+            .children(marks)
+            .when_some(self.playhead, |timeline, at| {
+                timeline.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(gpui::relative(at))
+                        .ml(px(-1.))
+                        .w(px(2.))
+                        .h(px(Timeline::HEIGHT))
+                        .rounded(px(1.))
+                        .bg(colors.text),
+                )
             })
     }
 }

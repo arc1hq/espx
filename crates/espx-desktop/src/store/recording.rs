@@ -7,7 +7,7 @@ use crate::wording;
 use espx_core::board::BoardId;
 use espx_core::event::now_ms;
 use espx_core::hub::{Attachment, MonitorOptions, Since};
-use espx_core::recording::{self, Details};
+use espx_core::recording::{self, Details, Saved, Summary};
 use espx_core::Error;
 use espx_desktop::settings::ActiveSettings;
 use gpui::{AppContext, Context, Entity, PathPromptOptions, Task};
@@ -21,6 +21,11 @@ pub struct Recording {
     pub bytes: u64,
     pub quiet: bool,
     _attachment: Attachment,
+}
+
+pub(super) struct Summarized {
+    bytes: u64,
+    summary: Result<Summary, String>,
 }
 
 fn board_key(id: &str) -> String {
@@ -329,6 +334,117 @@ impl Store {
                     store.recording_files = files;
                     cx.notify();
                 }
+                store.summarize(cx);
+            })
+        }));
+    }
+
+    fn summarize(&mut self, cx: &mut Context<Store>) {
+        let files = &self.recording_files;
+        self.summaries
+            .retain(|path, _| files.iter().any(|file| &file.path == path));
+        let wanted: Vec<(PathBuf, u64)> = files
+            .iter()
+            .filter(|file| !self.is_recording(&file.path))
+            .filter(|file| {
+                self.summaries
+                    .get(&file.path)
+                    .is_none_or(|known| known.bytes != file.bytes)
+            })
+            .map(|file| (file.path.clone(), file.bytes))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let read = cx.background_executor().spawn(async move {
+            wanted
+                .into_iter()
+                .map(|(path, bytes)| {
+                    let summary = recording::summary(&path).map_err(|error| wording::error(&error));
+                    (path, bytes, summary)
+                })
+                .collect::<Vec<_>>()
+        });
+        self.summarizing = Some(cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |store, cx| {
+                for (path, bytes, summary) in read {
+                    store.summaries.insert(path, Summarized { bytes, summary });
+                }
+                cx.notify();
+            })
+        }));
+    }
+
+    pub fn summary_of(&self, file: &Saved) -> Option<&Result<Summary, String>> {
+        self.summaries
+            .get(&file.path)
+            .filter(|known| known.bytes == file.bytes)
+            .map(|known| &known.summary)
+    }
+
+    pub fn saved_recording(&self, path: &Path) -> Option<&Saved> {
+        self.recording_files.iter().find(|file| file.path == path)
+    }
+
+    pub fn rename_recording(
+        path: PathBuf,
+        name: String,
+        cx: &mut Context<Store>,
+    ) -> Task<gpui::Result<Result<Details, String>>> {
+        let target = path.clone();
+        let saved = cx
+            .background_executor()
+            .spawn(async move { recording::rename(&target, Some(&name)) });
+        cx.spawn(async move |this, cx| {
+            let result = saved.await;
+            this.update(cx, |store, cx| match result {
+                Ok(details) => {
+                    store.renamed(&path, &details, cx);
+                    Ok(details)
+                }
+                Err(error) => Err(wording::error(&error)),
+            })
+        })
+    }
+
+    fn renamed(&mut self, path: &Path, details: &Details, cx: &mut Context<Store>) {
+        for file in &mut self.recording_files {
+            if file.path == path {
+                file.details = details.clone();
+            }
+        }
+        for (_, replay) in &self.replays {
+            replay.update(cx, |replay, cx| {
+                if replay.path == path {
+                    replay.details = details.clone();
+                    cx.notify();
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn delete_recording(&mut self, path: PathBuf, title: String, cx: &mut Context<Store>) {
+        let target = path.clone();
+        let deleted = cx
+            .background_executor()
+            .spawn(async move { recording::delete(&target) });
+        self.deleting = Some(cx.spawn(async move |this, cx| {
+            let result = deleted.await;
+            this.update(cx, |store, cx| {
+                match result {
+                    Ok(()) => {
+                        store.recording_files.retain(|file| file.path != path);
+                        cx.emit(StoreEvent::RecordingDeleted { title });
+                    }
+                    Err(error) => cx.emit(StoreEvent::RecordingFailed(Report::failed(
+                        format!("Could not delete {title}"),
+                        wording::error(&error),
+                    ))),
+                }
+                store.list_recordings(cx);
+                cx.notify();
             })
         }));
     }
@@ -354,6 +470,13 @@ impl Store {
             .unwrap_or_else(|| folder.replace('_', ":"))
     }
 
+    pub fn saved_board(&self, file: &Saved) -> String {
+        file.details
+            .board
+            .clone()
+            .unwrap_or_else(|| self.folder_label(&file.folder))
+    }
+
     pub fn replays(&self) -> impl Iterator<Item = &Entity<Replay>> {
         self.replays.iter().map(|(_, replay)| replay)
     }
@@ -363,6 +486,13 @@ impl Store {
             .iter()
             .find(|(known, _)| *known == id)
             .map(|(_, replay)| replay)
+    }
+
+    pub fn replay_of(&self, path: &Path, cx: &gpui::App) -> Option<ReplayId> {
+        self.replays
+            .iter()
+            .find(|(_, replay)| replay.read(cx).path == path)
+            .map(|(id, _)| *id)
     }
 
     pub fn pick_recording(cx: &mut Context<Store>) -> Task<gpui::Result<Option<ReplayId>>> {
@@ -381,24 +511,19 @@ impl Store {
     }
 
     pub fn open_recording(&mut self, path: PathBuf, cx: &mut Context<Store>) -> ReplayId {
-        if let Some((id, replay)) = self
+        if let Some((id, _)) = self
             .replays
             .iter()
             .find(|(_, replay)| replay.read(cx).path == path)
         {
-            let (id, replay) = (*id, replay.clone());
-            replay.update(cx, |replay, cx| {
-                if !replay.state.active() {
-                    replay.play(false, cx);
-                }
-            });
-            return id;
+            return *id;
         }
         self.next_replay += 1;
         let id = ReplayId(self.next_replay);
-        let replay = cx.new(|cx| Replay::new(id, path, cx));
-        cx.observe(&replay, |_, _, cx| cx.notify()).detach();
-        replay.update(cx, |replay, cx| replay.play(false, cx));
+        let details = recording::read_details(&path);
+        let sessions = espx_core::paths::sessions();
+        let managed = path.starts_with(&sessions);
+        let replay = cx.new(|cx| Replay::new(id, path, details, managed, cx));
         self.replays.push((id, replay));
         cx.notify();
         id

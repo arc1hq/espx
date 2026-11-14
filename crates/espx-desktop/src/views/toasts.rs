@@ -1,5 +1,5 @@
 use super::{
-    ConfirmErase, Navigate, OpenMonitor, Page, PlayRecording, ReadBoardInfo, ResetBoard, RunAgain,
+    ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardInfo, ResetBoard, RunAgain, ShowRecording,
 };
 use crate::connections::{Outcome, Work};
 use crate::live::{Asker, Need};
@@ -141,8 +141,8 @@ impl Toasts {
             .severity(Severity::Success)
             .description(description)
             .action(ToastAction::new(
-                "Play",
-                PlayRecording {
+                "Open",
+                ShowRecording {
                     path: path.to_path_buf(),
                 },
             ))
@@ -162,6 +162,13 @@ impl Toasts {
             .description(format!(
                 "{label} printed nothing while it was recording, so no file was kept."
             ));
+        self.show(None, toast, cx);
+    }
+
+    pub fn recording_deleted(&mut self, title: &str, cx: &mut App) {
+        let toast = Toast::new(format!("Deleted {title}"))
+            .severity(Severity::Info)
+            .expiry(Expiry::Timed);
         self.show(None, toast, cx);
     }
 

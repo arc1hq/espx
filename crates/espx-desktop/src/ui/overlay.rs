@@ -1,5 +1,6 @@
 use super::{prelude::*, Headline, HeadlineSize, Label, LabelSize};
-use gpui::MouseButton;
+use crate::theme::UI_FONT;
+use gpui::{AnyView, MouseButton};
 
 type DismissHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -287,5 +288,38 @@ impl RenderOnce for Popover {
                         .children(self.footer),
                 )
             })
+    }
+}
+
+pub struct Tooltip {
+    text: SharedString,
+}
+
+impl Tooltip {
+    pub fn text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+        let text = text.into();
+        move |_, cx| {
+            let text = text.clone();
+            cx.new(|_| Tooltip { text }).into()
+        }
+    }
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Tooltip>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let colors = theme.colors();
+        div()
+            .max_w(px(320.))
+            .px(Spacing::Medium.px())
+            .py(Spacing::XSmall.px())
+            .bg(colors.surface)
+            .border_1()
+            .border_color(colors.border)
+            .rounded(px(6.))
+            .shadow(theme.elevated_shadow())
+            .font_family(UI_FONT)
+            .text_color(colors.text)
+            .child(Label::new(self.text.clone()).size(LabelSize::Small))
     }
 }

@@ -22,8 +22,8 @@ use std::io::Write;
 use views::{
     BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward,
     InstallToolchain, Navigate, NewProject, OpenFolder, OpenRecording, OpenSettings, Page, Quit,
-    RunAndRecord, RunProject, ShowKeyBindings, StopProject, ToggleCommandPalette, ToggleRecord,
-    ToggleSidebar, ToggleTheme, Workspace,
+    RunAndRecord, RunProject, ShowKeyBindings, ShowRecordingSettings, StopProject,
+    ToggleCommandPalette, ToggleRecord, ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -129,11 +129,15 @@ fn main() {
             ui::bind_toast_keys(cx);
             settings_ui::bind_keys(cx);
             views::bind_board_keys(cx);
+            views::bind_recording_keys(cx);
             views::bind_new_project_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &ToggleTheme, cx| theme::toggle(cx));
             cx.on_action(|_: &OpenSettings, cx| {
                 cx.defer(|cx| report(settings_ui::open(cx)));
+            });
+            cx.on_action(|_: &ShowRecordingSettings, cx| {
+                cx.defer(|cx| report(settings_ui::open_recordings(cx)));
             });
             cx.on_action(|_: &ShowKeyBindings, cx| {
                 cx.defer(|cx| report(settings_ui::open_key_bindings(cx)));

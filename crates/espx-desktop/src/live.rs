@@ -696,6 +696,57 @@ impl Now {
             None => String::new(),
         }
     }
+
+    fn days_ago(&self, at: &Zoned) -> Option<i32> {
+        let today = self.today?;
+        today.since(at.date()).ok().map(|span| span.get_days())
+    }
+
+    pub fn day(&self, ts: u64) -> String {
+        let Some(at) = zoned(ts, &self.zone) else {
+            return String::new();
+        };
+        let same_year = self.today.is_some_and(|today| today.year() == at.year());
+        match self.days_ago(&at) {
+            Some(0) => "Today".to_string(),
+            Some(1) => "Yesterday".to_string(),
+            Some(2..=6) => at.strftime("%A").to_string(),
+            _ if same_year => at.strftime("%b %-d").to_string(),
+            _ => at.strftime("%b %-d, %Y").to_string(),
+        }
+    }
+
+    pub fn hour_of(&self, ts: u64) -> String {
+        zoned(ts, &self.zone).map_or_else(String::new, |at| at.strftime("%H:%M").to_string())
+    }
+
+    pub fn day_and_time(&self, ts: u64) -> String {
+        let Some(at) = zoned(ts, &self.zone) else {
+            return String::new();
+        };
+        let hour = at.strftime("%H:%M");
+        match self.days_ago(&at) {
+            Some(0) => format!("today at {hour}"),
+            Some(1) => format!("yesterday at {hour}"),
+            _ => format!("{} at {hour}", self.day(ts)),
+        }
+    }
+}
+
+pub fn length(ms: u64) -> String {
+    let seconds = ms / 1000;
+    match seconds {
+        0 => "under a second".to_string(),
+        1..60 => format!("{seconds} s"),
+        60..3600 => match seconds % 60 {
+            0 => format!("{} min", seconds / 60),
+            rest => format!("{} min {rest} s", seconds / 60),
+        },
+        _ => match (seconds % 3600) / 60 {
+            0 => format!("{} h", seconds / 3600),
+            rest => format!("{} h {rest} min", seconds / 3600),
+        },
+    }
 }
 
 pub fn uptime(ms: u64) -> String {
@@ -715,7 +766,7 @@ pub fn ago(ts: u64, now: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_needs, clock, missing_summary, newer, Asker, Now, Policies};
+    use super::{agent_needs, clock, length, missing_summary, newer, Asker, Now, Policies};
     use espx_core::audit::{self, Entry};
     use espx_core::config::{Action, Names};
     use espx_core::recover::{HumanAction, NeedsHuman};
@@ -819,6 +870,26 @@ mod tests {
         let now = Now::at(ts + 60_000, zone.clone());
         assert_eq!(now.time_of(ts), "07:23:27");
         assert_eq!(now.time_of(ts - 86_400_000), "Nov 12 07:23");
+        let day = 86_400_000;
+        assert_eq!(now.day(ts), "Today");
+        assert_eq!(now.day(ts - day), "Yesterday");
+        assert_eq!(now.day(ts - 3 * day), "Monday");
+        assert_eq!(now.day(ts - 30 * day), "Oct 14");
+        assert_eq!(now.day(ts - 400 * day), "Oct 9, 2024");
+        assert_eq!(now.day_and_time(ts), "today at 07:23");
+        assert_eq!(now.day_and_time(ts - day), "yesterday at 07:23");
+        assert_eq!(now.day_and_time(ts - 30 * day), "Oct 14 at 07:23");
+        assert_eq!(now.hour_of(ts), "07:23");
+    }
+
+    #[test]
+    fn lengths_read_in_the_largest_two_units() {
+        assert_eq!(length(400), "under a second");
+        assert_eq!(length(45_900), "45 s");
+        assert_eq!(length(120_000), "2 min");
+        assert_eq!(length(133_000), "2 min 13 s");
+        assert_eq!(length(3_600_000), "1 h");
+        assert_eq!(length(3_840_000), "1 h 4 min");
     }
 
     #[test]

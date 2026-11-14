@@ -42,6 +42,7 @@ use std::path::PathBuf;
 use toasts::Toasts;
 
 pub use board::bind_keys as bind_board_keys;
+pub use recording::bind_keys as bind_recording_keys;
 
 const RESIZE_HANDLE: Pixels = px(6.);
 const CONTENT_MIN_WIDTH: Pixels = px(400.);
@@ -92,6 +93,7 @@ actions!(
         StopProject,
         RunAndRecord,
         ToggleRecord,
+        ShowRecordingSettings,
         GoBack,
         GoForward,
         Dismiss
@@ -237,6 +239,24 @@ pub struct PlayRecording {
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = espx, no_json)]
+pub struct ShowRecording {
+    pub path: PathBuf,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct RenameRecording {
+    pub path: PathBuf,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct ConfirmDeleteRecording {
+    pub path: PathBuf,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
 pub struct CloseRecording {
     pub replay: ReplayId,
 }
@@ -273,6 +293,7 @@ pub fn on_store(
 enum Dialog {
     Erase { board: String, label: String },
     Allow { allow: Allow, label: String },
+    DeleteRecording { path: PathBuf, title: String },
 }
 
 struct PaletteLayer {
@@ -514,6 +535,7 @@ impl Workspace {
             StoreEvent::RecordingsPruned { count } => {
                 self.toasts.recordings_pruned(*count, cx);
             }
+            StoreEvent::RecordingDeleted { title } => self.toasts.recording_deleted(title, cx),
             StoreEvent::BoardAttached { .. }
             | StoreEvent::BoardDetached { .. }
             | StoreEvent::BoardTaskStarted { .. }
@@ -549,7 +571,7 @@ impl Workspace {
         let store = self.store.clone();
         self.recordings
             .entry(id)
-            .or_insert_with(|| cx.new(|_| recording::RecordingView::new(store, id)))
+            .or_insert_with(|| cx.new(|cx| recording::RecordingView::new(store, id, cx)))
             .clone()
     }
 
@@ -620,9 +642,10 @@ impl Workspace {
                 None => vec![current("Projects".into())],
             },
             Page::Recording(id) => {
+                let now = crate::live::Now::system();
                 let title = store
                     .replay(*id)
-                    .map_or_else(|| "Gone".to_string(), |replay| replay.read(cx).title());
+                    .map_or_else(|| "Gone".to_string(), |replay| replay.read(cx).title(&now));
                 vec![parent("Recordings"), slash(), current(title.into())]
             }
         }
@@ -856,6 +879,23 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
+            }
+            Dialog::DeleteRecording { path, title } => {
+                let path = path.clone();
+                let title = title.clone();
+                Modal::new(format!("Delete {title}?"))
+                    .description(
+                        "The recording is removed from this Mac for good, with its name. Recordings being played are closed first.",
+                    )
+                    .action(Button::new("delete-recording-cancel", "Cancel").on_click(close))
+                    .action(
+                        Button::new("delete-recording-confirm", "Delete recording")
+                            .style(ButtonStyle::Destructive)
+                            .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                                workspace.dialog = None;
+                                workspace.delete_recording(path.clone(), title.clone(), cx);
+                            })),
+                    )
             }
         };
         Some(
@@ -1102,6 +1142,58 @@ impl Workspace {
         }))
     }
 
+    fn close_replay(&mut self, id: ReplayId, cx: &mut Context<Workspace>) {
+        self.store
+            .update(cx, |store, cx| store.close_replay(id, cx));
+        self.recordings.remove(&id);
+        if self.page == Page::Recording(id) {
+            self.navigate(Page::Recordings, cx);
+        }
+    }
+
+    fn delete_recording(&mut self, path: PathBuf, title: String, cx: &mut Context<Workspace>) {
+        if let Some(id) = self.store.read(cx).replay_of(&path, cx) {
+            self.close_replay(id, cx);
+        }
+        self.store
+            .update(cx, |store, cx| store.delete_recording(path, title, cx));
+        cx.notify();
+    }
+
+    fn show_recording(&mut self, path: PathBuf, cx: &mut Context<Workspace>) -> ReplayId {
+        let id = self
+            .store
+            .update(cx, |store, cx| store.open_recording(path, cx));
+        self.navigate(Page::Recording(id), cx);
+        id
+    }
+
+    fn play_recording(&mut self, path: PathBuf, cx: &mut Context<Workspace>) {
+        let id = self.show_recording(path, cx);
+        if let Some(replay) = self.store.read(cx).replay(id).cloned() {
+            replay.update(cx, |replay, cx| {
+                if replay.state == crate::replay::Playback::Loading {
+                    replay.play_when_loaded(cx);
+                } else if !replay.state.active() {
+                    replay.play(cx);
+                }
+            });
+        }
+    }
+
+    fn confirm_delete_recording(&mut self, path: PathBuf, cx: &mut Context<Workspace>) {
+        let now = crate::live::Now::system();
+        let title = self.store.read(cx).saved_recording(&path).map_or_else(
+            || crate::replay::title(None, crate::replay::started_of(&path), &path, &now),
+            |file| {
+                crate::replay::title(file.details.name.as_deref(), file.when(), &file.path, &now)
+            },
+        );
+        self.popover = None;
+        self.dialog = Some(Dialog::DeleteRecording { path, title });
+        cx.notify();
+    }
+
     fn page_board(&self, cx: &App) -> Option<String> {
         let store = self.store.read(cx);
         match &self.page {
@@ -1165,22 +1257,27 @@ impl Workspace {
             })
             .detach();
         }))
-        .on_action(cx.listener(|workspace, action: &PlayRecording, _, cx| {
-            let path = action.path.clone();
-            let id = workspace
-                .store
-                .update(cx, |store, cx| store.open_recording(path, cx));
-            workspace.navigate(Page::Recording(id), cx);
+        .on_action(cx.listener(|workspace, action: &ShowRecording, _, cx| {
+            workspace.show_recording(action.path.clone(), cx);
         }))
+        .on_action(cx.listener(|workspace, action: &PlayRecording, _, cx| {
+            workspace.play_recording(action.path.clone(), cx);
+        }))
+        .on_action(
+            cx.listener(|workspace, action: &RenameRecording, window, cx| {
+                let id = workspace.show_recording(action.path.clone(), cx);
+                workspace
+                    .recording_view(id, cx)
+                    .update(cx, |view, cx| view.start_rename(window, cx));
+            }),
+        )
+        .on_action(
+            cx.listener(|workspace, action: &ConfirmDeleteRecording, _, cx| {
+                workspace.confirm_delete_recording(action.path.clone(), cx);
+            }),
+        )
         .on_action(cx.listener(|workspace, action: &CloseRecording, _, cx| {
-            let id = action.replay;
-            workspace
-                .store
-                .update(cx, |store, cx| store.close_replay(id, cx));
-            workspace.recordings.remove(&id);
-            if workspace.page == Page::Recording(id) {
-                workspace.navigate(Page::Home, cx);
-            }
+            workspace.close_replay(action.replay, cx);
         }))
     }
 

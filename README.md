@@ -27,8 +27,11 @@ The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
   recording, from now or from the board's last boot, or Run and record, or
   record every run; a recording in progress shows in the sidebar and the
   status bar until you stop it, and old recordings are deleted past the age
-  or space you choose (named ones are kept); File > Open Recording… plays
-  one back with its timing
+  or space you choose (named ones are kept); the Recordings page groups them
+  by day with what happened in each (boots and why, panics, exceptions), and
+  renames or deletes them; a recording opens whole, with a timeline to jump
+  to a panic or a boot, and plays back with its timing at 1× to 10×, with
+  pause
 - AI agent clients connected or disconnected in one click, what each
   project's agents may do, and their calls as they happen, with one-click
   Allow for a denied one

@@ -179,7 +179,7 @@ crates/espx-desktop/
     lib.rs         the design system as the package's library: fuzzy, settings, theme, ui;
                    the app binary and the gallery example use it as `espx_desktop`
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
-                   ToggleTheme, OpenSettings, ShowKeyBindings), key bindings (Cmd-Q, Cmd-N,
+                   ToggleTheme, OpenSettings, ShowKeyBindings, ShowRecordingSettings), key bindings (Cmd-Q, Cmd-N,
                    Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
                    Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-R record, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
@@ -210,7 +210,8 @@ crates/espx-desktop/
     settings_ui.rs SettingsWindow: the separate settings window (Cmd-,): search field and
                    category navigation on the left, the page or the search results on the right,
                    problems with desktop.toml as banners; its key bindings, open (for the
-                   `views::OpenSettings` action) and open_key_bindings (`ShowKeyBindings`)
+                   `views::OpenSettings` action), open_key_bindings (`ShowKeyBindings`) and
+                   open_recordings (`ShowRecordingSettings`)
     settings_ui/
       page_data.rs Category, SettingItem (title, description, Control), Field and the
                    SelectField presets: the table of every setting, one function per category,
@@ -271,10 +272,12 @@ crates/espx-desktop/
                    flex_none action column; first drops its top margin), Card (fills its container: a grid cell or a sized wrapper), Banner (optionally a title and an
                    element below the message), Callout (a bordered note
                    with no outer margin, for dialogs), EmptyState, Tab and TabBar, ProgressBar,
-                   StatusStrip
+                   StatusStrip, Timeline and Mark (marks along a track at a fraction, each
+                   with a tone, a Tooltip and a click, and an optional playhead)
       overlay.rs   Modal (ModalSize, a scrolling body of children, a footer start slot and
                    actions; centred on a scrim that dismisses on outside click, or in place for the
-                   gallery), Popover (title, rows, footer)
+                   gallery), Popover (title, rows, footer), Tooltip (Tooltip::text, the view
+                   gpui's `tooltip` builds)
       toast.rs     Toast (title, description, Severity or loading, an icon, ToastActions that
                    dispatch an Action, a close button, its Expiry), ToastManager (an entity:
                    add, update, close and promise, a Countdown per toast paused while the
@@ -305,7 +308,9 @@ crates/espx-desktop/
                    time changes), Need and Asker (a flash that needs a person) and
                    agent_needs (the rule that reads them from the log), Toolchain (doctor checks), Setup, Opened (its
                    config, policy, the catalog board its AGENTS.md or README.md records, the
-                   file's stamp, reload) and ProjectId, the setup step wording
+                   file's stamp, reload) and ProjectId, the setup step wording; Now (time_of,
+                   day: Today, Yesterday, a weekday or a date; day_and_time, hour_of), uptime,
+                   ago and length ("2 min 13 s")
     session.rs     RunSession: one project's run, build, flash or clean (Mode, Phase,
                    Problem, its Console, the board it resolved, what it needs from a person): a
                    worker thread resolves the board, builds, shares the board's hub session
@@ -316,8 +321,8 @@ crates/espx-desktop/
                    and code), said (an ErrorReport, by code), need (a HumanAction), holder_name
                    (a lease holder as a person reads it); the core's messages stay the CLI's
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
-                   output.max_lines, each with a sequence number (first, end, get), with a
-                   revision and a start time; Entry::of turns a hub event into an entry
+                   output.max_lines (or unbounded, for a replay), each with a sequence number (first, end, get), with a
+                   revision and a start time; Entry::shows and Entry::of turn a hub event into an entry
                    (a line without a decoded level loses esp-println's `INFO - ` prefix
                    and takes its level, so the level column shows it once; the hub's
                    text is unchanged); kilobytes
@@ -327,10 +332,13 @@ crates/espx-desktop/
     monitor.rs     BoardMonitor: one board's monitor without a project (Watching, its Console):
                    a worker thread holds a hub Attachment and follows it, resumes at its last
                    cursor on the same session, send writes a line plus \n through hub.write
-    replay.rs      Replay: one recording played into its own Console (ReplayId, Playback):
-                   a worker thread reads it with monitor::read_recording and plays it with
-                   monitor::play, original gaps or fast, each event an Entry with its
-                   recorded time; the console's clock starts at the recording's first event
+    replay.rs      Replay: one opened recording in its own unbounded Console (ReplayId,
+                   Playback: Loading, Shown, Playing, Paused, Finished, Failed; SPEEDS): read
+                   with recording::open on the background executor and shown whole, then
+                   play, pause, resume, set_speed, seek and show_all, a worker thread pacing
+                   the events with monitor::play_at; position, elapsed and fraction for the
+                   strip and the timeline, sequence_of an event's console entry; title and
+                   started_of
     store.rs       Store: the model entity: the 1 s poll (board plug/unplug events; it notifies
                    only when Live changed, a run or monitor shows an uptime, or every 10 s for
                    the "ago" times), doctor
@@ -353,7 +361,9 @@ crates/espx-desktop/
                    (the poll: sizes, the hub's own view, nothing using the board, the armed
                    and every-run recordings), run_and_record, streaming, project_on,
                    list_recordings (prune, then recording::saved), folder_label, the replays
-                   (open_recording, pick_recording, close_replay)
+                   (open_recording, replay_of, pick_recording, close_replay), each file's
+                   Summary read on the background executor and cached by size (summary_of),
+                   rename_recording, delete_recording, saved_recording, saved_board
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Stop, the
                    Run split button with Run and record, Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
@@ -386,7 +396,8 @@ crates/espx-desktop/
                    client's state, Connect), recordings (each with Stop, Stop all)
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
                    stream as a virtualized gpui list over the filtered rows; reuse keeps one
-                   per console and returns it as a cached view; the Recorder and its Record
+                   per console and returns it as a cached view; reveal scrolls to an entry
+                   and highlights it; the Recorder and its Record
                    split button or RecordingBadge), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
@@ -411,12 +422,17 @@ crates/espx-desktop/
                    agent.log activity per client (the newest five each, Show more, an Allow
                    button on a denied call), all on one ListItem::ACTION_COLUMN grid;
                    connection_tag and connection_action
-      recordings.rs RecordingsPage: every recording in ~/.espx/sessions (recording::saved,
-                   the store's recording_files), grouped by board, newest first, each with
-                   Play and Show in Finder and an "open" tag when its page is open; Open file…
-      recording.rs RecordingView (an entity per open recording: title, when it was
-                   recorded and how many events, Show in Finder, Close, the playback strip
-                   with Play again, Play fast and Stop, its OutputView)
+      recordings.rs RecordingsPage: what is recording now, then every recording in
+                   ~/.espx/sessions (the store's recording_files) grouped by day, newest first,
+                   each with its name or time, board, project, summary, size, problem tags,
+                   Play and a menu (Rename…, Show in Finder, Delete…); Settings, Open file…,
+                   how much is kept; facts, problem_tags, moment_label and moment_tone, the
+                   wording the replay page shares
+      recording.rs RecordingView (an entity per open recording: the title, renamed in
+                   place in the `RecordingRename` key context, Show in Finder, Delete… and
+                   Close, the facts line, Jump to buttons per kind of moment and the
+                   Timeline, the playback strip with the speeds, Play, Pause, Resume and
+                   Show all, its OutputView), bind_keys
       project.rs   ProjectView (an entity: tab, its OutputView, the gathered context and
                    the context copy): the status strip and the Output, Problems and Details
                    tabs (crates, the esp-hal examples link, agent context)
@@ -1775,19 +1791,59 @@ whose popover (`PopoverKind::Recording`) lists each recording with Stop
 recordings; the Recordings page lists them under Recording now, above the
 saved ones.
 
-**Replay.** Every recording lives on the Recordings page
-(`Page::Recordings`, a fixed sidebar item and in the Go menu), which
-`recording::saved` fills, newest first per board folder, labelled with
-the board's name through `Store::folder_label`; it is listed again at
-launch, on each visit and after each save. File > Open Recording…, the
-page's Open file…, the palette's "Open recording…" and Play
-(`PlayRecording { path }`) open a `replay::Replay` in its own page,
-`Page::Recording(ReplayId)`, under Recordings in the crumb bar: the
-events play into a `Console` with their original gaps through
-`monitor::play`, the same pacing as `espx replay`, so panics, exceptions,
-boots and resets render as they did live, timestamped with the time they
-were recorded. Play again, Play fast and Stop act on the `Replay`; Close
-(`CloseRecording`) drops it. A recording opened twice reuses its page.
+**The Recordings page.** `Page::Recordings` (a fixed sidebar item, the Go
+menu, the palette) lists `recording::saved`, listed again at launch, on
+each visit and after each save or delete, without the files being written
+(those are under Recording now at the top, with Stop). Saved recordings are
+grouped by day (`Now::day`: Today, Yesterday, a weekday, a date), newest
+first. A row's title is the recording's name, else its time of day; its
+description is the board (the label in its `Details`, else
+`Store::folder_label` of its folder), the project, `facts` of its summary
+(length, events, boots) and its size; its tags are the panics, exceptions
+and alarming boot reasons (watchdog, brownout, a reset after a panic). The
+summaries are read on the background executor after each listing, only for
+files whose size changed, and cached in the store (`Store::summary_of`), so
+a row says "reading…" only the first time. A click opens the recording
+(`ShowRecording`), Play opens it and plays it (`PlayRecording`), and the row's
+menu has Rename… (`RenameRecording`: the recording's page with its title in
+edit), Show in Finder and Delete… (`ConfirmDeleteRecording`). Delete asks
+first, in a `Modal` naming the recording, because the file is removed for
+good; the workspace closes its page if it is open, `Store::delete_recording`
+calls `recording::delete` on the background executor and raises
+`RecordingDeleted`, a toast. The header says how many recordings there are,
+their size and what Settings keeps, and has Settings
+(`ShowRecordingSettings`, the settings window at Recordings) and Open
+file….
+
+**Replay.** File > Open Recording…, the page's Open file…, the palette's
+"Open recording…", a row and the saved toast's Open open a
+`replay::Replay` in its own page, `Page::Recording(ReplayId)`, under
+Recordings in the crumb bar; a recording opened twice reuses its page. The
+replay reads the file with `recording::open` on the background executor
+and shows all of it at once (`Playback::Shown`) in an unbounded `Console`,
+so a long recording can be read like a log; nothing is paced until Play.
+Play clears the console and plays the events from the start through
+`monitor::play_at` at the chosen speed (1×, 2×, 5× or 10× the recorded
+gaps), with each entry at the time it was recorded; Pause stops the worker
+at its position, Resume starts a new one there, changing the speed while
+playing restarts the worker at the same position, and Show all delivers the
+rest at once. The strip says where playback is (`00:41 of 02:13`, with a
+progress bar). The page's header is the title (the name, else "Recording
+from today at 14:03"; a click or Rename edits it in place, Enter saves it
+through `recording::rename`, Escape is `CancelRecordingRename` in the
+`RecordingRename` key context), Show in Finder, Delete… and Close; Rename
+and Delete are offered only for recordings under ~/.espx/sessions, so a
+file opened from elsewhere gets no `.toml` beside it. Under it the board,
+project, time, `facts` and size, and the problem tags. "Jump to" has a
+button per kind of moment (panics, exceptions, boots, unplugs, with their
+counts) that reveals the next one, wrapping around, and the `ui::Timeline`
+draws every moment (up to 400) at its time, red for a crash, amber for an
+alarming boot, with a tooltip and a click; the playhead shows while playing
+or paused. A jump `seek`s: during playback a moment not yet played is
+delivered at once with everything before it, and `OutputView::reveal`
+scrolls to its entry (`Replay::sequence_of`, the console sequence of an
+event index), highlights it and turns Follow off. Close (`CloseRecording`)
+drops the replay and goes back to Recordings.
 
 **New project.** Cmd-N, File > New Project…, the New project card on Home,
 the get-started guide and the palette dispatch `NewProject`; the workspace

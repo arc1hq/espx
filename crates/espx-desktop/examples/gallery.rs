@@ -6,9 +6,10 @@ use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, Disclosure,
     EmptyState, Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize,
-    Indicator, KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover,
-    ProgressBar, RecordingBadge, Section, SegmentedControl, Select, SettingGroup, SettingRow,
-    StatusStrip, Switch, Tab, TabBar, Tag, Toast, ToastAction, ToastManager, TOAST_WIDTH,
+    Indicator, KeyHint, Label, LabelSize, List, ListItem, Mark, Page, Picker, PickerDelegate,
+    Popover, ProgressBar, RecordingBadge, Section, SegmentedControl, Select, SettingGroup,
+    SettingRow, StatusStrip, Switch, Tab, TabBar, Tag, Timeline, Toast, ToastAction, ToastManager,
+    TOAST_WIDTH,
 };
 use espx_desktop::ui::{
     Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, Expiry, FocusToasts, FormField,
@@ -1250,6 +1251,19 @@ fn indicator_samples() -> Vec<AnyElement> {
             .into_any_element(),
         Section::new("Recording badge")
             .description("RecordingBadge: what is being recorded, with its time and size, and a stop button that can be busy.")
+            .into_any_element(),
+        Section::new("Timeline")
+            .description("Timeline: marks along a recording, each with a tooltip and a click, and a playhead.")
+            .into_any_element(),
+        Timeline::new("timeline-sample")
+            .marks([
+                Mark::new(0., "00:00 · Boot, reset over USB"),
+                Mark::new(0.32, "00:41 · Panic: index out of bounds").tone(Some(Severity::Error)),
+                Mark::new(0.34, "00:43 · Boot, reset after a panic").tone(Some(Severity::Warning)),
+                Mark::new(0.8, "01:47 · Unplugged"),
+            ])
+            .playhead(Some(0.55))
+            .on_mark(|_, _, _| {})
             .into_any_element(),
         row()
             .child(RecordingBadge::new("badge-plain", "REC 00:12"))

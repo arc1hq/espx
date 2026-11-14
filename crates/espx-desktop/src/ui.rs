@@ -24,11 +24,12 @@ pub use label::{
     Headline, HeadlineSize, HighlightedLabel, KeyHint, Label, LabelSize, RecordingBadge, Tag,
 };
 pub use layout::{
-    Banner, Callout, Card, EmptyState, Page, ProgressBar, Section, StatusStrip, Tab, TabBar,
+    Banner, Callout, Card, EmptyState, Mark, Page, ProgressBar, Section, StatusStrip, Tab, TabBar,
+    Timeline,
 };
 pub use list::{Details, Disclosure, List, ListItem, SettingGroup, SettingRow};
 pub use menu::{bind_keys as bind_menu_keys, ContextMenu, DropdownMenu, MenuEntry, SplitButton};
-pub use overlay::{Modal, ModalSize, Popover};
+pub use overlay::{Modal, ModalSize, Popover, Tooltip};
 pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
 pub use select::Select;
 pub use toast::{

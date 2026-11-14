@@ -39,10 +39,16 @@ impl Entry {
         }
     }
 
+    pub fn shows(event: &Event) -> bool {
+        !matches!(event, Event::Bytes { .. } | Event::Flashing { .. })
+    }
+
     pub fn of(item: Sequenced) -> Option<Entry> {
         let Sequenced { ts, event, .. } = item;
+        if !Entry::shows(&event) {
+            return None;
+        }
         match event {
-            Event::Bytes { .. } | Event::Flashing { .. } => None,
             Event::Flashed { bytes, ms } => Some(Entry::Note {
                 ts,
                 note: Note::Flash,
@@ -89,6 +95,7 @@ pub struct Console {
     first: u64,
     revision: u64,
     started: u64,
+    bounded: bool,
 }
 
 impl Console {
@@ -98,6 +105,14 @@ impl Console {
             first: 0,
             revision: 0,
             started: now_ms(),
+            bounded: true,
+        }
+    }
+
+    pub fn unbounded() -> Console {
+        Console {
+            bounded: false,
+            ..Console::new()
         }
     }
 
@@ -130,7 +145,11 @@ impl Console {
         if entries.is_empty() {
             return;
         }
-        let limit = cx.settings().output.max_lines.max(1);
+        let limit = if self.bounded {
+            cx.settings().output.max_lines.max(1)
+        } else {
+            usize::MAX
+        };
         self.entries.extend(entries);
         let excess = self.entries.len().saturating_sub(limit);
         self.entries.drain(..excess);

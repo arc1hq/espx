@@ -56,6 +56,10 @@ pub fn open_key_bindings(cx: &mut App) -> gpui::Result<()> {
     open_at(Some(Category::KeyBindings), cx)
 }
 
+pub fn open_recordings(cx: &mut App) -> gpui::Result<()> {
+    open_at(Some(Category::Recordings), cx)
+}
+
 fn open_at(category: Option<Category>, cx: &mut App) -> gpui::Result<()> {
     let existing = cx
         .windows()

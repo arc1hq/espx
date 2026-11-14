@@ -19,6 +19,7 @@ use jiff::tz::TimeZone;
 use std::collections::VecDeque;
 
 const STICK: f32 = 48.;
+const REVEAL_ABOVE: usize = 3;
 const OVERDRAW: f32 = 400.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,6 +403,7 @@ pub struct OutputView {
     measured: Option<(Option<OutputClock>, Pixels)>,
     placeholder: SharedString,
     recorder: Option<Recorder>,
+    highlight: Option<u64>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -433,6 +435,7 @@ impl OutputView {
             measured: None,
             placeholder: placeholder.into(),
             recorder: None,
+            highlight: None,
             _subscriptions: subscriptions,
         };
         view.rebuild(cx);
@@ -472,6 +475,22 @@ impl OutputView {
                 cx.notify();
             }
         });
+    }
+
+    pub fn reveal(&mut self, sequence: u64, cx: &mut Context<OutputView>) {
+        self.sync(cx);
+        let index = self.rows.partition_point(|shown| *shown < sequence);
+        let Some(found) = self.rows.get(index).or_else(|| self.rows.back()).copied() else {
+            return;
+        };
+        let index = self.rows.partition_point(|shown| *shown < found);
+        self.follow = false;
+        self.highlight = Some(found);
+        self.list.scroll_to(ListOffset {
+            item_ix: index.saturating_sub(REVEAL_ABOVE),
+            offset_in_item: px(0.),
+        });
+        cx.notify();
     }
 
     fn cached(view: Entity<OutputView>) -> AnyElement {
@@ -567,6 +586,7 @@ impl OutputView {
     fn toggle_follow(&mut self, cx: &mut Context<OutputView>) {
         self.follow = !self.follow;
         if self.follow {
+            self.highlight = None;
             self.scroll_to_end();
         }
         cx.notify();
@@ -675,12 +695,20 @@ fn row(
     stamps: Option<&Stamps>,
     cx: &App,
 ) -> AnyElement {
+    let mut highlighted = false;
     let drawn = view.upgrade().and_then(|view| {
         let view = view.read(cx);
-        let shown = view.console.read(cx).get(*view.rows.get(index)?)?;
+        let sequence = *view.rows.get(index)?;
+        highlighted = view.highlight == Some(sequence);
+        let shown = view.console.read(cx).get(sequence)?;
         entry(shown, stamps, cx)
     });
-    v_flex().w_full().children(drawn).into_any_element()
+    let colors = cx.theme().colors();
+    v_flex()
+        .w_full()
+        .when(highlighted, |row| row.bg(colors.ghost_element_selected))
+        .children(drawn)
+        .into_any_element()
 }
 
 impl Render for OutputView {

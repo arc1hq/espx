@@ -1,6 +1,7 @@
 mod recording;
 
 pub use recording::Recording;
+use recording::Summarized;
 
 use crate::connections::Connections;
 use crate::live::{
@@ -74,6 +75,9 @@ pub enum StoreEvent {
     RecordingFailed(Report),
     RecordingsPruned {
         count: usize,
+    },
+    RecordingDeleted {
+        title: String,
     },
 }
 
@@ -183,6 +187,9 @@ pub struct Store {
     replays: Vec<(ReplayId, Entity<Replay>)>,
     next_replay: u64,
     pub recording_files: Vec<Saved>,
+    summaries: HashMap<PathBuf, Summarized>,
+    summarizing: Option<Task<gpui::Result<()>>>,
+    deleting: Option<Task<gpui::Result<()>>>,
     listing: Option<Task<gpui::Result<()>>>,
 }
 
@@ -259,6 +266,9 @@ impl Store {
             replays: Vec::new(),
             next_replay: 0,
             recording_files: Vec::new(),
+            summaries: HashMap::new(),
+            summarizing: None,
+            deleting: None,
             listing: None,
             _connections: observed,
             state: DesktopState::load(&state::file()),
