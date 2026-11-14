@@ -49,8 +49,10 @@ pub fn connection_action(
 ) -> Option<Button> {
     let client = connection.client();
     let button = match connections.work(client) {
-        Some(Work::Connecting) => Button::new(id, "Connecting…").disabled(true),
-        Some(Work::Disconnecting) => Button::new(id, "Disconnecting…").disabled(true),
+        Some(Work::Connecting) => Button::new(id, "Connecting…").busy(true),
+        Some(Work::Disconnecting) => Button::new(id, "Disconnecting…")
+            .style(ButtonStyle::Subtle)
+            .busy(true),
         None if connection.state.connected() => Button::new(id, "Disconnect")
             .style(ButtonStyle::Subtle)
             .on_click(dispatch(DisconnectClient { client })),

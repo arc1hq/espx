@@ -1,7 +1,7 @@
 use super::{prelude::*, IconName, InputEvent, InputField, Label, TextInput};
 use gpui::{
-    actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels,
-    ScrollHandle, Subscription,
+    actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    MouseMoveEvent, Pixels, ScrollHandle, Subscription,
 };
 
 actions!(
@@ -168,8 +168,8 @@ impl<D: PickerDelegate> Picker<D> {
             .rounded(px(5.))
             .cursor_pointer()
             .when(selected, |row| row.bg(background))
-            .on_hover(cx.listener(move |picker, hovered: &bool, _, cx| {
-                if *hovered {
+            .on_mouse_move(cx.listener(move |picker, _: &MouseMoveEvent, _, cx| {
+                if picker.delegate.selected_index() != index {
                     picker.set_selected_index(index, false, cx);
                 }
             }))

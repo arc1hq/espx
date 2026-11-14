@@ -66,6 +66,17 @@ fn remedy(check: &Check) -> String {
     format!("{}.", fix.replace("https://", ""))
 }
 
+fn progress(label: &'static str, step: &str) -> Div {
+    h_flex()
+        .gap(Spacing::Medium.px())
+        .child(value(format!("{step}…"), Color::Muted))
+        .child(
+            Button::new("install-busy", label)
+                .size(ButtonSize::Compact)
+                .busy(true),
+        )
+}
+
 impl RenderOnce for ToolchainPage {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = self.store.clone();
@@ -99,8 +110,13 @@ impl RenderOnce for ToolchainPage {
                     }),
             );
         };
+        let running = match &store.setup {
+            Setup::Running(step) => Some(step.as_str()),
+            Setup::Idle | Setup::Failed(_) => None,
+        };
         let action = match &store.setup {
-            Setup::Running(step) => value(format!("{step}…"), Color::Muted).into_any_element(),
+            Setup::Running(_) if store.setup_xtensa => div().into_any_element(),
+            Setup::Running(step) => progress("Installing", step).into_any_element(),
             Setup::Failed(_) | Setup::Idle if !toolchain.ready() && toolchain.has_rustup() => {
                 Button::new("install-missing", "Install missing tools")
                     .style(ButtonStyle::Filled)
@@ -138,18 +154,18 @@ impl RenderOnce for ToolchainPage {
                 .description(
                     "Only for ESP32, ESP32-S2 and ESP32-S3: espup installs Espressif's Rust fork, a large download.",
                 )
-                .when(
-                    toolchain.xtensa_missing()
-                        && toolchain.has_rustup()
-                        && !matches!(store.setup, Setup::Running(_)),
-                    |section| {
-                        section.end_slot(
+                .map(|section| match running {
+                    Some(step) if store.setup_xtensa => {
+                        section.end_slot(progress("Installing Xtensa toolchain", step))
+                    }
+                    None if toolchain.xtensa_missing() && toolchain.has_rustup() => section
+                        .end_slot(
                             Button::new("install-xtensa", "Install Xtensa toolchain")
                                 .size(ButtonSize::Compact)
                                 .on_click(on_store(&handle, Store::install_xtensa)),
-                        )
-                    },
-                ),
+                        ),
+                    Some(_) | None => section,
+                }),
         )
         .child(
             List::new().children(

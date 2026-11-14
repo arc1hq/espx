@@ -223,7 +223,9 @@ crates/espx-desktop/
                    AssetSource), Icon (optionally spinning), IconSize, Indicator
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
                    Button (icon, a KeyHint, or the keymap's binding for an action),
-                   IconButton (optionally focus-tracked), CopyField, SegmentedControl
+                   IconButton (optionally focus-tracked), busy on all three (a spinning
+                   Loader in place of the icon, not clickable, not dimmed), CopyField,
+                   SegmentedControl
       checklist.rs Checklist (title, "N of M", a ProgressBar, end slot) and ChecklistItem
                    (StepState Done, Busy, Waiting or Todo; numbered by position; the first
                    unfinished one is current and highlighted; done ones collapse to one
@@ -303,8 +305,10 @@ crates/espx-desktop/
                    (a lease holder as a person reads it); the core's messages stay the CLI's
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
                    output.max_lines, each with a sequence number (first, end, get), with a
-                   revision and a start time; Entry::of turns a hub event into an entry;
-                   kilobytes
+                   revision and a start time; Entry::of turns a hub event into an entry
+                   (a line without a decoded level loses esp-println's `INFO - ` prefix
+                   and takes its level, so the level column shows it once; the hub's
+                   text is unchanged); kilobytes
     stream.rs      what RunSession and BoardMonitor share: pump (a worker's channel into an
                    entity every 50 ms), follow (read a hub session until cancelled or
                    closed), since_boot
@@ -1790,7 +1794,8 @@ each match (a `HighlightedLabel` and the key hint the keymap has for its
 action, `KeyHint::for_action_in` on the workspace's focus) and confirms by
 focusing the workspace, emitting `DismissEvent` and only then
 `window.dispatch_action`, so the workspace's handlers receive the action.
-Hover selects a row, a click runs it, and a click outside closes the
+Moving the pointer over a row selects it (`on_mouse_move`, not `on_hover`, so
+rows scrolling under a still pointer do not), a click runs it, and a click outside closes the
 palette. Escape is bound to `Dismiss` only in the `Workspace` context, so
 the deeper `Picker` binding wins inside the palette.
 
@@ -1876,7 +1881,11 @@ text), every key in a box of one size so they share a baseline, the
 keystrokes of a chord a small gap apart. Take it from the keymap where there
 is an action (`KeyHint::for_action_in`, `Button::key_binding`), so the hint
 cannot drift from the binding; `KeyHint::new("enter")` is for keys that are
-not actions. Components are builders: `new` takes what is
+not actions. A button whose own task is running (Install, Install
+Xtensa toolchain, Reset, Erase, Read board info, Connect) is `busy`: the
+spinner replaces its icon and it ignores clicks; buttons a running task
+merely blocks stay `disabled`. The store's `setup_xtensa` says which install
+button the running setup belongs to. Components are builders: `new` takes what is
 required, `#[must_use]` methods set the rest, shared behaviour comes from
 the `Clickable`, `Disableable` and `Toggleable` traits, and several
 booleans become an enum (`ButtonWidth`, `LabelFont`). Text and icon colours

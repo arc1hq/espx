@@ -1,5 +1,5 @@
 use espx_core::backtrace::without_ansi;
-use espx_core::event::{now_ms, Event};
+use espx_core::event::{now_ms, Event, Level};
 use espx_core::hub::Sequenced;
 use espx_desktop::settings::ActiveSettings;
 use gpui::Context;
@@ -58,15 +58,27 @@ impl Entry {
                 level,
                 module,
                 location,
-            } => Some(Entry::Device {
-                ts,
-                event: Event::Line {
-                    text: without_ansi(&text),
-                    level,
-                    module,
-                    location,
-                },
-            }),
+            } => {
+                let plain = without_ansi(&text);
+                let prefixed = level
+                    .is_none()
+                    .then(|| split_level(&plain))
+                    .flatten()
+                    .map(|(level, rest)| (level, rest.to_string()));
+                let (level, text) = match prefixed {
+                    Some((level, rest)) => (Some(level), rest),
+                    None => (level, plain),
+                };
+                Some(Entry::Device {
+                    ts,
+                    event: Event::Line {
+                        text,
+                        level,
+                        module,
+                        location,
+                    },
+                })
+            }
             event => Some(Entry::Device { ts, event }),
         }
     }
@@ -146,5 +158,75 @@ pub fn kilobytes(bytes: u64) -> String {
         format!("{:.1} MB", kib as f64 / 1024.)
     } else {
         format!("{kib} KB")
+    }
+}
+
+fn split_level(text: &str) -> Option<(Level, &str)> {
+    let level = Level::of_text(text)?;
+    let start = text.trim_start();
+    let (word, bracketed) = match start.strip_prefix('[') {
+        Some(inside) => (inside, true),
+        None => (start, false),
+    };
+    let end = word
+        .find(|character: char| !character.is_ascii_alphabetic())
+        .unwrap_or(word.len());
+    let after = word[end..].trim_start();
+    let rest = if bracketed {
+        after.strip_prefix(']')?
+    } else {
+        after.strip_prefix('-')?
+    };
+    Some((level, rest.strip_prefix(' ').unwrap_or(rest)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{split_level, Entry};
+    use espx_core::event::{Event, Level};
+    use espx_core::hub::Sequenced;
+
+    #[test]
+    fn splits_the_esp_println_prefix() {
+        assert_eq!(
+            split_level("INFO - Temperature: 50.34 °C"),
+            Some((Level::Info, "Temperature: 50.34 °C"))
+        );
+        assert_eq!(split_level("[WARN ] low"), Some((Level::Warn, "low")));
+        assert_eq!(
+            split_level("ERROR -   indented"),
+            Some((Level::Error, "  indented"))
+        );
+        assert_eq!(split_level("Error in the sensor"), None);
+        assert_eq!(split_level("hello"), None);
+    }
+
+    #[test]
+    fn shows_the_level_once() {
+        let line = |text: &str, level| Sequenced {
+            seq: 0,
+            ts: 0,
+            event: Event::Line {
+                text: text.to_string(),
+                level,
+                module: None,
+                location: None,
+            },
+        };
+        let shown = |item| match Entry::of(item) {
+            Some(Entry::Device {
+                event: Event::Line { text, level, .. },
+                ..
+            }) => (text, level),
+            _ => panic!("not a line"),
+        };
+        assert_eq!(
+            shown(line("\u{1b}[32mINFO - hello\u{1b}[0m", None)),
+            ("hello".to_string(), Some(Level::Info))
+        );
+        assert_eq!(
+            shown(line("INFO - kept", Some(Level::Debug))),
+            ("INFO - kept".to_string(), Some(Level::Debug))
+        );
     }
 }

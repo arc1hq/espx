@@ -74,6 +74,7 @@ pub struct ButtonLike {
     style: ButtonStyle,
     size: ButtonSize,
     disabled: bool,
+    busy: bool,
     selected: bool,
     width: ButtonWidth,
     corners: Corners,
@@ -89,6 +90,7 @@ impl ButtonLike {
             style: ButtonStyle::default(),
             size: ButtonSize::default(),
             disabled: false,
+            busy: false,
             selected: false,
             width: ButtonWidth::Auto,
             corners: Corners::All,
@@ -113,6 +115,12 @@ impl ButtonLike {
     #[must_use]
     pub fn size(mut self, size: ButtonSize) -> ButtonLike {
         self.size = size;
+        self
+    }
+
+    #[must_use]
+    pub fn busy(mut self, busy: bool) -> ButtonLike {
+        self.busy = busy;
         self
     }
 
@@ -206,7 +214,8 @@ impl RenderOnce for ButtonLike {
                 )
             }
         };
-        let interactive = !self.disabled && self.on_click.is_some();
+        let inert = self.disabled || self.busy;
+        let interactive = !inert && self.on_click.is_some();
         let ring = colors.border_focused;
         h_flex()
             .id(self.id)
@@ -228,7 +237,7 @@ impl RenderOnce for ButtonLike {
             .bg(background)
             .text_size(self.size.text())
             .whitespace_nowrap()
-            .when(self.disabled, |button| button.opacity(0.45))
+            .when(self.disabled && !self.busy, |button| button.opacity(0.45))
             .when(interactive, |button| {
                 button
                     .cursor_pointer()
@@ -240,15 +249,12 @@ impl RenderOnce for ButtonLike {
                     .focus(move |style| style.border_color(ring))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             })
-            .when_some(
-                self.on_click.filter(|_| !self.disabled),
-                |button, handler| {
-                    button.on_click(move |event, window, cx| {
-                        cx.stop_propagation();
-                        handler(event, window, cx);
-                    })
-                },
-            )
+            .when_some(self.on_click.filter(|_| !inert), |button, handler| {
+                button.on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    handler(event, window, cx);
+                })
+            })
             .children(self.children)
     }
 }
@@ -302,6 +308,12 @@ impl Button {
     #[must_use]
     pub fn icon(mut self, icon: IconName) -> Button {
         self.icon = Some(icon);
+        self
+    }
+
+    #[must_use]
+    pub fn busy(mut self, busy: bool) -> Button {
+        self.base = self.base.busy(busy);
         self
     }
 
@@ -362,10 +374,14 @@ impl RenderOnce for Button {
             let binding = window.highest_precedence_binding_for_action(action.as_ref())?;
             Some(KeyHint::for_binding(&binding))
         });
+        let icon = if self.base.busy {
+            Some(busy_icon(color))
+        } else {
+            self.icon
+                .map(|icon| Icon::new(icon).size(IconSize::Small).color(color))
+        };
         self.base
-            .when_some(self.icon, |button, icon| {
-                button.child(Icon::new(icon).size(IconSize::Small).color(color))
-            })
+            .children(icon)
             .child(
                 Label::new(self.label)
                     .size(size)
@@ -395,6 +411,12 @@ impl IconButton {
             icon,
             color: Color::Muted,
         }
+    }
+
+    #[must_use]
+    pub fn busy(mut self, busy: bool) -> IconButton {
+        self.base = self.base.busy(busy);
+        self
     }
 
     #[must_use]
@@ -433,9 +455,20 @@ impl Toggleable for IconButton {
 
 impl RenderOnce for IconButton {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        self.base
-            .child(Icon::new(self.icon).size(IconSize::Small).color(self.color))
+        let icon = if self.base.busy {
+            busy_icon(self.color)
+        } else {
+            Icon::new(self.icon).size(IconSize::Small).color(self.color)
+        };
+        self.base.child(icon)
     }
+}
+
+fn busy_icon(color: Color) -> Icon {
+    Icon::new(IconName::Loader)
+        .size(IconSize::Small)
+        .color(color)
+        .spinning()
 }
 
 #[derive(IntoElement)]

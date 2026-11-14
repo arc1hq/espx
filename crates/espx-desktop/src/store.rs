@@ -129,6 +129,7 @@ pub struct Store {
     pub live: Live,
     pub toolchain: Option<Toolchain>,
     pub setup: Setup,
+    pub setup_xtensa: bool,
     pub projects: Vec<Opened>,
     pub notice: Option<String>,
     pub now: u64,
@@ -200,6 +201,7 @@ impl Store {
             live: Live::default(),
             toolchain: None,
             setup: Setup::Idle,
+            setup_xtensa: false,
             projects: Vec::new(),
             notice: None,
             now: now_ms(),
@@ -350,6 +352,7 @@ impl Store {
             return;
         }
         self.setup = Setup::Running("Starting".to_string());
+        self.setup_xtensa = chips.is_some();
         cx.notify();
         let (steps, received) = mpsc::channel::<String>();
         let work = cx.background_executor().spawn(async move {

@@ -1,6 +1,7 @@
 use super::{
     agents, dispatch, navigate, on_store, CheckToolchain, ConfirmErase, ConnectClient, Page,
 };
+use crate::connections::Work;
 use crate::live::{self, Setup};
 use crate::store::{BoardTask, Store};
 use espx_core::audit::Outcome;
@@ -80,14 +81,22 @@ pub fn toolchain(store: &Store, handle: &Entity<Store>) -> Popover {
                 store
                     .toolchain
                     .as_ref()
-                    .is_some_and(|toolchain| !toolchain.ready())
-                    && !matches!(store.setup, Setup::Running(_)),
+                    .is_some_and(|toolchain| !toolchain.ready()),
                 |slot| {
+                    let installing = matches!(store.setup, Setup::Running(_));
                     slot.child(
-                        Button::new("popover-install", "Install")
-                            .style(ButtonStyle::Filled)
-                            .size(ButtonSize::Compact)
-                            .on_click(on_store(handle, Store::install)),
+                        Button::new(
+                            "popover-install",
+                            if installing {
+                                "Installing…"
+                            } else {
+                                "Install"
+                            },
+                        )
+                        .style(ButtonStyle::Filled)
+                        .size(ButtonSize::Compact)
+                        .busy(installing)
+                        .on_click(on_store(handle, Store::install)),
                     )
                 },
             ),
@@ -133,6 +142,7 @@ pub fn board(store: &Store) -> Popover {
             )
             .size(ButtonSize::Compact)
             .icon(IconName::Refresh)
+            .busy(task == Some(BoardTask::Reset))
             .disabled(task.is_some())
             .on_click(dispatch(super::ResetBoard { board: id.clone() })),
         )
@@ -147,6 +157,7 @@ pub fn board(store: &Store) -> Popover {
             )
             .size(ButtonSize::Compact)
             .color(Color::Error)
+            .busy(task == Some(BoardTask::Erase))
             .disabled(task.is_some())
             .on_click(dispatch(ConfirmErase { board: id.clone() })),
         )
@@ -170,11 +181,16 @@ pub fn agents(store: &Store, cx: &App) -> Popover {
             ),
             |popover, (index, connection)| {
                 let client = connection.client();
-                let state = if connections.can_connect(connection) {
-                    Button::new(("popover-connect", index), "Connect")
-                        .size(ButtonSize::Compact)
-                        .on_click(dispatch(ConnectClient { client }))
-                        .into_any_element()
+                let connecting = connections.work(client) == Some(Work::Connecting);
+                let state = if connections.can_connect(connection) || connecting {
+                    Button::new(
+                        ("popover-connect", index),
+                        if connecting { "Connecting…" } else { "Connect" },
+                    )
+                    .size(ButtonSize::Compact)
+                    .busy(connecting)
+                    .on_click(dispatch(ConnectClient { client }))
+                    .into_any_element()
                 } else {
                     agents::connection_tag(connection, connections).into_any_element()
                 };

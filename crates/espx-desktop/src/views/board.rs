@@ -443,6 +443,7 @@ impl BoardView {
                                 )
                                 .size(ButtonSize::Compact)
                                 .icon(IconName::Refresh)
+                                .busy(resetting == Some(BoardTask::Reset))
                                 .disabled(resetting.is_some())
                                 .on_click(dispatch(ResetBoard {
                                     board: board.id.clone(),
@@ -622,6 +623,7 @@ fn actions(board: &Board, task: Option<BoardTask>) -> Div {
                 },
             )
             .icon(IconName::Refresh)
+            .busy(task == Some(BoardTask::Reset))
             .disabled(task.is_some())
             .on_click(dispatch(ResetBoard {
                 board: board.id.clone(),
@@ -638,6 +640,7 @@ fn actions(board: &Board, task: Option<BoardTask>) -> Div {
             )
             .icon(IconName::Trash)
             .color(Color::Error)
+            .busy(task == Some(BoardTask::Erase))
             .disabled(task.is_some())
             .on_click(dispatch(ConfirmErase {
                 board: board.id.clone(),
@@ -706,6 +709,7 @@ fn board_info(
             )
             .icon(IconName::Chip)
             .size(ButtonSize::Compact)
+            .busy(reading)
             .disabled(task.is_some())
             .on_click(dispatch(ReadBoardInfo {
                 board: board.id.clone(),

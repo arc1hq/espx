@@ -489,6 +489,16 @@ fn buttons() -> Div {
                 )
                 .child(
                     Button::new(
+                        SharedString::from(format!("button-{style_name}-busy")),
+                        "Busy",
+                    )
+                    .style(style)
+                    .icon(IconName::Folder)
+                    .busy(true)
+                    .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Button::new(
                         SharedString::from(format!("button-{style_name}-disabled")),
                         "Disabled",
                     )
@@ -506,8 +516,20 @@ fn buttons() -> Div {
                         .on_click(|_, _, _| {}),
                 )
                 .child(
+                    IconButton::new("icon-button-busy", IconName::Refresh)
+                        .busy(true)
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
                     Button::new("button-danger", "Erase flash…")
                         .color(Color::Error)
+                        .on_click(|_, _, _| {}),
+                )
+                .child(
+                    Button::new("button-danger-busy", "Erasing…")
+                        .icon(IconName::Trash)
+                        .color(Color::Error)
+                        .busy(true)
                         .on_click(|_, _, _| {}),
                 )
                 .child(
@@ -1094,7 +1116,7 @@ impl GalleryView {
             .child(self.controls(cx))
             .child(Section::new("Typography"))
             .child(typography())
-            .child(Section::new("Buttons"))
+            .child(Section::new("Buttons").description("Styles, sizes, an icon, busy (a spinner in place of the icon, not clickable) and disabled."))
             .child(buttons())
             .child(Section::new("Key hints").description("KeyHint: modifiers and special keys as icons, other keys in the UI font, read from a keystroke or the keymap."))
             .child(key_hints())
