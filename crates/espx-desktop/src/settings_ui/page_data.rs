@@ -1,13 +1,13 @@
 use crate::views::{
     BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward, Navigate,
     NewProject, OpenFolder, OpenSettings, Page, Quit, RunProject, StopProject,
-    ToggleCommandPalette, ToggleSidebar, ToggleTheme,
+    ToggleCommandPalette, ToggleRecord, ToggleSidebar, ToggleTheme,
 };
 use espx_core::paths;
 use espx_core::update;
 use espx_desktop::settings::{
-    self, OutputClock, ProjectsView, Settings, SettingsStore, SidebarPosition, ThemeMode,
-    ToastDuration, UiFontSize, DEFAULT_SIDEBAR_WIDTH,
+    self, KeepRecordings, OutputClock, ProjectsView, RecordingSpace, Settings, SettingsStore,
+    SidebarPosition, ThemeMode, ToastDuration, UiFontSize, DEFAULT_SIDEBAR_WIDTH,
 };
 use espx_desktop::ui::FocusToasts;
 use gpui::{Action, App, SharedString, Window};
@@ -22,19 +22,21 @@ pub enum Category {
     Notifications,
     Toolchain,
     Boards,
+    Recordings,
     Agents,
     KeyBindings,
     About,
 }
 
 impl Category {
-    pub const ALL: [Category; 9] = [
+    pub const ALL: [Category; 10] = [
         Category::Appearance,
         Category::Layout,
         Category::Output,
         Category::Notifications,
         Category::Toolchain,
         Category::Boards,
+        Category::Recordings,
         Category::Agents,
         Category::KeyBindings,
         Category::About,
@@ -48,6 +50,7 @@ impl Category {
             Category::Notifications => "Notifications",
             Category::Toolchain => "Toolchain",
             Category::Boards => "Boards",
+            Category::Recordings => "Recordings",
             Category::Agents => "AI agents",
             Category::KeyBindings => "Key bindings",
             Category::About => "About",
@@ -517,6 +520,97 @@ fn boards() -> Vec<SettingItem> {
     ]
 }
 
+fn keep_label(keep: KeepRecordings) -> String {
+    match keep {
+        KeepRecordings::Forever => "Never",
+        KeepRecordings::ThreeMonths => "After 3 months",
+        KeepRecordings::Month => "After a month",
+        KeepRecordings::Week => "After a week",
+    }
+    .to_string()
+}
+
+fn space_label(space: RecordingSpace) -> String {
+    match space {
+        RecordingSpace::Unlimited => "No limit",
+        RecordingSpace::Mb250 => "250 MB",
+        RecordingSpace::Gb1 => "1 GB",
+        RecordingSpace::Gb5 => "5 GB",
+    }
+    .to_string()
+}
+
+fn show_recordings(_: &mut Window, cx: &mut App) {
+    super::dispatch_to_workspace(
+        Box::new(Navigate {
+            page: Page::Recordings,
+        }),
+        true,
+        cx,
+    );
+}
+
+fn recordings() -> Vec<SettingItem> {
+    vec![
+        item(
+            Category::Recordings,
+            "Record every run",
+            "Each run records from its first boot until you stop it.",
+            switch(
+                |settings| settings.recordings.record_runs,
+                |settings, on| settings.recordings.record_runs = on,
+            ),
+        ),
+        item(
+            Category::Recordings,
+            "Delete old recordings",
+            "Recordings you have named are always kept.",
+            presets(
+                |settings| settings.recordings.keep,
+                |settings, keep| settings.recordings.keep = keep,
+                &[
+                    KeepRecordings::Forever,
+                    KeepRecordings::ThreeMonths,
+                    KeepRecordings::Month,
+                    KeepRecordings::Week,
+                ],
+                keep_label,
+            ),
+        ),
+        item(
+            Category::Recordings,
+            "Space for recordings",
+            "Past this, the oldest unnamed recordings are deleted.",
+            presets(
+                |settings| settings.recordings.space,
+                |settings, space| settings.recordings.space = space,
+                &[
+                    RecordingSpace::Mb250,
+                    RecordingSpace::Gb1,
+                    RecordingSpace::Gb5,
+                    RecordingSpace::Unlimited,
+                ],
+                space_label,
+            ),
+        ),
+        item(
+            Category::Recordings,
+            "Recordings folder",
+            "One folder per board, one file per recording.",
+            Control::Path(|_| paths::sessions()),
+        ),
+        item(
+            Category::Recordings,
+            "All recordings",
+            "Play, rename and delete them.",
+            Control::Button {
+                label: "Show",
+                run: show_recordings,
+            },
+        ),
+    ]
+}
+
 fn agents() -> Vec<SettingItem> {
     vec![
         item(
@@ -584,6 +678,11 @@ fn key_bindings() -> Vec<SettingItem> {
             "Stop the project",
             "Stop the build or the monitor that is running.",
             || Box::new(StopProject),
+        ),
+        keys(
+            "Record",
+            "Start or stop recording the board on this page.",
+            || Box::new(ToggleRecord),
         ),
         keys("New project", "Create a project with esp-generate.", || {
             Box::new(NewProject)
@@ -681,6 +780,7 @@ pub fn items() -> Vec<SettingItem> {
         notifications(),
         toolchain(),
         boards(),
+        recordings(),
         agents(),
         key_bindings(),
         about(),

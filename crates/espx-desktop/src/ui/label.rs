@@ -1,4 +1,4 @@
-use super::{prelude::*, rems_from_px, IconName};
+use super::{prelude::*, rems_from_px, ButtonSize, ClickHandler, IconButton, IconName, Indicator};
 use crate::theme::{MONO_FONT, UI_FONT};
 use gpui::{
     relative, svg, Action, AvailableSpace, Bounds, FocusHandle, GlobalElementId, HighlightStyle,
@@ -851,5 +851,87 @@ mod tests {
         );
         assert_eq!(parse_keys("ctrl"), [vec![icon(IconName::Control)]]);
         assert!(parse_keys("").is_empty());
+    }
+}
+
+#[derive(IntoElement)]
+pub struct RecordingBadge {
+    id: ElementId,
+    text: SharedString,
+    detail: Option<SharedString>,
+    on_stop: Option<ClickHandler>,
+    stopping: bool,
+}
+
+impl RecordingBadge {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> RecordingBadge {
+        RecordingBadge {
+            id: id.into(),
+            text: text.into(),
+            detail: None,
+            on_stop: None,
+            stopping: false,
+        }
+    }
+
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> RecordingBadge {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    #[must_use]
+    pub fn on_stop(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> RecordingBadge {
+        self.on_stop = Some(Box::new(handler));
+        self
+    }
+
+    #[must_use]
+    pub fn stopping(mut self, stopping: bool) -> RecordingBadge {
+        self.stopping = stopping;
+        self
+    }
+}
+
+impl RenderOnce for RecordingBadge {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let status = cx.theme().status();
+        let stop = self.on_stop.map(|handler| {
+            IconButton::new("stop", IconName::Stop)
+                .color(Color::Error)
+                .busy(self.stopping)
+                .on_click(handler)
+        });
+        h_flex()
+            .id(self.id)
+            .flex_none()
+            .h(ButtonSize::Compact.height())
+            .pl(Spacing::Medium.px())
+            .when(stop.is_none(), |badge| badge.pr(Spacing::Medium.px()))
+            .gap(Spacing::Small.px())
+            .rounded(px(6.))
+            .border_1()
+            .border_color(status.error.opacity(0.3))
+            .bg(status.error_background)
+            .child(Indicator::dot(Color::Error).pulsing())
+            .child(
+                Label::new(self.text)
+                    .mono()
+                    .size(LabelSize::XSmall)
+                    .weight(FontWeight::MEDIUM)
+                    .color(Color::Error),
+            )
+            .when_some(self.detail, |badge, detail| {
+                badge.child(
+                    Label::new(detail)
+                        .mono()
+                        .size(LabelSize::XSmall)
+                        .color(Color::Error),
+                )
+            })
+            .children(stop)
     }
 }

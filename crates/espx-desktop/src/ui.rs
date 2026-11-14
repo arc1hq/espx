@@ -20,7 +20,9 @@ pub use checklist::{Checklist, ChecklistItem, StepState};
 pub use form::FormField;
 pub use icon::{Assets, Icon, IconName, IconSize, Indicator};
 pub use input::{bind_keys as bind_input_keys, InputEvent, InputField, TextInput};
-pub use label::{Headline, HeadlineSize, HighlightedLabel, KeyHint, Label, LabelSize, Tag};
+pub use label::{
+    Headline, HeadlineSize, HighlightedLabel, KeyHint, Label, LabelSize, RecordingBadge, Tag,
+};
 pub use layout::{
     Banner, Callout, Card, EmptyState, Page, ProgressBar, Section, StatusStrip, Tab, TabBar,
 };

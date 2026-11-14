@@ -1,5 +1,6 @@
 use super::{
     agents, dispatch, navigate, on_store, CheckToolchain, ConfirmErase, ConnectClient, Page,
+    ToggleRecording,
 };
 use crate::connections::Work;
 use crate::live::{self, Setup};
@@ -233,5 +234,66 @@ pub fn agents(store: &Store, cx: &App) -> Popover {
             Button::new("popover-agents", "Permissions and activity")
                 .size(ButtonSize::Compact)
                 .on_click(navigate(Page::Agents)),
+        )
+}
+
+pub fn recordings(store: &Store, handle: &Entity<Store>) -> Popover {
+    let now = store.recordings_now();
+    let title = match now.len() {
+        1 => "Recording".to_string(),
+        count => format!("Recording {count} boards"),
+    };
+    let popover = Popover::new(title)
+        .leading(Indicator::dot(Color::Error).pulsing())
+        .description(
+            "Everything the board prints goes into a file until you stop, or until its run or monitor ends.",
+        );
+    let several = now.len() > 1;
+    now.into_iter()
+        .enumerate()
+        .fold(popover, |popover, (index, recording)| {
+            let changing = store.recording_changing(&recording.board);
+            let elapsed = live::uptime(store.now.saturating_sub(recording.since));
+            popover.child(
+                h_flex()
+                    .gap(px(10.))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .child(
+                                Label::new(store.board_label(Some(&recording.board)))
+                                    .size(LabelSize::Small)
+                                    .truncate(),
+                            )
+                            .child(value(format!(
+                                "{elapsed} · {}",
+                                crate::console::kilobytes(recording.bytes)
+                            ))),
+                    )
+                    .child(
+                        Button::new(("popover-stop-recording", index), "Stop")
+                            .size(ButtonSize::Compact)
+                            .icon(IconName::Stop)
+                            .color(Color::Error)
+                            .busy(changing)
+                            .on_click(dispatch(ToggleRecording {
+                                board: recording.board.clone(),
+                            })),
+                    ),
+            )
+        })
+        .when(several, |popover| {
+            popover.footer(
+                Button::new("popover-stop-all", "Stop all")
+                    .size(ButtonSize::Compact)
+                    .on_click(on_store(handle, Store::stop_all_recordings)),
+            )
+        })
+        .footer(div().flex_1())
+        .footer(
+            Button::new("popover-recordings", "All recordings")
+                .size(ButtonSize::Compact)
+                .on_click(navigate(Page::Recordings)),
         )
 }

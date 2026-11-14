@@ -1,3 +1,7 @@
+mod recording;
+
+pub use recording::Recording;
+
 use crate::connections::Connections;
 use crate::live::{
     self, Asker, Bound, Live, Need, Opened, ProjectId, Readers, Reading, Setup, Toolchain,
@@ -17,7 +21,7 @@ use espx_core::event::now_ms;
 use espx_core::exec::Sink;
 use espx_core::hub::{self, Hub, Server};
 use espx_core::paths;
-use espx_core::recording::{self, Saved};
+use espx_core::recording::Saved;
 use espx_core::recover::HumanAction;
 use espx_core::setup;
 use espx_core::tools::{self, Tool};
@@ -61,17 +65,16 @@ pub enum StoreEvent {
     RecordingSaved {
         board: String,
         path: PathBuf,
+        quiet: bool,
     },
     RecordingEmpty {
         board: String,
+        quiet: bool,
     },
     RecordingFailed(Report),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Recording {
-    pub path: PathBuf,
-    pub since: u64,
+    RecordingsPruned {
+        count: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +178,8 @@ pub struct Store {
     restoring: Option<Task<gpui::Result<()>>>,
     recordings: HashMap<String, Recording>,
     recording_work: HashMap<String, Task<gpui::Result<()>>>,
+    armed: HashSet<ProjectId>,
+    recorded_runs: HashSet<(ProjectId, u64)>,
     replays: Vec<(ReplayId, Entity<Replay>)>,
     next_replay: u64,
     pub recording_files: Vec<Saved>,
@@ -249,6 +254,8 @@ impl Store {
             board_work: HashMap::new(),
             recordings: HashMap::new(),
             recording_work: HashMap::new(),
+            armed: HashSet::new(),
+            recorded_runs: HashSet::new(),
             replays: Vec::new(),
             next_replay: 0,
             recording_files: Vec::new(),
@@ -605,209 +612,6 @@ impl Store {
         if let Some(monitor) = self.monitor(id).cloned() {
             monitor.update(cx, BoardMonitor::stop);
         }
-    }
-
-    pub fn recording(&self, id: &str) -> Option<&Recording> {
-        self.recordings.get(&id.to_ascii_lowercase())
-    }
-
-    pub fn streaming(&self, id: &str, cx: &gpui::App) -> bool {
-        let watching = self
-            .monitor(id)
-            .is_some_and(|monitor| matches!(monitor.read(cx).state, Watching::Live { .. }));
-        watching
-            || self.sessions.values().any(|running| {
-                let session = running.session.read(cx);
-                matches!(session.phase, Phase::Running { .. })
-                    && session
-                        .board
-                        .as_deref()
-                        .is_some_and(|board| board.eq_ignore_ascii_case(id))
-            })
-    }
-
-    pub fn toggle_recording(&mut self, id: &str, cx: &mut Context<Store>) {
-        let key = id.to_ascii_lowercase();
-        if self.recording_work.contains_key(&key) {
-            return;
-        }
-        if self.recordings.contains_key(&key) {
-            self.stop_recording(id, cx);
-            return;
-        }
-        let path = recording::next_path(&BoardId(id.to_string()));
-        let hub = Arc::clone(&self.hub);
-        let board = BoardId(id.to_string());
-        let target = path.clone();
-        let started = cx
-            .background_executor()
-            .spawn(async move { hub.record(&board, Some(&target)) });
-        let label = self.board_label(Some(id));
-        let task = cx.spawn(async move |this, cx| {
-            let result = started.await;
-            this.update(cx, |store, cx| {
-                store.recording_work.remove(&key);
-                match result {
-                    Ok(()) => {
-                        store.recordings.insert(
-                            key,
-                            Recording {
-                                path,
-                                since: now_ms(),
-                            },
-                        );
-                    }
-                    Err(error) => cx.emit(StoreEvent::RecordingFailed(Report::failed(
-                        format!("Could not record {label}"),
-                        wording::error(&error),
-                    ))),
-                }
-                cx.notify();
-            })
-        });
-        self.recording_work.insert(id.to_ascii_lowercase(), task);
-    }
-
-    fn stop_recording(&mut self, id: &str, cx: &mut Context<Store>) {
-        let key = id.to_ascii_lowercase();
-        let Some(recording) = self.recordings.remove(&key) else {
-            return;
-        };
-        let hub = Arc::clone(&self.hub);
-        let board = BoardId(id.to_string());
-        let stopped = cx
-            .background_executor()
-            .spawn(async move { hub.record(&board, None) });
-        let board = id.to_string();
-        let task = cx.spawn(async move |this, cx| {
-            let result = stopped.await;
-            this.update(cx, |store, cx| {
-                store.recording_work.remove(&key);
-                match result {
-                    Ok(()) | Err(Error::NotAttached(_) | Error::BoardNotAttached(_)) => {
-                        let empty =
-                            std::fs::metadata(&recording.path).map_or(true, |meta| meta.len() == 0);
-                        if empty {
-                            let _ = std::fs::remove_file(&recording.path);
-                            cx.emit(StoreEvent::RecordingEmpty { board });
-                        } else {
-                            cx.emit(StoreEvent::RecordingSaved {
-                                board,
-                                path: recording.path,
-                            });
-                        }
-                        store.list_recordings(cx);
-                    }
-                    Err(error) => cx.emit(StoreEvent::RecordingFailed(Report::failed(
-                        "Could not stop the recording".to_string(),
-                        wording::error(&error),
-                    ))),
-                }
-                cx.notify();
-            })
-        });
-        self.recording_work.insert(id.to_ascii_lowercase(), task);
-    }
-
-    fn finish_recordings(&mut self, cx: &mut Context<Store>) {
-        let ended: Vec<String> = self
-            .recordings
-            .keys()
-            .filter(|id| !self.recording_work.contains_key(*id) && !self.streaming(id, cx))
-            .cloned()
-            .collect();
-        for id in ended {
-            self.stop_recording(&id, cx);
-        }
-    }
-
-    pub fn list_recordings(&mut self, cx: &mut Context<Store>) {
-        let listed = cx.background_executor().spawn(async { recording::saved() });
-        self.listing = Some(cx.spawn(async move |this, cx| {
-            let files = listed.await;
-            this.update(cx, |store, cx| {
-                if store.recording_files != files {
-                    store.recording_files = files;
-                    cx.notify();
-                }
-            })
-        }));
-    }
-
-    pub fn folder_label(&self, folder: &str) -> String {
-        let named = |id: &str| {
-            BoardId(id.to_string())
-                .file_name()
-                .eq_ignore_ascii_case(folder)
-        };
-        self.live
-            .boards
-            .iter()
-            .find(|board| named(&board.id))
-            .map(crate::live::Board::label)
-            .or_else(|| {
-                self.live
-                    .labels
-                    .iter()
-                    .find(|(id, _)| named(id))
-                    .map(|(_, label)| label.clone())
-            })
-            .unwrap_or_else(|| folder.replace('_', ":"))
-    }
-
-    pub fn replays(&self) -> impl Iterator<Item = &Entity<Replay>> {
-        self.replays.iter().map(|(_, replay)| replay)
-    }
-
-    pub fn replay(&self, id: ReplayId) -> Option<&Entity<Replay>> {
-        self.replays
-            .iter()
-            .find(|(known, _)| *known == id)
-            .map(|(_, replay)| replay)
-    }
-
-    pub fn pick_recording(cx: &mut Context<Store>) -> Task<gpui::Result<Option<ReplayId>>> {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Play".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Some(path) = picked.await??.and_then(|paths| paths.into_iter().next()) else {
-                return Ok(None);
-            };
-            this.update(cx, |store, cx| Some(store.open_recording(path, cx)))
-        })
-    }
-
-    pub fn open_recording(&mut self, path: PathBuf, cx: &mut Context<Store>) -> ReplayId {
-        if let Some((id, replay)) = self
-            .replays
-            .iter()
-            .find(|(_, replay)| replay.read(cx).path == path)
-        {
-            let (id, replay) = (*id, replay.clone());
-            replay.update(cx, |replay, cx| {
-                if !replay.state.active() {
-                    replay.play(false, cx);
-                }
-            });
-            return id;
-        }
-        self.next_replay += 1;
-        let id = ReplayId(self.next_replay);
-        let replay = cx.new(|cx| Replay::new(id, path, cx));
-        cx.observe(&replay, |_, _, cx| cx.notify()).detach();
-        replay.update(cx, |replay, cx| replay.play(false, cx));
-        self.replays.push((id, replay));
-        cx.notify();
-        id
-    }
-
-    pub fn close_replay(&mut self, id: ReplayId, cx: &mut Context<Store>) {
-        self.replays.retain(|(known, _)| *known != id);
-        cx.notify();
     }
 
     pub fn name_board(
@@ -1271,7 +1075,7 @@ impl Store {
             self.board_back(board, cx);
         }
         self.reload_policies();
-        self.finish_recordings(cx);
+        self.check_recordings(cx);
         if changed {
             self.update_agent_needs(cx);
         }

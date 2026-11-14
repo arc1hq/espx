@@ -1,14 +1,15 @@
-use super::{dispatch, ToggleRecording};
+use super::{dispatch, StartRecording, ToggleRecording};
 use crate::console::{Console, Entry, Note};
 use crate::live;
 use crate::session::Problem;
 use espx_core::event::{Event, Frame, Level};
+use espx_core::hub::Since;
 use espx_desktop::settings::{OutputClock, SettingsStore};
 use espx_desktop::theme::MONO_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    rems_from_px, Button, ButtonSize, ButtonStyle, IconButton, IconName, Indicator, Label,
-    LabelSize, Page, SegmentedControl, Tag,
+    rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, MenuEntry, Page,
+    RecordingBadge, SegmentedControl, SplitButton, Tag,
 };
 use gpui::{
     list, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement, Subscription,
@@ -407,7 +408,8 @@ pub struct OutputView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recorder {
     pub board: String,
-    pub elapsed: Option<String>,
+    pub recording: Option<(String, String)>,
+    pub changing: bool,
 }
 
 impl OutputView {
@@ -597,11 +599,7 @@ impl OutputView {
             .border_color(cx.theme().colors().border)
             .child(levels)
             .child(div().flex_1())
-            .children(
-                self.recorder
-                    .clone()
-                    .map(|recorder| recorder_control(recorder, cx)),
-            )
+            .children(self.recorder.clone().map(recorder_control))
             .child(
                 Button::new("follow-output", "Follow")
                     .style(ButtonStyle::Subtle)
@@ -620,45 +618,54 @@ impl OutputView {
 }
 
 pub fn recorder(store: &crate::store::Store, board: String) -> Recorder {
-    let elapsed = store
-        .recording(&board)
-        .map(|recording| live::uptime(store.now.saturating_sub(recording.since)));
-    Recorder { board, elapsed }
+    let recording = store.recording(&board).map(|recording| {
+        (
+            live::uptime(store.now.saturating_sub(recording.since)),
+            crate::console::kilobytes(recording.bytes),
+        )
+    });
+    let changing = store.recording_changing(&board);
+    Recorder {
+        board,
+        recording,
+        changing,
+    }
 }
 
-fn recorder_control(recorder: Recorder, cx: &App) -> AnyElement {
+fn recorder_control(recorder: Recorder) -> AnyElement {
+    let Recorder {
+        board,
+        recording,
+        changing,
+    } = recorder;
     let toggle = ToggleRecording {
-        board: recorder.board,
+        board: board.clone(),
     };
-    let Some(elapsed) = recorder.elapsed else {
-        return Button::new("record", "Record")
+    let Some((elapsed, size)) = recording else {
+        let record = Button::new("record", "Record")
+            .icon(IconName::Record)
+            .busy(changing)
+            .on_click(dispatch(toggle.clone()));
+        return SplitButton::new("record-split", record)
             .style(ButtonStyle::Subtle)
             .size(ButtonSize::Compact)
-            .icon(IconName::Record)
-            .on_click(dispatch(toggle))
+            .entry(MenuEntry::action("Record from now", toggle).icon(IconName::Record))
+            .entry(
+                MenuEntry::action(
+                    "Record from the last boot",
+                    StartRecording {
+                        board,
+                        since: Since::Boot,
+                    },
+                )
+                .icon(IconName::Refresh),
+            )
             .into_any_element();
     };
-    let status = cx.theme().status();
-    h_flex()
-        .h(ButtonSize::Compact.height())
-        .pl(Spacing::Medium.px())
-        .gap(Spacing::Small.px())
-        .rounded(px(6.))
-        .border_1()
-        .border_color(status.error.opacity(0.3))
-        .bg(status.error_background)
-        .child(Indicator::dot(Color::Error))
-        .child(
-            Label::new(format!("REC {elapsed}"))
-                .mono()
-                .size(LabelSize::XSmall)
-                .color(Color::Error),
-        )
-        .child(
-            IconButton::new("record-stop", IconName::Stop)
-                .color(Color::Error)
-                .on_click(dispatch(toggle)),
-        )
+    RecordingBadge::new("recording-badge", format!("REC {elapsed}"))
+        .detail(size)
+        .stopping(changing)
+        .on_stop(dispatch(toggle))
         .into_any_element()
 }
 

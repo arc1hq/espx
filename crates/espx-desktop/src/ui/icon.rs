@@ -32,6 +32,7 @@ pub enum IconName {
     Loader,
     Moon,
     Option,
+    Pause,
     Pencil,
     Play,
     Plus,
@@ -55,7 +56,7 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 47] = [
+    pub const ALL: [IconName; 48] = [
         IconName::ArrowDown,
         IconName::ArrowLeft,
         IconName::ArrowRight,
@@ -83,6 +84,7 @@ impl IconName {
         IconName::Loader,
         IconName::Moon,
         IconName::Option,
+        IconName::Pause,
         IconName::Pencil,
         IconName::Play,
         IconName::Plus,
@@ -125,6 +127,7 @@ impl IconName {
             IconName::LightBulb => "icons/light_bulb.svg",
             IconName::Loader => "icons/loader.svg",
             IconName::Moon => "icons/moon.svg",
+            IconName::Pause => "icons/pause.svg",
             IconName::Pencil => "icons/pencil.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
@@ -193,6 +196,7 @@ impl IconName {
             IconName::Moon => {
                 r#"<path d="M13.2 9.6A5.5 5.5 0 0 1 6.4 2.8a5.5 5.5 0 1 0 6.8 6.8z"/>"#
             }
+            IconName::Pause => r#"<path d="M5.75 3.75v8.5M10.25 3.75v8.5" stroke-width="2"/>"#,
             IconName::Pencil => {
                 r#"<path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5z"/><path d="M9.25 4.25l2.5 2.5"/>"#
             }
@@ -368,16 +372,36 @@ impl RenderOnce for Icon {
 #[derive(IntoElement)]
 pub struct Indicator {
     color: Option<Color>,
+    pulsing: bool,
 }
 
 impl Indicator {
     pub fn dot(color: Color) -> Indicator {
-        Indicator { color: Some(color) }
+        Indicator {
+            color: Some(color),
+            pulsing: false,
+        }
     }
 
     pub fn idle() -> Indicator {
-        Indicator { color: None }
+        Indicator {
+            color: None,
+            pulsing: false,
+        }
     }
+
+    #[must_use]
+    pub fn pulsing(mut self) -> Indicator {
+        self.pulsing = true;
+        self
+    }
+}
+
+const PULSE: Duration = Duration::from_millis(1600);
+
+fn pulse(delta: f32) -> f32 {
+    let wave = 0.5 + 0.5 * (delta * std::f32::consts::TAU).cos();
+    0.3 + 0.7 * wave
 }
 
 impl RenderOnce for Indicator {
@@ -385,6 +409,14 @@ impl RenderOnce for Indicator {
         let fill = self
             .color
             .map_or(cx.theme().colors().border_chrome, |color| color.color(cx));
-        div().size(px(7.)).flex_none().rounded_full().bg(fill)
+        let dot = div().size(px(7.)).flex_none().rounded_full().bg(fill);
+        if self.pulsing && !cx.settings().appearance.reduce_motion {
+            dot.with_animation("pulse", Animation::new(PULSE).repeat(), |dot, delta| {
+                dot.opacity(pulse(delta))
+            })
+            .into_any_element()
+        } else {
+            dot.into_any_element()
+        }
     }
 }

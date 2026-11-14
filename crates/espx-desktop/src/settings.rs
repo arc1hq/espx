@@ -23,6 +23,7 @@ pub struct Settings {
     pub notifications: NotificationSettings,
     pub toolchain: ToolchainSettings,
     pub boards: BoardSettings,
+    pub recordings: RecordingSettings,
     pub agents: AgentSettings,
 }
 
@@ -127,6 +128,70 @@ impl Default for BoardSettings {
             all_ports: false,
             confirm_erase: true,
         }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingSettings {
+    pub record_runs: bool,
+    pub keep: KeepRecordings,
+    pub space: RecordingSpace,
+}
+
+impl RecordingSettings {
+    pub fn keep(&self) -> espx_core::recording::Keep {
+        espx_core::recording::Keep {
+            age: self.keep.age(),
+            bytes: self.space.bytes(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepRecordings {
+    #[default]
+    Forever,
+    ThreeMonths,
+    Month,
+    Week,
+}
+
+impl KeepRecordings {
+    pub fn age(self) -> Option<Duration> {
+        let days = match self {
+            KeepRecordings::Forever => return None,
+            KeepRecordings::ThreeMonths => 90,
+            KeepRecordings::Month => 30,
+            KeepRecordings::Week => 7,
+        };
+        Some(Duration::from_secs(days * 86_400))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecordingSpace {
+    #[serde(rename = "unlimited")]
+    Unlimited,
+    #[serde(rename = "250mb")]
+    Mb250,
+    #[default]
+    #[serde(rename = "1gb")]
+    Gb1,
+    #[serde(rename = "5gb")]
+    Gb5,
+}
+
+impl RecordingSpace {
+    pub fn bytes(self) -> Option<u64> {
+        let megabytes = match self {
+            RecordingSpace::Unlimited => return None,
+            RecordingSpace::Mb250 => 250,
+            RecordingSpace::Gb1 => 1024,
+            RecordingSpace::Gb5 => 5 * 1024,
+        };
+        Some(megabytes << 20)
     }
 }
 
@@ -542,6 +607,9 @@ mod tests {
         assert_eq!(settings.boards.monitor_baud, DEFAULT_BAUD);
         assert!(!settings.boards.all_ports && settings.boards.confirm_erase);
         assert!(settings.toolchain.check_at_launch && settings.agents.status_bar);
+        assert!(!settings.recordings.record_runs);
+        assert_eq!(settings.recordings.keep().age, None);
+        assert_eq!(settings.recordings.keep().bytes, Some(1 << 30));
         assert_eq!(settings.violation(), None);
     }
 
@@ -581,6 +649,11 @@ monitor_baud = 921600
 all_ports = true
 confirm_erase = false
 
+[recordings]
+record_runs = true
+keep = "month"
+space = "250mb"
+
 [agents]
 status_bar = false
 "#,
@@ -605,6 +678,13 @@ status_bar = false
         assert_eq!(settings.boards.monitor_baud, 921_600);
         assert!(settings.boards.all_ports && !settings.boards.confirm_erase);
         assert!(!settings.agents.status_bar);
+        assert!(settings.recordings.record_runs);
+        assert_eq!(settings.recordings.keep, KeepRecordings::Month);
+        assert_eq!(settings.recordings.space, RecordingSpace::Mb250);
+        assert_eq!(
+            settings.recordings.keep().age,
+            Some(Duration::from_hours(30 * 24))
+        );
     }
 
     #[test]

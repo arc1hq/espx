@@ -7,8 +7,8 @@ use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, Card, CopyField, Details, Disclosure,
     EmptyState, Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize,
     Indicator, KeyHint, Label, LabelSize, List, ListItem, Page, Picker, PickerDelegate, Popover,
-    ProgressBar, Section, SegmentedControl, Select, SettingGroup, SettingRow, StatusStrip, Switch,
-    Tab, TabBar, Tag, Toast, ToastAction, ToastManager, TOAST_WIDTH,
+    ProgressBar, RecordingBadge, Section, SegmentedControl, Select, SettingGroup, SettingRow,
+    StatusStrip, Switch, Tab, TabBar, Tag, Toast, ToastAction, ToastManager, TOAST_WIDTH,
 };
 use espx_desktop::ui::{
     Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, Expiry, FocusToasts, FormField,
@@ -1129,14 +1129,7 @@ impl GalleryView {
                     .child(Icon::new(name).size(IconSize::Small).color(Color::Accent))
                     .child(Icon::new(name).size(IconSize::XSmall).color(Color::Placeholder))
             })))
-            .child(Section::new("Indicators"))
-            .child(
-                row()
-                    .child(Indicator::dot(Color::Success))
-                    .child(Indicator::dot(Color::Warning))
-                    .child(Indicator::dot(Color::Error))
-                    .child(Indicator::idle()),
-            )
+            .children(indicator_samples())
             .child(Section::new("Checklist").description("Checklist and ChecklistItem: numbered steps with a progress bar."))
             .child(checklist_sample())
             .child(Section::new("Banners"))
@@ -1241,4 +1234,36 @@ fn main() {
             }
             cx.activate(true);
         });
+}
+
+fn indicator_samples() -> Vec<AnyElement> {
+    vec![
+        Section::new("Indicators")
+            .description("Indicator: a status dot; pulsing for something still going on, such as a recording.")
+            .into_any_element(),
+        row()
+            .child(Indicator::dot(Color::Success))
+            .child(Indicator::dot(Color::Warning))
+            .child(Indicator::dot(Color::Error))
+            .child(Indicator::idle())
+            .child(Indicator::dot(Color::Error).pulsing())
+            .into_any_element(),
+        Section::new("Recording badge")
+            .description("RecordingBadge: what is being recorded, with its time and size, and a stop button that can be busy.")
+            .into_any_element(),
+        row()
+            .child(RecordingBadge::new("badge-plain", "REC 00:12"))
+            .child(
+                RecordingBadge::new("badge-stop", "REC 03:41")
+                    .detail("48 KB")
+                    .on_stop(|_, _, _| {}),
+            )
+            .child(
+                RecordingBadge::new("badge-stopping", "REC 12:05")
+                    .detail("1.2 MB")
+                    .stopping(true)
+                    .on_stop(|_, _, _| {}),
+            )
+            .into_any_element(),
+    ]
 }

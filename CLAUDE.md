@@ -181,10 +181,11 @@ crates/espx-desktop/
     main.rs        the gpui Application: settings::init, theme::init, app actions (Quit,
                    ToggleTheme, OpenSettings, ShowKeyBindings), key bindings (Cmd-Q, Cmd-N,
                    Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
-                   Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
+                   Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-R record, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
                    (espx with Settings… and Key Bindings, File with New Project…, Open
-                   Folder… and Open Recording…, View, Project with Run, Stop, Build, Flash and Clean, Go with
+                   Folder… and Open Recording…, View, Project with Run, Stop, Run and Record, Record or Stop
+                   Recording, Build, Flash and Clean, Go with
                    Back, Forward and the fixed pages), one window with a
                    transparent titlebar holding the views::Workspace
     creation.rs    Creation: the new-project run (Phase, Step, CreationEvent::Created): the
@@ -197,7 +198,9 @@ crates/espx-desktop/
     fuzzy.rs       rank: the palette's fuzzy matcher (case-insensitive subsequence, scored by
                    word starts, runs and gaps, best alignment by dynamic programming), Match
     settings.rs    Settings (one section struct per category, value enums such as ThemeMode,
-                   UiFontSize, SidebarPosition, ProjectsView, OutputClock, ToastDuration), parse (unknown keys and
+                   UiFontSize, SidebarPosition, ProjectsView, OutputClock, ToastDuration,
+                   KeepRecordings, RecordingSpace; RecordingSettings::keep, the core's
+                   recording::Keep), parse (unknown keys and
                    invalid values become Problems, never errors), text (writes the file back,
                    keeping keys it does not know), the SettingsStore global, ActiveSettings
                    (`cx.settings()`), init and update; ~/.espx/desktop.toml
@@ -222,12 +225,14 @@ crates/espx-desktop/
       label.rs     Label (LabelSize, ui or mono font, truncate to one line with an ellipsis,
                    balance and measure: the Prose element, balanced lines of at most MEASURE
                    characters, for descriptions), HighlightedLabel (matched characters in bold accent), Headline
-                   (HeadlineSize), Tag, KeyHint (a binding as keys:
+                   (HeadlineSize), Tag, RecordingBadge (a red pill: pulsing dot, text, detail,
+                   an optional stop button that can be busy), KeyHint (a binding as keys:
                    modifiers and special keys as icons, the rest in the UI font, uppercase;
                    from a keystroke source such as "cmd-r", a KeyBinding, or the keymap:
                    for_action_in a focus, or for_action, every binding)
       icon.rs      IconName (inline SVG shapes, the key symbols among them), Assets (the
-                   AssetSource), Icon (optionally spinning), IconSize, Indicator
+                   AssetSource), Icon (optionally spinning), IconSize, Indicator (a dot,
+                   optionally pulsing unless reduce_motion is on)
       button.rs    ButtonLike (ButtonStyle, ButtonSize, width, an optional tracked focus handle),
                    Button (icon, a KeyHint, or the keymap's binding for an action),
                    IconButton (optionally focus-tracked), busy on all three (a spinning
@@ -338,11 +343,20 @@ crates/espx-desktop/
                    and agents (needs, dismiss_need, cleared when the board is back or a flash
                    succeeds), gather and agent_context (core reads on the
                    background executor for the project's Details); StoreEvent (board plugged
-                   in and unplugged, board task started and done, policy changed, needs you),
-                   Report (a result's title, detail and whether it failed), BoardTask
+                   in and unplugged, board task started and done, policy changed, needs you,
+                   recording saved, empty, failed, pruned), Report (a result's title, detail
+                   and whether it failed), BoardTask
+    store/
+      recording.rs the store's recordings: Recording (board, path, start, size, quiet, the
+                   hub Attachment that keeps its session open), start_recording (Since),
+                   stop_recording, stop_all_recordings, toggle_recording, check_recordings
+                   (the poll: sizes, the hub's own view, nothing using the board, the armed
+                   and every-run recordings), run_and_record, streaming, project_on,
+                   list_recordings (prune, then recording::saved), folder_label, the replays
+                   (open_recording, pick_recording, close_replay)
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward, Stop, the
-                   Run split button with Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
+                   Run split button with Run and record, Build, Flash and Clean, and the search field; a double click on it zooms the window), its History,
                    the overlay layers (the popover handed to the status bar and its backdrop,
                    erase and allow dialogs, the ToastManager in the bottom right corner, the
                    "needs you" banners under the crumb bar), one ProjectView per open
@@ -351,8 +365,8 @@ crates/espx-desktop/
                    project layer
     views/
       sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
-                   recent activity) and Recordings, then projects and boards; its top strip
-                   zooms on a double click
+                   recent activity) and Recordings (what is recording now), then projects and
+                   boards (REC on a board being recorded); its top strip zooms on a double click
       new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board,
                    bound board and template choices, validation through scaffold::check_name and
                    check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
@@ -363,15 +377,17 @@ crates/espx-desktop/
                    Toast (title, description, severity, actions)
       command_palette.rs CommandPalette (an entity around a Picker), its PickerDelegate, Command
                    and commands(): what the app can do right now, each with its Action
-      status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, board,
-                   agent, light/dark; the popover items toggle their popover, which the
-                   workspace hands in and the item anchors above its own edge; a ContextMenu
-                   on the toolchain, board, agent items and the theme button
+      status_bar.rs StatusBar: sidebar toggle, toolchain, problems, the running project, what
+                   is recording, board, agent, light/dark; the popover items toggle their
+                   popover, which the workspace hands in and the item anchors above its own
+                   edge; a ContextMenu on the toolchain, recording, board, agent items and the
+                   theme button
       popovers.rs  the status bar popovers: toolchain, board (reset, erase), agents (each
-                   client's state, Connect)
+                   client's state, Connect), recordings (each with Stop, Stop all)
       output.rs    OutputView (an entity over a Console: level filter, follow, clear, the
                    stream as a virtualized gpui list over the filtered rows; reuse keeps one
-                   per console and returns it as a cached view), the entries (lines, boots,
+                   per console and returns it as a cached view; the Recorder and its Record
+                   split button or RecordingBadge), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
                    project, agent), the open projects as a list (one line each: name, chip
@@ -1702,21 +1718,64 @@ then). Reset is the board's `ResetBoard`. The send line is a `TextInput`:
 Enter writes the line plus `\n` through `hub.write`, like `espx monitor
 --input`, and the console notes what was sent or why it was not.
 
-**Recording and replay.** While a project runs or a board monitor is live,
-the output toolbar has Record beside Follow and Clear (`ToggleRecording`,
-also in the palette as "Record <board>"); the page hands the `OutputView` a
-`Recorder` (board, elapsed time) on each render through
-`OutputView::set_recorder`, which notifies it only when that changed, so
-the cached view does not re-render for the store's poll. While recording
-the control is a red "REC 00:12" pill with its own stop button, so it is
-never confused with the strip's Stop. `Store::toggle_recording` calls
-`hub.record` with `recording::next_path` on the background executor and keeps
-a `Recording` (path, start) per board. Stopping, or the run or monitor
-ending (the store's poll checks `Store::streaming`), stops the recorder,
-lists the recordings again and raises `StoreEvent::RecordingSaved`, a toast
-with Play and All recordings; a recording that holds nothing (the board
-printed nothing) is deleted instead and raises `RecordingEmpty`, "Nothing
-was recorded", and `recording::saved` skips empty files. Every recording lives on the Recordings page
+**Recording.** While a project runs or a board monitor is live, the output
+toolbar has Record beside Follow and Clear: a `SplitButton` whose click
+records from now (`ToggleRecording`) and whose menu also has Record from the
+last boot (`StartRecording { since: Since::Boot }`, which writes what the
+ring holds since the boot first, see Session recordings), so a panic that
+just happened can still be kept. The palette has both as "Record <board>"
+and "Record <board> from the last boot", Cmd-Shift-R and Project > Record
+or Stop Recording (`ToggleRecord`) toggle the board of the page shown (a
+project's run board, or the board page's), and the Run split button, the
+Project menu and the palette have Run and record (`RunAndRecord`), which
+arms the project so its next run records once it is `Running`. Settings >
+Recordings > Record every run (`recordings.record_runs`) arms every run
+that way. Both record from the last boot, so the recording starts with the
+new firmware's boot log. The page hands the `OutputView` a `Recorder`
+(board, elapsed time and size while recording, and whether a start or stop
+is in flight) on each render through `OutputView::set_recorder`, which
+notifies it only when that changed, so the cached view does not re-render
+for the store's poll. While recording, the control is a
+`ui::RecordingBadge`: a red pill with a pulsing dot, "REC 00:12", the size
+so far and its own stop button, so it is never confused with the strip's
+Stop.
+
+The store's half is `store/recording.rs`. `Store::start_recording(board,
+since, quiet)` refuses a board nothing is reading (`Store::streaming`: a run
+`Running` on it or a live monitor), then on the background executor takes a
+`hub.share` of the session (without a reset; one that did not join an open
+session is refused, so recording never opens a port), calls
+`hub.record_since` with `recording::next_path` and writes the `Details`
+(the board's label now, and the project whose run uses the board), and
+keeps a `Recording` (board, path, start, size, whether it is `quiet`, and
+that `Attachment`) per board. Holding the attachment keeps the hub session,
+and so the recorder, open across Run again, a flash and a monitor restart.
+On every poll `check_recordings` updates each recording's size and stops it
+when the hub no longer records to its path (`hub.recording`: a write
+failed) or when nothing uses the board any more (no busy run on it, no
+active monitor); stopping calls `hub.record(None)` and drops the attachment
+on the background executor, so the port is released off the main thread.
+The same poll starts the armed and every-run recordings (`record_runs`),
+once per run (keyed by the run's start), so stopping one by hand is not
+undone. A stopped recording that holds nothing is deleted and raises
+`RecordingEmpty` ("Nothing was recorded", not shown for a quiet one);
+otherwise `RecordingSaved`, a toast with Play and All recordings. Either
+way the recordings are listed again, and listing first prunes them
+(`recording::prune` with `RecordingSettings::keep`: Settings > Recordings >
+Delete old recordings and Space for recordings, 1 GB by default, sparing
+recordings being written or open in a replay); a prune that deleted
+something raises `RecordingsPruned`, a toast.
+
+A recording in progress shows everywhere a person might look: the board's
+sidebar row has a pulsing red dot and REC in place of its green dot, the
+Recordings item shows the elapsed time (or "2 on"), the status bar's
+trailing group starts with "Recording <board>" and the time and size,
+whose popover (`PopoverKind::Recording`) lists each recording with Stop
+(and Stop all), and whose context menu has Stop recording <board> and Show
+recordings; the Recordings page lists them under Recording now, above the
+saved ones.
+
+**Replay.** Every recording lives on the Recordings page
 (`Page::Recordings`, a fixed sidebar item and in the Go menu), which
 `recording::saved` fills, newest first per board folder, labelled with
 the board's name through `Store::folder_label`; it is listed again at
@@ -1887,7 +1946,7 @@ the deeper `Picker` binding wins inside the palette.
 
 **Settings.** `settings::Settings` is one typed struct with a section per
 category (`appearance`, `layout`, `output`, `notifications`, `toolchain`,
-`boards`, `agents`), every field defaulted, held in the `SettingsStore`
+`boards`, `recordings`, `agents`), every field defaulted, held in the `SettingsStore`
 global and read through `cx.settings()` (`ActiveSettings`, in the ui
 prelude). `settings::update(cx, |settings| ..)` is the only writer: it
 replaces the global, which notifies every `observe_global` observer, and
@@ -1924,7 +1983,10 @@ Home's Projects section reads `layout.projects_view` (its toggle writes it);
 projects;
 `toolchain.check_at_launch` decides whether `Store::new` runs the doctor
 checks (`Store::checking_toolchain` tells "checking" from "not checked");
-the agent item in the status bar follows `agents.status_bar`.
+the agent item in the status bar follows `agents.status_bar`;
+`recordings.record_runs` arms every run to record, and `recordings.keep`
+and `recordings.space` are the `recording::Keep` that listing the
+recordings prunes with.
 
 **The settings window.** `settings_ui::open` (Cmd-, or espx > Settings…)
 focuses the existing `SettingsWindow` or opens a second gpui window with a

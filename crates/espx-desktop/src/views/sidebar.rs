@@ -65,6 +65,26 @@ fn spinner() -> AnyElement {
         .into_any_element()
 }
 
+fn recording_mark(text: impl Into<SharedString>) -> Vec<AnyElement> {
+    vec![
+        Indicator::dot(Color::Error).pulsing().into_any_element(),
+        Label::new(text)
+            .mono()
+            .size(LabelSize::XSmall)
+            .color(Color::Error)
+            .into_any_element(),
+    ]
+}
+
+fn recordings_state(store: &Store) -> Vec<AnyElement> {
+    let now = store.recordings_now();
+    match now.as_slice() {
+        [] => Vec::new(),
+        [only] => recording_mark(crate::live::uptime(store.now.saturating_sub(only.since))),
+        several => recording_mark(format!("{} on", several.len())),
+    }
+}
+
 fn toolchain_state(store: &Store) -> Vec<AnyElement> {
     match (&store.setup, &store.toolchain) {
         (Setup::Running(_), _) => vec![spinner(), state("Installing", Color::ChromeMuted)],
@@ -184,6 +204,11 @@ fn board_items(store: &Store, page: &Page) -> Vec<AnyElement> {
             .iter()
             .enumerate()
             .map(|(index, board)| {
+                let state = if store.recording(&board.id).is_some() {
+                    recording_mark("REC")
+                } else {
+                    vec![Indicator::dot(Color::Success).into_any_element()]
+                };
                 item(
                     ("board", index),
                     IconName::Chip,
@@ -191,7 +216,7 @@ fn board_items(store: &Store, page: &Page) -> Vec<AnyElement> {
                     shown.as_deref() == Some(board.id.as_str()),
                     false,
                 )
-                .child(Indicator::dot(Color::Success))
+                .children(state)
                 .on_click(navigate(Page::Board(Some(board.id.clone()))))
                 .into_any_element()
             })
@@ -247,6 +272,7 @@ impl RenderOnce for Sidebar {
                     matches!(page, Page::Recordings | Page::Recording(_)),
                     false,
                 )
+                .children(recordings_state(store))
                 .on_click(navigate(Page::Recordings)),
             )
             .child(

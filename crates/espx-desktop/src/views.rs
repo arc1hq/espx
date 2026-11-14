@@ -23,6 +23,7 @@ use crate::wording;
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
 use espx_core::config::{self, Action as AgentAction};
+use espx_core::hub::Since;
 use espx_core::recover::HumanAction;
 use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEBAR_WIDTH};
 use espx_desktop::theme::{self, UI_FONT};
@@ -89,6 +90,8 @@ actions!(
         FlashProject,
         CleanProject,
         StopProject,
+        RunAndRecord,
+        ToggleRecord,
         GoBack,
         GoForward,
         Dismiss
@@ -142,6 +145,7 @@ pub enum PopoverKind {
     Toolchain,
     Board,
     Agents,
+    Recording,
 }
 
 #[derive(Clone, PartialEq, Action)]
@@ -216,6 +220,13 @@ pub struct RunAgain {
 #[action(namespace = espx, no_json)]
 pub struct ToggleRecording {
     pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct StartRecording {
+    pub board: String,
+    pub since: Since,
 }
 
 #[derive(Clone, PartialEq, Action)]
@@ -489,14 +500,19 @@ impl Workspace {
                 let mode = store.need_mode(need, cx);
                 self.toasts.needs_you(need, title, mode, cx);
             }
-            StoreEvent::RecordingSaved { board, path } => {
+            StoreEvent::RecordingSaved { board, path, quiet } => {
                 let label = self.store.read(cx).board_label(Some(board));
-                self.toasts.recording_saved(&label, path, cx);
+                self.toasts.recording_saved(&label, path, *quiet, cx);
             }
             StoreEvent::RecordingFailed(report) => self.toasts.recording_failed(report, cx),
-            StoreEvent::RecordingEmpty { board } => {
-                let label = self.store.read(cx).board_label(Some(board));
-                self.toasts.recording_empty(&label, cx);
+            StoreEvent::RecordingEmpty { board, quiet } => {
+                if !quiet {
+                    let label = self.store.read(cx).board_label(Some(board));
+                    self.toasts.recording_empty(&label, cx);
+                }
+            }
+            StoreEvent::RecordingsPruned { count } => {
+                self.toasts.recordings_pruned(*count, cx);
             }
             StoreEvent::BoardAttached { .. }
             | StoreEvent::BoardDetached { .. }
@@ -685,6 +701,10 @@ impl Workspace {
                 .child(
                     SplitButton::new("run-split", run)
                         .style(ButtonStyle::Filled)
+                        .entry(
+                            MenuEntry::action("Run and record", RunAndRecord)
+                                .icon(IconName::Record),
+                        )
                         .entry(MenuEntry::action("Build", BuildProject).icon(IconName::Wrench))
                         .entry(MenuEntry::action("Flash", FlashProject).icon(IconName::Chip))
                         .entry(
@@ -738,6 +758,7 @@ impl Workspace {
             PopoverKind::Toolchain => popovers::toolchain(store, &self.store).into_any_element(),
             PopoverKind::Board => popovers::board(store).into_any_element(),
             PopoverKind::Agents => popovers::agents(store, cx).into_any_element(),
+            PopoverKind::Recording => popovers::recordings(store, &self.store).into_any_element(),
         }
     }
 
@@ -1081,12 +1102,52 @@ impl Workspace {
         }))
     }
 
+    fn page_board(&self, cx: &App) -> Option<String> {
+        let store = self.store.read(cx);
+        match &self.page {
+            Page::Project(id) => store.session(*id)?.read(cx).board.clone(),
+            Page::Board(Some(id)) => Some(id.clone()),
+            Page::Board(None) => store.live.boards.first().map(|board| board.id.clone()),
+            Page::Home | Page::Toolchain | Page::Agents | Page::Recordings | Page::Recording(_) => {
+                None
+            }
+        }
+    }
+
     fn register_recording_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
         div.on_action(cx.listener(|workspace, action: &ToggleRecording, _, cx| {
             let board = action.board.clone();
+            workspace.popover = None;
             workspace
                 .store
                 .update(cx, |store, cx| store.toggle_recording(&board, cx));
+        }))
+        .on_action(cx.listener(|workspace, action: &StartRecording, _, cx| {
+            let (board, since) = (action.board.clone(), action.since);
+            workspace.store.update(cx, |store, cx| {
+                store.start_recording(&board, since, false, cx);
+            });
+        }))
+        .on_action(cx.listener(|workspace, _: &ToggleRecord, _, cx| {
+            let board = workspace.page_board(cx).or_else(|| {
+                let store = workspace.store.read(cx);
+                store
+                    .recordings_now()
+                    .first()
+                    .map(|recording| recording.board.clone())
+            });
+            if let Some(board) = board {
+                workspace
+                    .store
+                    .update(cx, |store, cx| store.toggle_recording(&board, cx));
+            }
+        }))
+        .on_action(cx.listener(|workspace, _: &RunAndRecord, _, cx| {
+            if let Some(id) = workspace.current_project() {
+                workspace
+                    .store
+                    .update(cx, |store, cx| store.run_and_record(id, cx));
+            }
         }))
         .on_action(cx.listener(|workspace, _: &OpenRecording, _, cx| {
             let picked = workspace

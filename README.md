@@ -24,7 +24,11 @@ The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
 - attached boards with their pins, espflash's board info, reset, erase, an
   inline rename and a live serial monitor you can type into
 - Record on a running project or a live monitor saves the session as a
-  recording, and File > Open Recording… plays one back with its timing
+  recording, from now or from the board's last boot, or Run and record, or
+  record every run; a recording in progress shows in the sidebar and the
+  status bar until you stop it, and old recordings are deleted past the age
+  or space you choose (named ones are kept); File > Open Recording… plays
+  one back with its timing
 - AI agent clients connected or disconnected in one click, what each
   project's agents may do, and their calls as they happen, with one-click
   Allow for a denied one

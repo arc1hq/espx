@@ -22,8 +22,8 @@ use std::io::Write;
 use views::{
     BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward,
     InstallToolchain, Navigate, NewProject, OpenFolder, OpenRecording, OpenSettings, Page, Quit,
-    RunProject, ShowKeyBindings, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme,
-    Workspace,
+    RunAndRecord, RunProject, ShowKeyBindings, StopProject, ToggleCommandPalette, ToggleRecord,
+    ToggleSidebar, ToggleTheme, Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -75,6 +75,9 @@ fn project_menu() -> Menu {
     let items = vec![
         MenuItem::action("Run", RunProject),
         MenuItem::action("Stop", StopProject),
+        MenuItem::separator(),
+        MenuItem::action("Run and Record", RunAndRecord),
+        MenuItem::action("Record or Stop Recording", ToggleRecord),
         MenuItem::separator(),
         MenuItem::action("Build", BuildProject),
         MenuItem::action("Flash", FlashProject),
@@ -146,6 +149,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-b", BuildProject, None),
                 KeyBinding::new("cmd-u", FlashProject, None),
                 KeyBinding::new("cmd-shift-k", CleanProject, None),
+                KeyBinding::new("cmd-shift-r", ToggleRecord, None),
                 KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
                 KeyBinding::new("cmd-k", ToggleCommandPalette, None),
                 KeyBinding::new("cmd-left", GoBack, Some("Workspace")),

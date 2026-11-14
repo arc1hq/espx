@@ -1,7 +1,7 @@
 use super::{
     dispatch, navigate, CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate,
-    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, TogglePopover, ToggleSidebar,
-    ToggleTheme,
+    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, TogglePopover, ToggleRecording,
+    ToggleSidebar, ToggleTheme,
 };
 use crate::live::{self, Setup};
 use crate::session::Phase;
@@ -216,6 +216,17 @@ impl Parts {
         self
     }
 
+    fn pulse(mut self) -> Parts {
+        self.items
+            .push(Indicator::dot(Color::Error).pulsing().into_any_element());
+        self
+    }
+
+    fn alert(mut self, content: impl Into<SharedString>) -> Parts {
+        self.items.push(label(content, Color::Error));
+        self
+    }
+
     fn text(mut self, content: impl Into<SharedString>) -> Parts {
         self.items.push(label(content, Color::ChromeMuted));
         self
@@ -374,6 +385,75 @@ fn board(store: &Store, parts: Parts) -> Vec<AnyElement> {
     .finish()
 }
 
+fn recording(store: &Store, parts: Parts) -> Option<Vec<AnyElement>> {
+    let now = store.recordings_now();
+    let first = now.first()?;
+    let elapsed = live::uptime(store.now.saturating_sub(first.since));
+    let parts = parts.pulse();
+    let parts = match now.len() {
+        1 => parts
+            .alert(format!(
+                "Recording {}",
+                store.board_label(Some(&first.board))
+            ))
+            .detail(format!(
+                "{elapsed} · {}",
+                crate::console::kilobytes(first.bytes)
+            )),
+        count => parts
+            .alert(format!("Recording {count} boards"))
+            .detail(elapsed),
+    };
+    Some(parts.finish())
+}
+
+fn recording_item(
+    store: &Store,
+    parts: Parts,
+    open: Option<PopoverKind>,
+    popover: Option<AnyElement>,
+) -> Option<Div> {
+    let parts = recording(store, parts)?;
+    Some(anchor(
+        ContextMenu::new(
+            "recording-menu",
+            popover_item("recording-status", PopoverKind::Recording, open).children(parts),
+        )
+        .entries(recording_menu(store)),
+        popover,
+        Side::Right,
+    ))
+}
+
+fn recording_menu(store: &Store) -> Vec<MenuEntry> {
+    store
+        .recordings_now()
+        .into_iter()
+        .map(|recording| {
+            MenuEntry::action(
+                format!(
+                    "Stop recording {}",
+                    store.board_label(Some(&recording.board))
+                ),
+                ToggleRecording {
+                    board: recording.board.clone(),
+                },
+            )
+            .icon(IconName::Stop)
+            .color(Color::Error)
+        })
+        .chain(std::iter::once(
+            MenuEntry::action(
+                "Show recordings",
+                Navigate {
+                    page: Page::Recordings,
+                },
+            )
+            .icon(IconName::Record),
+        ))
+        .collect()
+}
+
 fn agent(store: &Store, parts: Parts, cx: &App) -> Vec<AnyElement> {
     let parts = parts.icon(IconName::Sparkle, Color::ChromeMuted);
     let connected: Vec<&str> = store
@@ -442,11 +522,18 @@ impl RenderOnce for StatusBar {
             });
         let board_popover = popover_for(PopoverKind::Board);
         let agent_popover = popover_for(PopoverKind::Agents);
+        let recording = recording_item(
+            store,
+            Parts::new(detailed),
+            open,
+            popover_for(PopoverKind::Recording),
+        );
         let trailing =
             h_flex()
                 .min_w_0()
                 .overflow_hidden()
                 .gap(px(1.))
+                .children(recording)
                 .child(anchor(
                     ContextMenu::new(
                         "board-menu",
@@ -485,17 +572,19 @@ impl RenderOnce for StatusBar {
             )
             .child(leading)
             .child(trailing)
-            .child(
-                ContextMenu::new(
-                    "theme-menu",
-                    IconButton::new(
-                        "toggle-theme",
-                        if dark { IconName::Sun } else { IconName::Moon },
-                    )
-                    .color(Color::ChromeMuted)
-                    .on_click(dispatch(ToggleTheme)),
-                )
-                .entries(theme_menu(cx)),
-            )
+            .child(theme_button(dark, cx))
     }
+}
+
+fn theme_button(dark: bool, cx: &App) -> ContextMenu {
+    ContextMenu::new(
+        "theme-menu",
+        IconButton::new(
+            "toggle-theme",
+            if dark { IconName::Sun } else { IconName::Moon },
+        )
+        .color(Color::ChromeMuted)
+        .on_click(dispatch(ToggleTheme)),
+    )
+    .entries(theme_menu(cx))
 }

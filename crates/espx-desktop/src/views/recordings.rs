@@ -1,12 +1,12 @@
-use super::{dispatch, navigate, OpenRecording, Page, PlayRecording};
+use super::{dispatch, navigate, OpenRecording, Page, PlayRecording, ToggleRecording};
 use crate::console::kilobytes;
 use crate::live::Now;
 use crate::store::Store;
 use espx_core::recording::Saved as SessionFile;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Button, ButtonSize, ButtonStyle, EmptyState, Headline, IconButton, IconName, Label, List,
-    ListItem, Page as PageLayout, Section, Tag,
+    Button, ButtonSize, ButtonStyle, EmptyState, Headline, IconButton, IconName, Indicator, Label,
+    List, ListItem, Page as PageLayout, Section, Tag,
 };
 use gpui::{AnyElement, App, Entity, Window};
 use std::collections::HashMap;
@@ -68,6 +68,44 @@ fn open_pages(store: &Store, cx: &App) -> HashMap<std::path::PathBuf, Page> {
         .collect()
 }
 
+fn live_section(store: &Store) -> Option<AnyElement> {
+    let now = store.recordings_now();
+    if now.is_empty() {
+        return None;
+    }
+    let rows = now.into_iter().enumerate().map(|(index, recording)| {
+        let changing = store.recording_changing(&recording.board);
+        ListItem::new(
+            ("recording-now", index),
+            store.board_label(Some(&recording.board)),
+        )
+        .start_slot(Indicator::dot(Color::Error).pulsing())
+        .description(format!(
+            "{} · {}",
+            crate::live::uptime(store.now.saturating_sub(recording.since)),
+            kilobytes(recording.bytes)
+        ))
+        .single_line()
+        .end_width(px(ListItem::ACTION_COLUMN))
+        .end_slot(
+            Button::new(("recording-now-stop", index), "Stop")
+                .size(ButtonSize::Compact)
+                .icon(IconName::Stop)
+                .color(Color::Error)
+                .busy(changing)
+                .on_click(dispatch(ToggleRecording {
+                    board: recording.board.clone(),
+                })),
+        )
+    });
+    Some(
+        v_flex()
+            .child(Section::new("Recording now").first())
+            .child(List::new().children(rows))
+            .into_any_element(),
+    )
+}
+
 fn groups(files: &[SessionFile]) -> Vec<(&str, Vec<(usize, &SessionFile)>)> {
     let mut groups: Vec<(&str, Vec<(usize, &SessionFile)>)> = Vec::new();
     for (index, file) in files.iter().enumerate() {
@@ -106,22 +144,31 @@ impl RenderOnce for RecordingsPage {
                     .description(),
                 ),
             );
-        if store.recording_files.is_empty() {
+        let page = page.children(live_section(store));
+        let files: Vec<SessionFile> = store
+            .recording_files
+            .iter()
+            .filter(|file| !store.is_recording(&file.path))
+            .cloned()
+            .collect();
+        if files.is_empty() {
             return page.child(EmptyState::new(
                 IconName::Record,
                 "No recordings yet",
                 "Press Record above the output of a running project or a board's monitor. Recordings are kept in ~/.espx/sessions.",
             ));
         }
-        page.children(groups(&store.recording_files).into_iter().map(
-            |(folder, rows)| -> AnyElement {
-                v_flex()
-                    .child(Section::new(store.folder_label(folder)))
-                    .child(List::new().children(rows.into_iter().map(|(index, file)| {
-                        row(index, file, &now, open.get(&file.path).cloned())
-                    })))
-                    .into_any_element()
-            },
-        ))
+        page.children(
+            groups(&files)
+                .into_iter()
+                .map(|(folder, rows)| -> AnyElement {
+                    v_flex()
+                        .child(Section::new(store.folder_label(folder)))
+                        .child(List::new().children(rows.into_iter().map(|(index, file)| {
+                            row(index, file, &now, open.get(&file.path).cloned())
+                        })))
+                        .into_any_element()
+                }),
+        )
     }
 }

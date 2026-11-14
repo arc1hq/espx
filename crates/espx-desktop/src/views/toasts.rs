@@ -131,10 +131,15 @@ impl Toasts {
         self.show(slot, toast, cx);
     }
 
-    pub fn recording_saved(&mut self, label: &str, path: &Path, cx: &mut App) {
+    pub fn recording_saved(&mut self, label: &str, path: &Path, quiet: bool, cx: &mut App) {
+        let description = if quiet {
+            "Every run is recorded, as Settings asks. It is with the others on the Recordings page."
+        } else {
+            "It is with the others on the Recordings page."
+        };
         let toast = Toast::new(format!("Saved the recording of {label}"))
             .severity(Severity::Success)
-            .description(path.display().to_string())
+            .description(description)
             .action(ToastAction::new(
                 "Play",
                 PlayRecording {
@@ -157,6 +162,26 @@ impl Toasts {
             .description(format!(
                 "{label} printed nothing while it was recording, so no file was kept."
             ));
+        self.show(None, toast, cx);
+    }
+
+    pub fn recordings_pruned(&mut self, count: usize, cx: &mut App) {
+        let toast = Toast::new(if count == 1 {
+            "Deleted an old recording".to_string()
+        } else {
+            format!("Deleted {count} old recordings")
+        })
+        .severity(Severity::Info)
+        .description(
+            "They were past the age or space Settings keeps. Recordings you name are always kept.",
+        )
+        .action(ToastAction::new(
+            "All recordings",
+            Navigate {
+                page: Page::Recordings,
+            },
+        ))
+        .expiry(Expiry::Timed);
         self.show(None, toast, cx);
     }
 

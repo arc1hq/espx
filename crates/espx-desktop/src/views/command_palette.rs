@@ -1,12 +1,14 @@
 use super::{
     BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
     GoForward, InstallToolchain, InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor,
-    OpenRecording, OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunProject,
-    ShowKeyBindings, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme, Travel,
+    OpenRecording, OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunAndRecord, RunProject,
+    ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme,
+    Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
 use crate::store::Store;
+use espx_core::hub::Since;
 use espx_desktop::fuzzy;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{HighlightedLabel, KeyHint, Picker, PickerDelegate};
@@ -45,6 +47,7 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
             },
             RunProject,
         ));
+        commands.push(Command::new(format!("Run and record {name}"), RunAndRecord));
         commands.push(Command::new(format!("Build {name}"), BuildProject));
         commands.push(Command::new(format!("Flash {name}"), FlashProject));
         if !store.busy(opened.id, cx) {
@@ -141,15 +144,25 @@ fn board_commands(store: &Store, page: &Page, commands: &mut Vec<Command>, cx: &
     }
     for board in &store.live.boards {
         let recording = store.recording(&board.id).is_some();
-        if recording || store.streaming(&board.id, cx) {
+        if recording {
             commands.push(Command::new(
-                if recording {
-                    format!("Stop recording {}", board.label())
-                } else {
-                    format!("Record {}", board.label())
-                },
+                format!("Stop recording {}", board.label()),
                 ToggleRecording {
                     board: board.id.clone(),
+                },
+            ));
+        } else if store.streaming(&board.id, cx) {
+            commands.push(Command::new(
+                format!("Record {}", board.label()),
+                ToggleRecording {
+                    board: board.id.clone(),
+                },
+            ));
+            commands.push(Command::new(
+                format!("Record {} from the last boot", board.label()),
+                StartRecording {
+                    board: board.id.clone(),
+                    since: Since::Boot,
                 },
             ));
         }
