@@ -28,7 +28,7 @@ use reader::{Command, Reader};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -121,6 +121,50 @@ pub fn session_file(board: &BoardId) -> PathBuf {
     crate::paths::sessions()
         .join(board.file_name())
         .join(format!("{}.jsonl", event::now_ms()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFile {
+    pub path: PathBuf,
+    pub folder: String,
+    pub started: Option<u64>,
+    pub bytes: u64,
+}
+
+pub fn session_files() -> Vec<SessionFile> {
+    session_files_in(&crate::paths::sessions())
+}
+
+pub fn session_files_in(root: &Path) -> Vec<SessionFile> {
+    let mut found = Vec::new();
+    let Ok(folders) = std::fs::read_dir(root) else {
+        return found;
+    };
+    for folder in folders.flatten().filter(|entry| entry.path().is_dir()) {
+        let name = folder.file_name().to_string_lossy().into_owned();
+        let Ok(files) = std::fs::read_dir(folder.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let started = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| stem.parse().ok());
+            let bytes = file.metadata().map_or(0, |meta| meta.len());
+            found.push(SessionFile {
+                path,
+                folder: name.clone(),
+                started,
+                bytes,
+            });
+        }
+    }
+    found.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| a.path.cmp(&b.path)));
+    found
 }
 
 struct Open {
@@ -374,6 +418,15 @@ impl Hub {
             .commands(&id)
             .ok_or_else(|| Error::NotAttached(id.to_string()))?;
         ask(&commands, |reply| Command::Write(data.to_vec(), reply))
+    }
+
+    pub fn record(&self, board: &BoardId, path: Option<&Path>) -> Result<(), Error> {
+        let (id, _) = self.resolve(board)?;
+        let commands = self
+            .commands(&id)
+            .ok_or_else(|| Error::NotAttached(id.to_string()))?;
+        let recorder = path.map(monitor::Recorder::create).transpose()?;
+        ask(&commands, |reply| Command::Record(recorder, reply))
     }
 
     pub fn reset(&self, board: &BoardId, holder: Option<&str>) -> Result<(), Error> {

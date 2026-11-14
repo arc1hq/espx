@@ -4,6 +4,7 @@ mod creation;
 mod history;
 mod live;
 mod monitor;
+mod replay;
 mod session;
 mod settings_ui;
 mod state;
@@ -20,8 +21,9 @@ use gpui::{
 use std::io::Write;
 use views::{
     BuildProject, CheckToolchain, CleanProject, Dismiss, FlashProject, GoBack, GoForward,
-    InstallToolchain, Navigate, NewProject, OpenFolder, OpenSettings, Page, Quit, RunProject,
-    ShowKeyBindings, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme, Workspace,
+    InstallToolchain, Navigate, NewProject, OpenFolder, OpenRecording, OpenSettings, Page, Quit,
+    RunProject, ShowKeyBindings, StopProject, ToggleCommandPalette, ToggleSidebar, ToggleTheme,
+    Workspace,
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -98,6 +100,12 @@ fn go_menu() -> Menu {
             },
         ),
         MenuItem::action("AI Agents", Navigate { page: Page::Agents }),
+        MenuItem::action(
+            "Recordings",
+            Navigate {
+                page: Page::Recordings,
+            },
+        ),
     ];
     Menu {
         name: "Go".into(),
@@ -163,6 +171,7 @@ fn main() {
                     items: vec![
                         MenuItem::action("New Project…", NewProject),
                         MenuItem::action("Open Folder…", OpenFolder),
+                        MenuItem::action("Open Recording…", OpenRecording),
                     ],
                 },
                 view_menu(),

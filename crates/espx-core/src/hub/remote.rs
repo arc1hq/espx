@@ -204,6 +204,15 @@ impl Remote {
         self.done(response)
     }
 
+    pub fn record(&self, board: &BoardId, path: Option<&Path>) -> Result<(), Error> {
+        let request = Request::Record {
+            board: board.clone(),
+            path: path.map(Path::to_path_buf),
+        };
+        let response = self.request(&request).map_err(|e| for_board(e, board))?;
+        self.done(response)
+    }
+
     pub fn reset(&self, board: &BoardId, holder: Option<&str>) -> Result<(), Error> {
         let request = Request::Reset {
             board: board.clone(),

@@ -521,13 +521,18 @@ impl Render for BoardView {
         let monitor_handle = self.monitor(cx);
         let output = match (self.tab, &monitor_handle) {
             (BoardTab::Monitor, Some(monitor)) => {
-                let console = monitor.read(cx).console.clone();
-                Some(OutputView::reuse(
+                let monitor = monitor.read(cx);
+                let console = monitor.console.clone();
+                let recorder = matches!(monitor.state, Watching::Live { .. })
+                    .then(|| super::output::recorder(self.store.read(cx), self.board.clone()));
+                let output = OutputView::reuse(
                     &mut self.output,
                     &console,
                     "Waiting for the board to print something",
                     cx,
-                ))
+                );
+                OutputView::set_recorder(self.output.as_ref(), recorder, cx);
+                Some(output)
             }
             (BoardTab::Monitor | BoardTab::Overview, _) => None,
         };

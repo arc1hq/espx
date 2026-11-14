@@ -6,6 +6,8 @@ mod new_project;
 mod output;
 mod popovers;
 mod project;
+mod recording;
+mod recordings;
 mod sidebar;
 mod status_bar;
 mod toasts;
@@ -14,6 +16,7 @@ mod toolchain;
 use crate::connections::ConnectionsEvent;
 use crate::history::History;
 use crate::live::{Allow, Asker, Need, ProjectId};
+use crate::replay::ReplayId;
 use crate::session::{Mode, RunSession};
 use crate::store::{Store, StoreEvent};
 use crate::wording;
@@ -34,6 +37,7 @@ use gpui::{
 };
 use new_project::NewProjectDialog;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use toasts::Toasts;
 
 pub use board::bind_keys as bind_board_keys;
@@ -75,6 +79,7 @@ actions!(
         OpenSettings,
         ShowKeyBindings,
         OpenFolder,
+        OpenRecording,
         NewProject,
         CheckToolchain,
         InstallToolchain,
@@ -97,13 +102,20 @@ pub enum Page {
     Board(Option<String>),
     Agents,
     Project(ProjectId),
+    Recordings,
+    Recording(ReplayId),
 }
 
 impl Page {
     pub fn project(&self) -> Option<ProjectId> {
         match self {
             Page::Project(id) => Some(*id),
-            Page::Home | Page::Toolchain | Page::Board(_) | Page::Agents => None,
+            Page::Home
+            | Page::Toolchain
+            | Page::Board(_)
+            | Page::Agents
+            | Page::Recordings
+            | Page::Recording(_) => None,
         }
     }
 
@@ -111,7 +123,10 @@ impl Page {
         match self {
             Page::Project(id) => store.project(*id).is_some(),
             Page::Board(Some(id)) => store.live.board(id).is_some(),
-            Page::Home | Page::Toolchain | Page::Agents | Page::Board(None) => true,
+            Page::Recording(id) => store.replay(*id).is_some(),
+            Page::Home | Page::Toolchain | Page::Agents | Page::Recordings | Page::Board(None) => {
+                true
+            }
         }
     }
 }
@@ -194,6 +209,25 @@ pub struct OpenMonitor {
 #[action(namespace = espx, no_json)]
 pub struct RunAgain {
     pub project: ProjectId,
+    pub mode: Mode,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct ToggleRecording {
+    pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct PlayRecording {
+    pub path: PathBuf,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct CloseRecording {
+    pub replay: ReplayId,
 }
 
 pub use new_project::bind_keys as bind_new_project_keys;
@@ -254,6 +288,7 @@ pub struct Workspace {
     toasts: Toasts,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
     boards: HashMap<String, Entity<board::BoardView>>,
+    recordings: HashMap<ReplayId, Entity<recording::RecordingView>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -303,12 +338,16 @@ impl Workspace {
             toasts,
             projects: HashMap::new(),
             boards: HashMap::new(),
+            recordings: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Workspace>) {
         self.popover = None;
+        if page == Page::Recordings {
+            self.store.update(cx, Store::list_recordings);
+        }
         if self.page != page {
             let left = std::mem::replace(&mut self.page, page);
             self.history.visit(left);
@@ -445,9 +484,16 @@ impl Workspace {
             }
             StoreEvent::PolicyChanged(report) => self.toasts.policy_changed(report, cx),
             StoreEvent::NeedsYou(need) => {
-                let title = self.store.read(cx).need_title(need);
-                self.toasts.needs_you(need, title, cx);
+                let store = self.store.read(cx);
+                let title = store.need_title(need, cx);
+                let mode = store.need_mode(need, cx);
+                self.toasts.needs_you(need, title, mode, cx);
             }
+            StoreEvent::RecordingSaved { board, path } => {
+                let label = self.store.read(cx).board_label(Some(board));
+                self.toasts.recording_saved(&label, path, cx);
+            }
+            StoreEvent::RecordingFailed(report) => self.toasts.recording_failed(report, cx),
             StoreEvent::BoardAttached { .. }
             | StoreEvent::BoardDetached { .. }
             | StoreEvent::BoardTaskStarted { .. }
@@ -472,6 +518,18 @@ impl Workspace {
         self.boards
             .entry(id.to_ascii_lowercase())
             .or_insert_with(|| cx.new(|cx| board::BoardView::new(store, id, cx)))
+            .clone()
+    }
+
+    fn recording_view(
+        &mut self,
+        id: ReplayId,
+        cx: &mut Context<Workspace>,
+    ) -> Entity<recording::RecordingView> {
+        let store = self.store.clone();
+        self.recordings
+            .entry(id)
+            .or_insert_with(|| cx.new(|_| recording::RecordingView::new(store, id)))
             .clone()
     }
 
@@ -508,6 +566,7 @@ impl Workspace {
             Page::Home => vec![current("Home".into())],
             Page::Toolchain => vec![current("Toolchain".into())],
             Page::Agents => vec![current("AI agents".into())],
+            Page::Recordings => vec![current("Recordings".into())],
             Page::Board(id) => {
                 let label = id
                     .as_deref()
@@ -540,6 +599,12 @@ impl Workspace {
                 ],
                 None => vec![current("Projects".into())],
             },
+            Page::Recording(id) => {
+                let title = store
+                    .replay(*id)
+                    .map_or_else(|| "Gone".to_string(), |replay| replay.read(cx).title());
+                vec![parent("Recordings"), slash(), current(title.into())]
+            }
         }
     }
 
@@ -647,7 +712,9 @@ impl Workspace {
                 }
             }
             Page::Agents => agents::AgentsPage::new(store).into_any_element(),
+            Page::Recordings => recordings::RecordingsPage::new(store).into_any_element(),
             Page::Project(id) => self.project_view(id, cx).into_any_element(),
+            Page::Recording(id) => self.recording_view(id, cx).into_any_element(),
         }
     }
 
@@ -656,7 +723,8 @@ impl Workspace {
             Page::Home => Some("home-scroll"),
             Page::Toolchain => Some("toolchain-scroll"),
             Page::Agents => Some("agents-scroll"),
-            Page::Project(_) | Page::Board(_) => None,
+            Page::Recordings => Some("recordings-scroll"),
+            Page::Project(_) | Page::Board(_) | Page::Recording(_) => None,
         }
     }
 
@@ -800,12 +868,7 @@ impl Workspace {
     }
 
     fn need_banner(&self, index: usize, need: &Need, store: &Store, cx: &App) -> Banner {
-        let mode = match &need.asker {
-            Asker::Run(id) => store
-                .session(*id)
-                .map_or(Mode::Run, |session| session.read(cx).mode),
-            Asker::Agent(_) => Mode::Run,
-        };
+        let mode = store.need_mode(need, cx);
         let then = match &need.asker {
             Asker::Run(_) => format!("Then {} again.", mode.verb().to_lowercase()),
             Asker::Agent(client) => format!("Then ask {client} to flash again."),
@@ -843,7 +906,7 @@ impl Workspace {
                     .on_click(dismiss),
             );
         Banner::new(Severity::Warning, message)
-            .title(store.need_title(need))
+            .title(store.need_title(need, cx))
             .end_slot(actions)
     }
 
@@ -1014,7 +1077,50 @@ impl Workspace {
         }))
     }
 
+    fn register_recording_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
+        div.on_action(cx.listener(|workspace, action: &ToggleRecording, _, cx| {
+            let board = action.board.clone();
+            workspace
+                .store
+                .update(cx, |store, cx| store.toggle_recording(&board, cx));
+        }))
+        .on_action(cx.listener(|workspace, _: &OpenRecording, _, cx| {
+            let picked = workspace
+                .store
+                .update(cx, |_, cx| Store::pick_recording(cx));
+            cx.spawn(async move |workspace, cx| {
+                let Ok(Some(id)) = picked.await else {
+                    return;
+                };
+                workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.navigate(Page::Recording(id), cx);
+                    })
+                    .ok();
+            })
+            .detach();
+        }))
+        .on_action(cx.listener(|workspace, action: &PlayRecording, _, cx| {
+            let path = action.path.clone();
+            let id = workspace
+                .store
+                .update(cx, |store, cx| store.open_recording(path, cx));
+            workspace.navigate(Page::Recording(id), cx);
+        }))
+        .on_action(cx.listener(|workspace, action: &CloseRecording, _, cx| {
+            let id = action.replay;
+            workspace
+                .store
+                .update(cx, |store, cx| store.close_replay(id, cx));
+            workspace.recordings.remove(&id);
+            if workspace.page == Page::Recording(id) {
+                workspace.navigate(Page::Home, cx);
+            }
+        }))
+    }
+
     fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
+        let div = Workspace::register_recording_actions(div, cx);
         Workspace::register_board_actions(div, cx)
             .on_action(cx.listener(|workspace, action: &Navigate, _, cx| {
                 workspace.navigate(action.page.clone(), cx);
@@ -1044,10 +1150,10 @@ impl Workspace {
                     .update(cx, |view, cx| view.start_rename(window, cx));
             }))
             .on_action(cx.listener(|workspace, action: &RunAgain, _, cx| {
-                let project = action.project;
+                let (project, mode) = (action.project, action.mode);
                 workspace
                     .store
-                    .update(cx, |store, cx| store.run(project, cx));
+                    .update(cx, |store, cx| store.start(project, mode, cx));
             }))
             .on_action(cx.listener(|workspace, _: &FocusToasts, window, cx| {
                 workspace

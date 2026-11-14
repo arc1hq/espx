@@ -1,3 +1,4 @@
+use super::{dispatch, ToggleRecording};
 use crate::console::{Console, Entry, Note};
 use crate::live;
 use crate::session::Problem;
@@ -6,8 +7,8 @@ use espx_desktop::settings::{OutputClock, SettingsStore};
 use espx_desktop::theme::MONO_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, Page,
-    SegmentedControl, Tag,
+    rems_from_px, Button, ButtonSize, ButtonStyle, IconButton, IconName, Indicator, Label,
+    LabelSize, Page, SegmentedControl, Tag,
 };
 use gpui::{
     list, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement, Subscription,
@@ -111,12 +112,17 @@ fn time(ts: u64, stamps: Option<&Stamps>) -> Option<Label> {
     )
 }
 
+enum Detail {
+    Prose(String),
+    Code(String),
+}
+
 fn marker(
     ts: u64,
     stamps: Option<&Stamps>,
     tag: Tag,
     text: String,
-    detail: Option<String>,
+    detail: Option<Detail>,
 ) -> AnyElement {
     h_flex()
         .px(Page::MARGIN.px())
@@ -132,12 +138,15 @@ fn marker(
                 .min_w_0()
                 .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
                 .when_some(detail, |column, detail| {
-                    column.child(
-                        Label::new(detail)
+                    column.child(match detail {
+                        Detail::Prose(text) => Label::new(text)
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder),
+                        Detail::Code(text) => Label::new(text)
                             .mono()
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder),
-                    )
+                    })
                 }),
         )
         .into_any_element()
@@ -268,7 +277,11 @@ fn entry(entry: &Entry, stamps: Option<&Stamps>, cx: &App) -> Option<AnyElement>
                 Note::Stop => Tag::neutral("stopped"),
                 Note::Failure => Tag::new("failed", Severity::Error),
             };
-            marker(*ts, stamps, tag, text.clone(), detail.clone())
+            let detail = detail.clone().map(|detail| match note {
+                Note::Failure | Note::Stop => Detail::Prose(detail),
+                Note::Build | Note::Clean | Note::Flash | Note::Sent => Detail::Code(detail),
+            });
+            marker(*ts, stamps, tag, text.clone(), detail)
         }
         Entry::Device { ts, event } => match event {
             Event::Line {
@@ -282,7 +295,7 @@ fn entry(entry: &Entry, stamps: Option<&Stamps>, cx: &App) -> Option<AnyElement>
                 stamps,
                 Tag::new("boot", Severity::Success),
                 format!("Started after a {}", reason.describe()),
-                Some(raw.clone()),
+                Some(Detail::Code(raw.clone())),
             ),
             Event::Reset => marker(
                 *ts,
@@ -296,14 +309,14 @@ fn entry(entry: &Entry, stamps: Option<&Stamps>, cx: &App) -> Option<AnyElement>
                 stamps,
                 Tag::new("unplugged", Severity::Warning),
                 "The board went away. Plug it back in to keep watching.".into(),
-                Some(path.clone()),
+                Some(Detail::Code(path.clone())),
             ),
             Event::Reconnected { path } => marker(
                 *ts,
                 stamps,
                 Tag::new("back", Severity::Success),
                 "The board is back".into(),
-                Some(path.clone()),
+                Some(Detail::Code(path.clone())),
             ),
             Event::Warning { message } => marker(
                 *ts,
@@ -387,7 +400,14 @@ pub struct OutputView {
     end: u64,
     measured: Option<(Option<OutputClock>, Pixels)>,
     placeholder: SharedString,
+    recorder: Option<Recorder>,
     _subscriptions: [Subscription; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorder {
+    pub board: String,
+    pub elapsed: Option<String>,
 }
 
 impl OutputView {
@@ -410,6 +430,7 @@ impl OutputView {
             end: 0,
             measured: None,
             placeholder: placeholder.into(),
+            recorder: None,
             _subscriptions: subscriptions,
         };
         view.rebuild(cx);
@@ -433,6 +454,22 @@ impl OutputView {
         let view = cx.new(|cx| OutputView::new(console, placeholder, cx));
         *slot = Some(view.clone());
         OutputView::cached(view)
+    }
+
+    pub fn set_recorder(
+        slot: Option<&Entity<OutputView>>,
+        recorder: Option<Recorder>,
+        cx: &mut App,
+    ) {
+        let Some(view) = slot else {
+            return;
+        };
+        view.update(cx, |view, cx| {
+            if view.recorder != recorder {
+                view.recorder = recorder;
+                cx.notify();
+            }
+        });
     }
 
     fn cached(view: Entity<OutputView>) -> AnyElement {
@@ -560,6 +597,11 @@ impl OutputView {
             .border_color(cx.theme().colors().border)
             .child(levels)
             .child(div().flex_1())
+            .children(
+                self.recorder
+                    .clone()
+                    .map(|recorder| recorder_control(recorder, cx)),
+            )
             .child(
                 Button::new("follow-output", "Follow")
                     .style(ButtonStyle::Subtle)
@@ -575,6 +617,49 @@ impl OutputView {
                     .on_click(move |_, _, cx| console.update(cx, Console::clear)),
             )
     }
+}
+
+pub fn recorder(store: &crate::store::Store, board: String) -> Recorder {
+    let elapsed = store
+        .recording(&board)
+        .map(|recording| live::uptime(store.now.saturating_sub(recording.since)));
+    Recorder { board, elapsed }
+}
+
+fn recorder_control(recorder: Recorder, cx: &App) -> AnyElement {
+    let toggle = ToggleRecording {
+        board: recorder.board,
+    };
+    let Some(elapsed) = recorder.elapsed else {
+        return Button::new("record", "Record")
+            .style(ButtonStyle::Subtle)
+            .size(ButtonSize::Compact)
+            .icon(IconName::Record)
+            .on_click(dispatch(toggle))
+            .into_any_element();
+    };
+    let status = cx.theme().status();
+    h_flex()
+        .h(ButtonSize::Compact.height())
+        .pl(Spacing::Medium.px())
+        .gap(Spacing::Small.px())
+        .rounded(px(6.))
+        .border_1()
+        .border_color(status.error.opacity(0.3))
+        .bg(status.error_background)
+        .child(Indicator::dot(Color::Error))
+        .child(
+            Label::new(format!("REC {elapsed}"))
+                .mono()
+                .size(LabelSize::XSmall)
+                .color(Color::Error),
+        )
+        .child(
+            IconButton::new("record-stop", IconName::Stop)
+                .color(Color::Error)
+                .on_click(dispatch(toggle)),
+        )
+        .into_any_element()
 }
 
 fn row(

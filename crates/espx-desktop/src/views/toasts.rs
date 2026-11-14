@@ -1,6 +1,9 @@
-use super::{ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardInfo, ResetBoard, RunAgain};
+use super::{
+    ConfirmErase, Navigate, OpenMonitor, Page, PlayRecording, ReadBoardInfo, ResetBoard, RunAgain,
+};
 use crate::connections::{Outcome, Work};
 use crate::live::{Asker, Need};
+use crate::session::Mode;
 use crate::store::{BoardTask, Report};
 use espx_core::clients::Client;
 use espx_core::recover::HumanAction;
@@ -8,6 +11,7 @@ use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{Expiry, IconName, Toast, ToastAction, ToastId, ToastManager};
 use gpui::Entity;
 use std::collections::HashMap;
+use std::path::Path;
 
 pub struct Toasts {
     pub manager: Entity<ToastManager>,
@@ -127,6 +131,30 @@ impl Toasts {
         self.show(slot, toast, cx);
     }
 
+    pub fn recording_saved(&mut self, label: &str, path: &Path, cx: &mut App) {
+        let toast = Toast::new(format!("Saved the recording of {label}"))
+            .severity(Severity::Success)
+            .description(path.display().to_string())
+            .action(ToastAction::new(
+                "Play",
+                PlayRecording {
+                    path: path.to_path_buf(),
+                },
+            ))
+            .action(ToastAction::new(
+                "All recordings",
+                Navigate {
+                    page: Page::Recordings,
+                },
+            ))
+            .expiry(Expiry::Timed);
+        self.show(None, toast, cx);
+    }
+
+    pub fn recording_failed(&mut self, report: &Report, cx: &mut App) {
+        self.show(None, reported(report), cx);
+    }
+
     pub fn policy_changed(&mut self, report: &Report, cx: &mut App) {
         let toast = reported(report);
         let toast = if report.failed {
@@ -137,7 +165,7 @@ impl Toasts {
         self.show(None, toast, cx);
     }
 
-    pub fn needs_you(&mut self, need: &Need, title: String, cx: &mut App) {
+    pub fn needs_you(&mut self, need: &Need, title: String, mode: Mode, cx: &mut App) {
         let mut toast = Toast::new(title)
             .severity(Severity::Warning)
             .description(need_description(need));
@@ -150,7 +178,10 @@ impl Toasts {
             ));
         }
         if let Asker::Run(project) = need.asker {
-            toast = toast.action(ToastAction::new("Run again", RunAgain { project }));
+            toast = toast.action(ToastAction::new(
+                format!("{} again", mode.verb()),
+                RunAgain { project, mode },
+            ));
         }
         let slot = self
             .needs

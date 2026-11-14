@@ -262,17 +262,9 @@ impl Peer {
             Request::End { session } => Response::Cursor {
                 cursor: hub.end(session)?,
             },
-            Request::Write { board, hex } => {
-                let data = unhex(&hex).ok_or_else(|| {
-                    Error::CommandFailed("the board hub got bytes that are not hex".to_string())
-                })?;
-                hub.write(&board, &data)?;
-                Response::Done
-            }
-            Request::Reset { board, holder } => {
-                hub.reset(&board, Some(&holder))?;
-                Response::Done
-            }
+            Request::Write { board, hex } => done(hub.write(&board, &bytes(&hex)?))?,
+            Request::Record { board, path } => done(hub.record(&board, path.as_deref()))?,
+            Request::Reset { board, holder } => done(hub.reset(&board, Some(&holder)))?,
             Request::Flash {
                 board,
                 project,
@@ -325,4 +317,13 @@ impl Peer {
             },
         })
     }
+}
+
+fn bytes(hex: &str) -> Result<Vec<u8>, Error> {
+    unhex(hex)
+        .ok_or_else(|| Error::CommandFailed("the board hub got bytes that are not hex".to_string()))
+}
+
+fn done(result: Result<(), Error>) -> Result<Response, Error> {
+    result.map(|()| Response::Done)
 }

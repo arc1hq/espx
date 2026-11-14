@@ -131,9 +131,11 @@ crates/espx-core/
     board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      self-update check, cache, background check
-    monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder, replay
+    monitor.rs     the serial Link (serialport), DTR/RTS reset, Session, Recorder, replay and
+                   play (a recording's events with their original gaps, to a callback)
     hub/           the board hub: mod.rs (Hub, Backend, System, options, stream, holder,
-                   last_boot), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
+                   last_boot, record, session_file, session_files and SessionFile: the
+                   recordings under sessions/, newest first), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
                    per-board reader thread), share.rs (Attachment: a reference-counted
                    attach, detached when the last one drops, with its start cursor),
                    wire.rs (the socket protocol: Request, Response, Attached, Filtering,
@@ -176,8 +178,8 @@ crates/espx-desktop/
                    Cmd-O, Cmd-B, Cmd-Shift-D, Cmd-,, Cmd-R run, Cmd-. stop, Cmd-Shift-B build,
                    Cmd-U flash, Cmd-Shift-K clean, Cmd-Shift-P and Cmd-K, F6 for the toasts; in the `Workspace`
                    context Escape, Cmd-[ and Cmd-Left back, Cmd-] and Cmd-Right forward), menus
-                   (espx with Settings… and Key Bindings, File with New Project… and Open
-                   Folder…, View, Project with Run, Stop, Build, Flash and Clean, Go with
+                   (espx with Settings… and Key Bindings, File with New Project…, Open
+                   Folder… and Open Recording…, View, Project with Run, Stop, Build, Flash and Clean, Go with
                    Back, Forward and the fixed pages), one window with a
                    transparent titlebar holding the views::Workspace
     creation.rs    Creation: the new-project run (Phase, Step, CreationEvent::Created): the
@@ -315,6 +317,10 @@ crates/espx-desktop/
     monitor.rs     BoardMonitor: one board's monitor without a project (Watching, its Console):
                    a worker thread holds a hub Attachment and follows it, resumes at its last
                    cursor on the same session, send writes a line plus \n through hub.write
+    replay.rs      Replay: one recording played into its own Console (ReplayId, Playback):
+                   a worker thread reads it with monitor::read_recording and plays it with
+                   monitor::play, original gaps or fast, each event an Entry with its
+                   recorded time; the console's clock starts at the recording's first event
     store.rs       Store: the model entity: the 1 s poll (board plug/unplug events; it notifies
                    only when Live changed, a run or monitor shows an uptime, or every 10 s for
                    the "ago" times), doctor
@@ -340,8 +346,8 @@ crates/espx-desktop/
                    project layer
     views/
       sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
-                   recent activity), then projects and boards; its top strip zooms on a double
-                   click
+                   recent activity) and Recordings, then projects and boards; its top strip
+                   zooms on a double click
       new_project.rs NewProjectDialog (an entity: name and location inputs, chip, board,
                    bound board and template choices, validation through scaffold::check_name and
                    check_location, its Creation; Tab and Shift-Tab kept inside it, bind_keys),
@@ -384,6 +390,12 @@ crates/espx-desktop/
                    agent.log activity per client (the newest five each, Show more, an Allow
                    button on a denied call), all on one ListItem::ACTION_COLUMN grid;
                    connection_tag and connection_action
+      recordings.rs RecordingsPage: every recording in ~/.espx/sessions (hub::session_files,
+                   the store's recording_files), grouped by board, newest first, each with
+                   Play and Show in Finder and an "open" tag when its page is open; Open file…
+      recording.rs RecordingView (an entity per open recording: title, when it was
+                   recorded and how many events, Show in Finder, Close, the playback strip
+                   with Play again, Play fast and Stop, its OutputView)
       project.rs   ProjectView (an entity: tab, its OutputView, the gathered context and
                    the context copy): the status strip and the Output, Problems and Details
                    tabs (crates, the esp-hal examples link, agent context)
@@ -768,12 +780,14 @@ progress) before its `done`, and `borrow` answers
 `borrowed { port }`, waits while the client runs its tool on the port,
 takes the client's `return` and answers `done` once the reader has the port
 back. A failure is `error { error: ErrorReport }`. The requests: `hello`
-(client name and `wire::VERSION`, 2 since `written`, answered with the
+(client name and `wire::VERSION`, 3 since `record`, answered with the
 server's name),
 `boards`, `attach` (board, `MonitorOptions`; answered with `Attached {
 session, joined, start }`), `detach`, `read` (session, cursor, max,
 `wait_ms` capped at `wire::MAX_WAIT`, 5 s, and a `Filtering`, the `Filter`
-with its pattern as a string), `end`, `write` (the bytes as hex), `reset`,
+with its pattern as a string), `end`, `write` (the bytes as hex), `record`
+(board and an optional path: start or stop recording an open session),
+`reset`,
 `flash` (the project's directory, which the server opens with
 `Project::open`, and `FlashOptions`), `borrow`, `return`, `lease`,
 `release`, `holder` and `last_boot`. Holders are always explicit on the
@@ -866,7 +880,15 @@ espflash on the terminal and keep espflash's own bars.
 
 **Session recordings.** `MonitorOptions.record` is the recorder's path; the
 CLI passes `--record`, an agent interface can use `hub::session_file(&id)`,
-`~/.espx/sessions/<board id as a file name>/<ms>.jsonl`.
+`~/.espx/sessions/<board id as a file name>/<ms>.jsonl`. A session that is
+already open is recorded with `hub.record(board, Some(path))`, which sends
+the reader thread a `Record` command carrying a fresh `Recorder` (the file is
+created by the caller, so a path that cannot be written fails there), and
+`hub.record(board, None)` stops it; the reader swaps its recorder between
+reads, so the file starts at a chunk boundary. A session holds one
+recording: starting another replaces it. The recording ends with the
+session, when its last attachment lets go. A board with no open session is
+`NotAttached`.
 
 `decode::Decoder` is the only stage that knows about content. Plain bytes are
 split at `\n` (`\r` stripped, lossy UTF-8); a partial line is flushed when the
@@ -1507,8 +1529,12 @@ Only entries from a minute before the app started on are considered, so an
 old log does not raise anything at launch. The store also resolves a need
 when the board is plugged in again (a `replug` only: after BOOT and RESET the
 board still has to be flashed), when a desktop Run on that board reaches
-`Running`, or on Dismiss. A run's banner offers Run again; an agent's says to
-ask the agent to flash again, because the app cannot retry an agent's call.
+`Running`, or on Dismiss. A run's or flash's banner, title ("Flashing sig
+needs you") and toast follow the session's `Mode` (`Store::need_mode`) and
+offer Run again or Flash again (`RunAgain { project, mode }`); its status
+strip says only that nothing was flashed (`wording::not_flashed`), since the
+banner says what to do. An agent's says to ask the agent to flash again,
+because the app cannot retry an agent's call.
 
 **Running a project.** Run (the crumb bar, Cmd-R, Project > Run) calls
 `Store::run`, which stops every other session and starts the project's
@@ -1646,6 +1672,32 @@ then). Reset is the board's `ResetBoard`. The send line is a `TextInput`:
 Enter writes the line plus `\n` through `hub.write`, like `espx monitor
 --input`, and the console notes what was sent or why it was not.
 
+**Recording and replay.** While a project runs or a board monitor is live,
+the output toolbar has Record beside Follow and Clear (`ToggleRecording`,
+also in the palette as "Record <board>"); the page hands the `OutputView` a
+`Recorder` (board, elapsed time) on each render through
+`OutputView::set_recorder`, which notifies it only when that changed, so
+the cached view does not re-render for the store's poll. While recording
+the control is a red "REC 00:12" pill with its own stop button, so it is
+never confused with the strip's Stop. `Store::toggle_recording` calls
+`hub.record` with `hub::session_file` on the background executor and keeps
+a `Recording` (path, start) per board. Stopping, or the run or monitor
+ending (the store's poll checks `Store::streaming`), stops the recorder,
+lists the recordings again and raises `StoreEvent::RecordingSaved`, a toast
+with Play and All recordings. Every recording lives on the Recordings page
+(`Page::Recordings`, a fixed sidebar item and in the Go menu), which
+`hub::session_files` fills, newest first per board folder, labelled with
+the board's name through `Store::folder_label`; it is listed again at
+launch, on each visit and after each save. File > Open Recording…, the
+page's Open file…, the palette's "Open recording…" and Play
+(`PlayRecording { path }`) open a `replay::Replay` in its own page,
+`Page::Recording(ReplayId)`, under Recordings in the crumb bar: the
+events play into a `Console` with their original gaps through
+`monitor::play`, the same pacing as `espx replay`, so panics, exceptions,
+boots and resets render as they did live, timestamped with the time they
+were recorded. Play again, Play fast and Stop act on the `Replay`; Close
+(`CloseRecording`) drops it. A recording opened twice reuses its page.
+
 **New project.** Cmd-N, File > New Project…, the New project card on Home,
 the get-started guide and the palette dispatch `NewProject`; the workspace
 creates a `NewProjectDialog` entity and subscribes to its `DismissEvent`
@@ -1774,7 +1826,7 @@ board info becomes the result (an error with Retry, which dispatches the
 task's action again), Connecting becomes Connected (Open AI agents page) or
 Could not connect (Show details), a board's plugged in toast (Open board,
 Open monitor) becomes its unplugged one, and a needs-you toast (Show board,
-Run again for a run) closes when the need is resolved, which the workspace
+Run again or Flash again for a run) closes when the need is resolved, which the workspace
 checks each time the store notifies. `notifications.board_connections` and
 `board_actions` still decide whether board events toast at all.
 
@@ -2136,6 +2188,15 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   flash block (`FlashData`) fails, `Other (0x1)` in espflash 4.5 and
   `Received message has invalid CRC` in 4.7, at any baud and with
   `--no-stub` too. Install WCH's driver, or use the board's native USB port.
+- WCH's macOS driver does not pass a change of DTR alone on to the chip: going
+  from both lines on (how macOS opens a port) straight to "RTS only" by
+  dropping DTR leaves EN high, so the board is not reset. `monitor::reset_board`
+  therefore drops both lines, then pulses RTS, which resets a bridged board
+  (on the S3 that is `rst:0x1 (POWERON)`, an EN reset) and native USB alike.
+  espflash's tight reset passes through both-off too. A bridged S3 keeps its
+  port through deep sleep, so `recording-s3-deepsleep.jsonl` has the
+  `DSLEEP` wakes the C6's native USB loses; `recording-s3-poweron.jsonl` is
+  the EN reset.
   `espflash::PortWarning::of` flags that pairing from the port alone (VID
   `1A86` on a `usbmodem` path, macOS only) as `Port.warning`, worded as
   likely, not certain; `devices`, `doctor`, the MCP `devices` summary and the
@@ -2188,15 +2249,6 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   requests straight to the USB device (IOKit's `IOUSBHostDevice`, which
   needs no open of the tty), after which the ROM bootloader drains it. So
   there is no honest way to make this board's bootloader fail to answer from
-- WCH's macOS driver does not pass a change of DTR alone on to the chip: going
-  from both lines on (how macOS opens a port) straight to "RTS only" by
-  dropping DTR leaves EN high, so the board is not reset. `monitor::reset_board`
-  therefore drops both lines, then pulses RTS, which resets a bridged board
-  (on the S3 that is `rst:0x1 (POWERON)`, an EN reset) and native USB alike.
-  espflash's tight reset passes through both-off too. A bridged S3 keeps its
-  port through deep sleep, so `recording-s3-deepsleep.jsonl` has the
-  `DSLEEP` wakes the C6's native USB loses; `recording-s3-poweron.jsonl` is
-  the EN reset.
   the host. On a bridged board it is easy: hold RST (EN) while a flash
   starts. On the ESP32-S3 DevKit's CH343 port that gives the retry at 115200
   and then the `download_mode` needs-you, as the app shows it.

@@ -165,6 +165,13 @@ impl Handle {
         }
     }
 
+    pub fn record(&self, board: &BoardId, path: Option<&Path>) -> Result<(), Error> {
+        match &self.kind {
+            Kind::Local { hub, .. } => hub.record(board, path),
+            Kind::Remote(remote) => remote.record(board, path),
+        }
+    }
+
     pub fn reset(&self, board: &BoardId, holder: Option<&str>) -> Result<(), Error> {
         match &self.kind {
             Kind::Local { hub, .. } => hub.reset(board, holder),

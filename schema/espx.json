@@ -2307,6 +2307,28 @@
             "board": {
               "type": "string"
             },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "type": "string",
+              "const": "record"
+            }
+          },
+          "required": [
+            "request",
+            "board"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "board": {
+              "type": "string"
+            },
             "holder": {
               "type": "string"
             },

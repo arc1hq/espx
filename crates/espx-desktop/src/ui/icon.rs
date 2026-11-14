@@ -35,6 +35,7 @@ pub enum IconName {
     Pencil,
     Play,
     Plus,
+    Record,
     Refresh,
     Return,
     Search,
@@ -54,7 +55,7 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 46] = [
+    pub const ALL: [IconName; 47] = [
         IconName::ArrowDown,
         IconName::ArrowLeft,
         IconName::ArrowRight,
@@ -85,6 +86,7 @@ impl IconName {
         IconName::Pencil,
         IconName::Play,
         IconName::Plus,
+        IconName::Record,
         IconName::Refresh,
         IconName::Return,
         IconName::Search,
@@ -126,6 +128,7 @@ impl IconName {
             IconName::Pencil => "icons/pencil.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
+            IconName::Record => "icons/record.svg",
             IconName::Refresh => "icons/refresh.svg",
             IconName::Search => "icons/search.svg",
             IconName::Settings => "icons/settings.svg",
@@ -213,6 +216,7 @@ impl IconName {
             IconName::Play => {
                 r#"<path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5z"/>"#
             }
+            IconName::Record => r#"<circle cx="8" cy="8" r="4.5"/>"#,
             IconName::Refresh => {
                 r#"<path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.75v3h-3"/>"#
             }

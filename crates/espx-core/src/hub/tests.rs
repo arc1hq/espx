@@ -707,6 +707,68 @@ fn a_recorded_session_is_byte_exact() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn recorded_bytes(path: &std::path::Path) -> Vec<u8> {
+    monitor::read_recording(path)
+        .unwrap()
+        .iter()
+        .filter_map(|s| match &s.event {
+            Event::Bytes { hex } => unhex(hex),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn recording_starts_and_stops_on_an_open_session() {
+    let dir = std::env::temp_dir().join(format!("espx-hub-record-on-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("later.jsonl");
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let session = hub.attach(&board, options(None)).unwrap();
+    let mut cursor = Cursor::START;
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+
+    hub.record(&board, Some(&path)).unwrap();
+    hub.reset(&board, None).unwrap();
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    hub.record(&board, None).unwrap();
+    let once = recorded_bytes(&path);
+    assert_eq!(once, boot_bytes().concat());
+
+    hub.reset(&board, None).unwrap();
+    until(&hub, session, &mut cursor, |seen| hellos(seen) >= 1);
+    assert_eq!(recorded_bytes(&path), once, "a stopped recording grew");
+    hub.detach(session);
+    assert!(matches!(
+        hub.record(&board, Some(&path)),
+        Err(Error::NotAttached(_))
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn session_files_list_each_boards_recordings_newest_first() {
+    let root = std::env::temp_dir().join(format!("espx-session-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let board = root.join("58_8C_81_53_AD_2C");
+    std::fs::create_dir_all(&board).unwrap();
+    std::fs::write(board.join("1000.jsonl"), "{}\n").unwrap();
+    std::fs::write(board.join("2000.jsonl"), "{}\n{}\n").unwrap();
+    std::fs::write(board.join("notes.txt"), "not a recording").unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::write(root.join("other").join("1500.jsonl"), "").unwrap();
+    let files = super::session_files_in(&root);
+    let started: Vec<Option<u64>> = files.iter().map(|file| file.started).collect();
+    assert_eq!(started, [Some(2000), Some(1500), Some(1000)]);
+    assert_eq!(files[0].folder, "58_8C_81_53_AD_2C");
+    assert_eq!(files[0].bytes, 6);
+    assert!(super::session_files_in(&root.join("missing")).is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn socket(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("espx-{}-{name}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
@@ -852,6 +914,33 @@ fn another_process_reads_writes_and_resets_through_the_served_hub() {
         ),
         Err(Error::SessionClosed(99))
     ));
+}
+
+#[test]
+fn a_client_records_a_session_through_the_served_hub() {
+    let dir = std::env::temp_dir().join(format!("espx-remote-record-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let recording = dir.join("remote.jsonl");
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("record");
+    let _server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let remote = Handle::connect_at(&path, "espx monitor", no_hub);
+    let board = BoardId::from(C6);
+    let attached = remote.attach(&board, options(None)).unwrap();
+    let mut cursor = attached.start;
+    handle_until(&remote, attached.session, &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+    remote.record(&board, Some(&recording)).unwrap();
+    remote.reset(&board, None).unwrap();
+    handle_until(&remote, attached.session, &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+    remote.record(&board, None).unwrap();
+    assert_eq!(recorded_bytes(&recording), boot_bytes().concat());
+    remote.detach(attached.session);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

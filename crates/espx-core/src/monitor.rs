@@ -196,35 +196,46 @@ pub fn read_recording(path: &Path) -> Result<Vec<Stamped>, Error> {
 pub fn replay(path: &Path, fast: bool) -> Result<Session, Error> {
     let recorded = read_recording(path)?;
     Ok(Session::spawn(move |tx, flag| {
-        let mut previous: Option<u64> = None;
-        let started = Instant::now();
-        let mut offset = Duration::ZERO;
-        for Stamped { ts, event } in recorded {
-            if matches!(event, Event::Bytes { .. }) {
-                continue;
-            }
-            if !fast {
-                if let Some(previous) = previous {
-                    offset += Duration::from_millis(ts.saturating_sub(previous));
-                    loop {
-                        let left = offset.saturating_sub(started.elapsed());
-                        if left.is_zero() {
-                            break;
-                        }
-                        if flag.load(Ordering::SeqCst) {
-                            return Ok(());
-                        }
-                        thread::sleep(left.min(Duration::from_millis(50)));
-                    }
-                }
-            }
-            previous = Some(ts);
-            if flag.load(Ordering::SeqCst) || tx.send(event).is_err() {
-                return Ok(());
-            }
-        }
+        play(recorded, fast, &flag, |stamped| {
+            tx.send(stamped.event).is_ok()
+        });
         Ok(())
     }))
+}
+
+pub fn play(
+    recorded: Vec<Stamped>,
+    fast: bool,
+    stop: &AtomicBool,
+    mut each: impl FnMut(Stamped) -> bool,
+) {
+    let mut previous: Option<u64> = None;
+    let started = Instant::now();
+    let mut offset = Duration::ZERO;
+    for stamped in recorded {
+        if matches!(stamped.event, Event::Bytes { .. }) {
+            continue;
+        }
+        if !fast {
+            if let Some(previous) = previous {
+                offset += Duration::from_millis(stamped.ts.saturating_sub(previous));
+                loop {
+                    let left = offset.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        break;
+                    }
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    thread::sleep(left.min(Duration::from_millis(50)));
+                }
+            }
+        }
+        previous = Some(stamped.ts);
+        if stop.load(Ordering::SeqCst) || !each(stamped) {
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

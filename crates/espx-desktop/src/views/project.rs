@@ -237,12 +237,19 @@ impl ProjectView {
         if console.read(cx).is_empty() {
             return blank_output(cx);
         }
-        OutputView::reuse(
+        let recorder = session
+            .map(|session| session.read(cx))
+            .filter(|session| matches!(session.phase, Phase::Running { .. }))
+            .and_then(|session| session.board.clone())
+            .map(|board| super::output::recorder(self.store.read(cx), board));
+        let output = OutputView::reuse(
             &mut self.output,
             &console,
             "Nothing matches this filter",
             cx,
-        )
+        );
+        OutputView::set_recorder(self.output.as_ref(), recorder, cx);
+        output
     }
 
     fn problems(session: Option<&RunSession>, cx: &App) -> AnyElement {

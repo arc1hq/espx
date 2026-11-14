@@ -1,8 +1,8 @@
 use super::{
     BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
     GoForward, InstallToolchain, InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor,
-    OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunProject, ShowKeyBindings, StopProject,
-    ToggleSidebar, ToggleTheme, Travel,
+    OpenRecording, OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunProject,
+    ShowKeyBindings, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -69,10 +69,12 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
     }
     commands.push(Command::new("New project…", NewProject));
     commands.push(Command::new("Open folder…", OpenFolder));
+    commands.push(Command::new("Open recording…", OpenRecording));
     for (label, target) in [
         ("Go to Home", Page::Home),
         ("Go to Toolchain", Page::Toolchain),
         ("Go to AI agents", Page::Agents),
+        ("Go to Recordings", Page::Recordings),
     ] {
         if *page != target {
             commands.push(Command::new(label, Navigate { page: target }));
@@ -88,7 +90,7 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
             ));
         }
     }
-    board_commands(store, page, &mut commands);
+    board_commands(store, page, &mut commands, cx);
     commands.extend(connect_commands(store, cx));
     commands.push(Command::new("Open settings", OpenSettings));
     commands.push(Command::new("Toggle sidebar", ToggleSidebar));
@@ -127,13 +129,28 @@ fn connect_commands(store: &Store, cx: &App) -> Vec<Command> {
         .collect()
 }
 
-fn board_commands(store: &Store, page: &Page, commands: &mut Vec<Command>) {
+fn board_commands(store: &Store, page: &Page, commands: &mut Vec<Command>, cx: &App) {
     for board in &store.live.boards {
         let target = Page::Board(Some(board.id.clone()));
         if *page != target {
             commands.push(Command::new(
                 format!("Go to board {}", board.label()),
                 Navigate { page: target },
+            ));
+        }
+    }
+    for board in &store.live.boards {
+        let recording = store.recording(&board.id).is_some();
+        if recording || store.streaming(&board.id, cx) {
+            commands.push(Command::new(
+                if recording {
+                    format!("Stop recording {}", board.label())
+                } else {
+                    format!("Record {}", board.label())
+                },
+                ToggleRecording {
+                    board: board.id.clone(),
+                },
             ));
         }
     }

@@ -160,7 +160,12 @@ fn board_items(store: &Store, page: &Page) -> Vec<AnyElement> {
     let shown = match page {
         Page::Board(Some(id)) => store.live.board(id).map(|board| board.id.clone()),
         Page::Board(None) => store.live.boards.first().map(|board| board.id.clone()),
-        Page::Home | Page::Toolchain | Page::Agents | Page::Project(_) => None,
+        Page::Home
+        | Page::Toolchain
+        | Page::Agents
+        | Page::Project(_)
+        | Page::Recordings
+        | Page::Recording(_) => None,
     };
     if store.live.boards.is_empty() {
         vec![item(
@@ -233,6 +238,16 @@ impl RenderOnce for Sidebar {
                 )
                 .children(agents_state(store, cx))
                 .on_click(navigate(Page::Agents)),
+            )
+            .child(
+                item(
+                    "recordings",
+                    IconName::Record,
+                    "Recordings",
+                    matches!(page, Page::Recordings | Page::Recording(_)),
+                    false,
+                )
+                .on_click(navigate(Page::Recordings)),
             )
             .child(
                 heading("Projects").child(

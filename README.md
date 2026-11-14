@@ -23,6 +23,8 @@ The desktop app (`cargo run -p espx-desktop`) does, in light or dark mode:
 - the toolchain, installed in one click, Xtensa's too
 - attached boards with their pins, espflash's board info, reset, erase, an
   inline rename and a live serial monitor you can type into
+- Record on a running project or a live monitor saves the session as a
+  recording, and File > Open Recording… plays one back with its timing
 - AI agent clients connected or disconnected in one click, what each
   project's agents may do, and their calls as they happen, with one-click
   Allow for a denied one

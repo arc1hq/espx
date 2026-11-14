@@ -36,6 +36,7 @@ pub enum Command {
     Reset(Sender<Result<(), Error>>),
     Release(Sender<()>),
     Reacquire(Option<Decoding>, Sender<Result<(), Error>>),
+    Record(Option<Recorder>, Sender<Result<(), Error>>),
 }
 
 struct Waiter {
@@ -144,6 +145,10 @@ impl Reader {
                 live.link = None;
                 live.released = true;
                 let _ = reply.send(());
+            }
+            Command::Record(recorder, reply) => {
+                self.recorder = recorder;
+                let _ = reply.send(Ok(()));
             }
             Command::Reacquire(decoding, reply) => {
                 if let Some(decoding) = decoding {

@@ -49,6 +49,15 @@ impl Mode {
         }
     }
 
+    pub fn doing(self) -> &'static str {
+        match self {
+            Mode::Run => "Running",
+            Mode::Build => "Building",
+            Mode::Flash => "Flashing",
+            Mode::Clean => "Cleaning",
+        }
+    }
+
     fn touches_board(self) -> bool {
         match self {
             Mode::Run | Mode::Flash => true,
@@ -309,7 +318,10 @@ fn work(
                     .then(|| recover::diagnose(&error, &[], false))
                     .flatten()
             });
-            let message = wording::error(&error);
+            let message = needs.as_ref().map_or_else(
+                || wording::error(&error),
+                |needs| wording::not_flashed(needs.action).to_string(),
+            );
             let hint = needs
                 .as_ref()
                 .map(|needs| wording::need(needs.action).to_string());

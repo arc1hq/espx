@@ -144,9 +144,13 @@ impl Console {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Console>) {
+        self.restart_at(now_ms(), cx);
+    }
+
+    pub fn restart_at(&mut self, started: u64, cx: &mut Context<Console>) {
         self.first = self.end();
         self.entries.clear();
-        self.started = now_ms();
+        self.started = started;
         self.revision += 1;
         cx.notify();
     }
