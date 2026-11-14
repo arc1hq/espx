@@ -234,11 +234,7 @@ impl Peer {
             },
             Request::Attach { board, options } => {
                 let attachment = hub.share(&board, options)?;
-                let attached = wire::Attached {
-                    session: attachment.session(),
-                    joined: attachment.joined(),
-                    start: attachment.start(),
-                };
+                let attached = attachment.attached().clone();
                 self.attachments
                     .entry(attached.session)
                     .or_insert(attachment);

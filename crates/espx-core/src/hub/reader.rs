@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub type Recording = Arc<Mutex<Option<PathBuf>>>;
+pub type Current = Arc<Mutex<Decoding>>;
 
 pub const RECONNECT: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(500);
@@ -39,6 +40,7 @@ pub enum Command {
     Reset(Sender<Result<(), Error>>),
     Release(Sender<()>),
     Reacquire(Option<Decoding>, Sender<Result<(), Error>>),
+    Adopt(Decoding, Sender<()>),
     Record(Option<Recorder>, Since, Sender<Result<(), Error>>),
 }
 
@@ -55,7 +57,7 @@ pub struct Reader {
     pub baud: u32,
     pub backend: Arc<dyn Backend>,
     pub ring: Arc<Ring>,
-    pub decoding: Decoding,
+    pub decoding: Current,
     pub recorder: Option<Recorder>,
     pub recording: Recording,
     pub commands: Receiver<Command>,
@@ -73,7 +75,7 @@ struct Live {
 impl Reader {
     pub fn run(mut self, link: Box<dyn Link>, reset: bool) {
         let mut out = Vec::new();
-        let decoder = self.decoding.decoder(&mut out);
+        let decoder = self.decoder(&mut out);
         let mut live = Live {
             link: Some(link),
             released: false,
@@ -153,11 +155,19 @@ impl Reader {
             Command::Record(recorder, since, reply) => {
                 let _ = reply.send(self.start_recording(recorder, since, live));
             }
+            Command::Adopt(offered, reply) => {
+                if self.decoding().elf.is_none() && offered.elf.is_some() {
+                    live.decoder.tick(&mut live.out);
+                    self.set_decoding(offered);
+                    live.decoder = self.decoder(&mut live.out);
+                }
+                let _ = reply.send(());
+            }
             Command::Reacquire(decoding, reply) => {
                 if let Some(decoding) = decoding {
-                    self.decoding = decoding;
+                    self.set_decoding(decoding);
                 }
-                live.decoder = self.decoding.decoder(&mut live.out);
+                live.decoder = self.decoder(&mut live.out);
                 live.released = false;
                 live.waiter = Some(Waiter {
                     reply,
@@ -167,6 +177,21 @@ impl Reader {
                 });
             }
         }
+    }
+
+    fn decoding(&self) -> Decoding {
+        self.decoding
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_decoding(&self, decoding: Decoding) {
+        *self.decoding.lock().unwrap_or_else(PoisonError::into_inner) = decoding;
+    }
+
+    fn decoder(&self, out: &mut Vec<Event>) -> Decoder {
+        self.decoding().decoder(out)
     }
 
     fn reconnect(&mut self, live: &mut Live) -> bool {

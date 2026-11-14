@@ -556,6 +556,59 @@ fn shared_attachments_keep_one_session_until_the_last_one_drops() {
     assert_ne!(again.session(), session);
 }
 
+fn firmware(name: &str) -> Decoding {
+    Decoding {
+        elf: Some(PathBuf::from(format!(
+            "{}/../../tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))),
+        defmt: false,
+        root: Some(std::env::temp_dir()),
+    }
+}
+
+#[test]
+fn a_joined_session_without_firmware_takes_the_one_offered_and_keeps_it() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let monitor = hub.share(&board, options(None)).unwrap();
+    assert_eq!(monitor.decoding(), &Decoding::default());
+    let mut cursor = monitor.start();
+    until(&hub, monitor.session(), &mut cursor, |seen| {
+        hellos(seen) >= 1
+    });
+
+    let panics = firmware("panicreset-c6.elf");
+    let agent = hub
+        .share(
+            &board,
+            MonitorOptions {
+                decoding: panics.clone(),
+                ..options(None)
+            },
+        )
+        .unwrap();
+    assert!(agent.joined());
+    assert_eq!(agent.session(), monitor.session());
+    assert_eq!(agent.start(), hub.end(monitor.session()).unwrap());
+    assert_eq!(agent.decoding(), &panics);
+
+    let other = hub
+        .share(
+            &board,
+            MonitorOptions {
+                decoding: firmware("frames-c6.elf"),
+                ..options(None)
+            },
+        )
+        .unwrap();
+    assert_eq!(other.decoding(), &panics);
+    let plain = hub.share(&board, options(None)).unwrap();
+    assert_eq!(plain.decoding(), &panics);
+    assert_eq!(fake.lock().opens, 1);
+}
+
 #[test]
 fn the_holder_is_whoever_leased_the_board() {
     let fake = Fake::new();
@@ -897,10 +950,20 @@ fn another_process_reads_writes_and_resets_through_the_served_hub() {
     assert_eq!(boards[0].session, Some(attached.session));
 
     let other = Handle::connect_at(&path, "espx mcp (codex)", no_hub);
-    let joined = other.attach(&BoardId::from(PATH), options(None)).unwrap();
+    let panics = firmware("panicreset-c6.elf");
+    let joined = other
+        .attach(
+            &BoardId::from(PATH),
+            MonitorOptions {
+                decoding: panics.clone(),
+                ..options(None)
+            },
+        )
+        .unwrap();
     assert!(joined.joined);
     assert_eq!(joined.session, attached.session);
     assert_eq!(joined.start, hub.end(attached.session).unwrap());
+    assert_eq!(joined.decoding, panics);
 
     drop(remote);
     std::thread::sleep(Duration::from_millis(100));

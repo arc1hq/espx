@@ -779,7 +779,20 @@ options)` is `attach` for several consumers in one process: it returns an
 open) and counts them per session under one lock, so the last `Attachment`
 to drop detaches and a `share` racing that drop either joins before it or
 opens a fresh session after it. Mixing `share` with a plain `detach` of the
-same session closes it for every attachment. `hub.holder(board)` is the
+same session closes it for every attachment. A join also settles the
+session's firmware: the reader keeps its `Decoding` in a mutex the hub
+shares, and an attach that joins sends it `Adopt` with the decoding it
+asked for, which the reader takes only when the session decodes without
+an ELF and the offer has one (the desktop's board monitor opens with none,
+so an agent or a terminal joining it with a project gets resolved frames,
+and so does the monitor). A session that already has an ELF keeps it, even
+another project's: it came from whoever opened the session or from the
+last flash through the hub, which is better evidence of what the board
+runs than the joiner's project. The swap happens on the reader thread,
+after flushing the old decoder, so a flash's `Reacquire` cannot race it.
+`Attached.decoding` (and `Attachment::decoding`) is the decoding in effect
+after the attach, so the joiner can say which binary frames resolve
+against. `hub.holder(board)` is the
 lease holder and `hub.last_boot(board)` the newest `Boot` event the
 board's ring still holds, kept after the session closes. `hub::stream` adapts a
 session to the channel `monitor::Session` that `watch::observe` and the
@@ -845,10 +858,10 @@ progress) before its `done`, and `borrow` answers
 `borrowed { port }`, waits while the client runs its tool on the port,
 takes the client's `return` and answers `done` once the reader has the port
 back. A failure is `error { error: ErrorReport }`. The requests: `hello`
-(client name and `wire::VERSION`, 4 since `record`'s `since`, answered with the
-server's name),
+(client name and `wire::VERSION`, 5 since `Attached` carries `decoding`,
+answered with the server's name),
 `boards`, `attach` (board, `MonitorOptions`; answered with `Attached {
-session, joined, start }`), `detach`, `read` (session, cursor, max,
+session, joined, start, decoding }`), `detach`, `read` (session, cursor, max,
 `wait_ms` capped at `wire::MAX_WAIT`, 5 s, and a `Filtering`, the `Filter`
 with its pattern as a string), `end`, `write` (the bytes as hex), `record`
 (board and an optional path: start or stop recording an open session),
@@ -1774,7 +1787,9 @@ cursor when it restarts on the session it left. Because runs share the same
 way, a monitor opened while a project runs on that board reads the run's
 session (no second open of the port, and the run's flash gives the session
 the project's ELF), and stopping either one leaves the other streaming; the
-port closes only when both have let go. Stop sets the cancel flag
+port closes only when both have let go. A run, an agent or a terminal that
+joins a monitor's session brings its project's ELF with it (see The hub), so
+the monitor's panics resolve from then on too. Stop sets the cancel flag
 (`Watching::Stopping` until the worker ends; Start meanwhile restarts it
 then). Reset is the board's `ResetBoard`. The send line is a `TextInput`:
 Enter writes the line plus `\n` through `hub.write`, like `espx monitor

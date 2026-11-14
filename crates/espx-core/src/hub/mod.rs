@@ -24,7 +24,7 @@ use crate::espflash::{self, FlashLine, FlashOutput, Port};
 use crate::event::Event;
 use crate::lease::Leases;
 use crate::monitor::{self, Link, Recorder, Session};
-use reader::{Command, Reader, Recording};
+use reader::{Command, Current, Reader, Recording};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -128,6 +128,7 @@ pub enum Since {
 struct Open {
     session: SessionId,
     recording: Recording,
+    decoding: Current,
     commands: Sender<Command>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -293,14 +294,22 @@ impl Hub {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let (id, port) = self.resolve(board)?;
-        if let Some(slot) = self.slots().get(&id) {
-            if let Some(open) = slot.open.as_ref() {
-                return Ok(Attached {
-                    session: open.session,
-                    joined: true,
-                    start: slot.ring.end(),
-                });
-            }
+        let joined = self.slots().get(&id).and_then(|slot| {
+            let open = slot.open.as_ref()?;
+            Some((
+                open.session,
+                slot.ring.end(),
+                open.commands.clone(),
+                Arc::clone(&open.decoding),
+            ))
+        });
+        if let Some((session, start, commands, current)) = joined {
+            return Ok(Attached {
+                session,
+                joined: true,
+                start,
+                decoding: adopt(&commands, &current, options.decoding),
+            });
         }
         let baud = monitor::baud_or_default(options.baud);
         let link = self.backend.open(&port.path, baud)?;
@@ -310,6 +319,7 @@ impl Hub {
             .map(Recorder::create)
             .transpose()?;
         let recording: Recording = Arc::new(Mutex::new(options.record.clone()));
+        let current: Current = Arc::new(Mutex::new(options.decoding.clone()));
         let ring = self.ring(&id, &port);
         let start = ring.end();
         let session = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
@@ -322,7 +332,7 @@ impl Hub {
             baud,
             backend: Arc::clone(&self.backend),
             ring,
-            decoding: options.decoding,
+            decoding: Arc::clone(&current),
             recorder,
             recording: Arc::clone(&recording),
             commands: receiver,
@@ -334,6 +344,7 @@ impl Hub {
             slot.open = Some(Open {
                 session,
                 recording,
+                decoding: current,
                 commands,
                 stop,
                 thread: Some(thread),
@@ -343,6 +354,7 @@ impl Hub {
             session,
             joined: false,
             start,
+            decoding: options.decoding,
         })
     }
 
@@ -582,6 +594,19 @@ impl Drop for Hub {
             open.close();
         }
     }
+}
+
+fn adopt(commands: &Sender<Command>, current: &Current, offered: Decoding) -> Decoding {
+    if offered.elf.is_some() {
+        let (reply, answer) = mpsc::channel();
+        if commands.send(Command::Adopt(offered, reply)).is_ok() {
+            let _ = answer.recv();
+        }
+    }
+    current
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 fn ask(

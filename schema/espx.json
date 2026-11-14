@@ -2822,6 +2822,14 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "decoding": {
+          "$ref": "#/$defs/Decoding",
+          "default": {
+            "elf": null,
+            "defmt": false,
+            "root": null
+          }
         }
       },
       "required": [

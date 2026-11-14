@@ -1,5 +1,6 @@
 use super::{
-    Batch, BoardState, Cursor, Filter, FlashOptions, MonitorOptions, Sequenced, SessionId, Since,
+    Batch, BoardState, Cursor, Decoding, Filter, FlashOptions, MonitorOptions, Sequenced,
+    SessionId, Since,
 };
 use crate::board::BoardId;
 use crate::error::{Error, ErrorReport};
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 pub const MAX_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -98,12 +99,14 @@ pub enum Response {
     Error { error: ErrorReport },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct Attached {
     pub session: SessionId,
     pub joined: bool,
     pub start: Cursor,
+    #[serde(default)]
+    pub decoding: Decoding,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

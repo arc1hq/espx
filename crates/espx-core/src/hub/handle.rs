@@ -109,11 +109,7 @@ impl Handle {
         match &self.kind {
             Kind::Local { hub, .. } => {
                 let attachment = hub.share(board, options)?;
-                let attached = Attached {
-                    session: attachment.session(),
-                    joined: attachment.joined(),
-                    start: attachment.start(),
-                };
+                let attached = attachment.attached().clone();
                 if let Some(mut attachments) = self.attachments() {
                     attachments.entry(attached.session).or_insert(attachment);
                 }
