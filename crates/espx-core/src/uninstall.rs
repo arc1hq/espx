@@ -1,3 +1,4 @@
+use crate::bundle;
 use crate::chips;
 use crate::error::Error;
 use crate::paths;
@@ -122,6 +123,22 @@ pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Res
         let exe = found.binary.clone().ok_or_else(|| {
             Error::CommandFailed("could not locate the espx binary; remove it yourself".to_string())
         })?;
+        let exe = match bundle::app_of(&exe.canonicalize().unwrap_or_else(|_| exe.clone())) {
+            Some(app) if bundle::linked_cli(&app) => bundle::cli_link(),
+            Some(_) if chosen.contains(&Item::Home) => {
+                progress(Progress::BinaryRemoved {
+                    path: bundle::cli_link(),
+                });
+                return Ok(());
+            }
+            Some(app) => {
+                return Err(Error::CommandFailed(format!(
+                    "this espx is the command-line tool inside {}; it goes when you delete the app",
+                    app.display()
+                )))
+            }
+            None => exe,
+        };
         std::fs::remove_file(&exe).map_err(|source| Error::InstallFailed {
             path: exe.display().to_string(),
             source,

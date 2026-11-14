@@ -540,6 +540,10 @@ pub fn print_update_installed(check: &UpdateCheck, path: &Path) {
         check.latest.bold()
     );
     println!("  {}", path.display().to_string().dimmed());
+    println!(
+        "  signed by the espx release key {}",
+        espx_core::signature::KEY_ID.dimmed()
+    );
     if let Some(notes) = &check.notes_url {
         println!("  release notes: {}", notes.dimmed());
     }

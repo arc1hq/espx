@@ -1506,17 +1506,43 @@ override flag. Never skip that step or make a mismatch non-fatal.
 `fetch::tools_url` (the esparc.arc1.io mirror, `ESPX_TOOLS_URL`, falling back
 to `ESPX_BASE_URL`) serves `/v1/tools`. Never point self-update at the
 esparc host: its `/v1/latest` is esparc, and `update` would replace the espx
-binary with it. espx.dev has no release API yet, so `update` fails until it
-does. `update.rs` talks to both through `curl` (via `exec`),
+binary with it. `update.rs` talks to both through `curl` (via `exec`),
 not an HTTP crate, and reads the `.txt` endpoints, which are flat `key=value`
 like the update cache, so there is no JSON parser in the CLI. If you add a
-field to the API, add it to both the server's response and `manifest.rs`. The
-daily check runs as a detached `espx update --check --quiet` child and only
-writes `~/.espx/update-check`, including a `tool.<name>=<version>` line per
-mirrored tool. The notice printed on later runs, and doctor's outdated rows,
-come from that file, never from the network. `main.rs` skips the announce for
-`Command::Update` (so the child cannot respawn itself) and `Command::Doctor`
-(it prints its own).
+field to the API, add it to both the server's response and `manifest.rs`.
+
+The CLI and the app are two `update::Product`s on one version line.
+`update::check(product)` asks `/v1/latest.txt?product=<cli|desktop>&target=
+<triple>&current=<version>`; the server answers with the newest release that
+is not yanked, and `available` is a strict `is_newer`, so an update never
+downgrades. `update::download` is shared: curl the file the answer names,
+check its sha256, curl its `signature_url` (`<file>.minisig`), and verify it
+with `signature::verify` against `signature::PUBLIC_KEY`, the release key
+compiled into the core. The trusted comment must be exactly `espx <version>
+<file>`, so a validly signed file from another release, or another file of
+the same one, is refused (`SignatureInvalid`); a release without a
+signature is refused too (`SignatureMissing`). The key is the only proof of
+origin, because the app is ad-hoc signed and has no Team ID. The tests sign
+fixtures under `tests/fixtures/release/` with a throwaway key whose public
+half is `test-key.pub`, serve them through `file://` URLs (curl reads them),
+and never touch the release key.
+
+`espx update` replaces the running binary (`fetch::install`, staged and
+renamed) unless `update::updatable` refuses: an `espx` inside an `.app`
+(`bundle::app_of`, which `~/.espx/bin/espx` resolves to once the app has
+linked its CLI there) is `ManagedByApp`, because the app updates it, and one
+in cargo's bin folder (`CARGO_HOME/bin`, else `~/.cargo/bin`) is
+`ManagedByCargo`. `--check` still reports. The daily check runs as a
+detached `espx update --check --quiet` child and only writes
+`~/.espx/update-check`, including a `tool.<name>=<version>` line per
+mirrored tool; it is not spawned, and no notice is printed, for an `espx`
+that cannot update itself. The notice printed on later runs, and doctor's
+outdated rows, come from that file, never from the network. `main.rs` skips
+the announce for `Command::Update` (so the child cannot respawn itself) and
+`Command::Doctor` (it prints its own). `check(Product::Desktop)` writes no
+cache; the app keeps its own schedule. For the same reason `espx uninstall
+--self` never deletes a file inside an app bundle: for the app's CLI it
+removes the `~/.espx/bin/espx` link, and the copy goes with the app.
 
 **Releases and the mirror.** No release pipeline lives here yet. The tool
 mirror and its manifest are built by esparc's `tools` workflow; tool versions

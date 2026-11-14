@@ -12,9 +12,22 @@ against a SHA-256, and runs them with the right flags. The full docs are at
 
 ## Install
 
-There is no release yet, so build from source. You need
-[rustup](https://rustup.rs) with a stable toolchain, on an Apple silicon Mac
-or on Linux for arm64 or x86_64.
+On an Apple silicon Mac, or on Linux for arm64 or x86_64:
+
+```sh
+curl -fsSL https://espx.dev/install.sh | sh                  # the espx command, into ~/.espx/bin
+curl -fsSL https://espx.dev/install.sh | sh -s -- --desktop  # and the app, into ~/Applications
+```
+
+The app carries its own copy of the command and offers to link it into
+`~/.espx/bin`; it updates itself and that copy. `espx update` updates a
+standalone `espx`. Every file is signed with the espx release key
+(minisign, key `DC7D2A30607CC7E8`), and espx checks the signature and the
+SHA-256 before it installs anything. [espx.dev/download](https://espx.dev/download)
+has the disk image and every file with its checksum.
+
+To build from source you need [rustup](https://rustup.rs) with a stable
+toolchain:
 
 ```sh
 cargo install --path crates/espx-cli   # the espx command
@@ -58,7 +71,7 @@ picks another chip.
 | `espx log` | every tool call an agent made |
 | `espx doctor` | check the toolchain, offline |
 | `espx env` | the shell lines that put the tools on your `PATH` |
-| `espx update` | update espx itself, once espx.dev publishes releases |
+| `espx update` | update espx to the latest signed release (the app's copy updates with the app) |
 | `espx uninstall` | remove what `setup` installed |
 
 Every command takes `--help`. Builds are always `--release`, because a debug
