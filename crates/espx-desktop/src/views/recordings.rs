@@ -135,26 +135,15 @@ pub fn moment_tone(kind: &MomentKind) -> Option<Severity> {
     }
 }
 
-fn keep_words(keep: KeepRecordings, space: RecordingSpace) -> String {
-    let age = match keep {
-        KeepRecordings::Forever => None,
-        KeepRecordings::ThreeMonths => Some("after 3 months"),
-        KeepRecordings::Month => Some("after a month"),
-        KeepRecordings::Week => Some("after a week"),
-    };
-    let room = match space {
-        RecordingSpace::Unlimited => None,
-        RecordingSpace::Mb250 => Some("past 250 MB"),
-        RecordingSpace::Gb1 => Some("past 1 GB"),
-        RecordingSpace::Gb5 => Some("past 5 GB"),
-    };
-    match (age, room) {
-        (None, None) => "Kept until you delete them.".to_string(),
-        (Some(age), None) => format!("Unnamed ones are deleted {age}."),
-        (None, Some(room)) => format!("The oldest unnamed ones are deleted {room}."),
-        (Some(age), Some(room)) => {
-            format!("Unnamed ones are deleted {age}, and the oldest {room}.")
-        }
+fn kept(keep: KeepRecordings, space: RecordingSpace) -> Option<&'static str> {
+    match (keep, space) {
+        (KeepRecordings::Forever, RecordingSpace::Unlimited) => None,
+        (KeepRecordings::Forever, RecordingSpace::Mb250) => Some("up to 250 MB kept"),
+        (KeepRecordings::Forever, RecordingSpace::Gb1) => Some("up to 1 GB kept"),
+        (KeepRecordings::Forever, RecordingSpace::Gb5) => Some("up to 5 GB kept"),
+        (KeepRecordings::ThreeMonths, _) => Some("kept 3 months"),
+        (KeepRecordings::Month, _) => Some("kept a month"),
+        (KeepRecordings::Week, _) => Some("kept a week"),
     }
 }
 
@@ -294,29 +283,35 @@ fn live_section(store: &Store) -> Option<AnyElement> {
 }
 
 fn header(shown: &[Saved], cx: &App) -> AnyElement {
-    let bytes: u64 = shown.iter().map(|file| file.bytes).sum();
     let recordings = &cx.settings().recordings;
-    let mut kept = vec![];
+    let mut facts = Vec::new();
     if !shown.is_empty() {
-        kept.push(format!(
-            "{} · {}.",
-            plural(shown.len(), "recording", "recordings"),
-            kilobytes(bytes)
-        ));
+        let bytes: u64 = shown.iter().map(|file| file.bytes).sum();
+        facts.push(plural(shown.len(), "recording", "recordings"));
+        facts.push(kilobytes(bytes));
+        facts.extend(kept(recordings.keep, recordings.space).map(str::to_string));
     }
-    kept.push(keep_words(recordings.keep, recordings.space));
+    let summary = (!facts.is_empty()).then(|| {
+        h_flex()
+            .gap(Spacing::XSmall.px())
+            .child(
+                Label::new(facts.join(" · "))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(
+                Button::new("recordings-settings", "Settings")
+                    .style(ButtonStyle::Subtle)
+                    .size(ButtonSize::Compact)
+                    .on_click(dispatch(ShowRecordingSettings)),
+            )
+    });
     v_flex()
+        .gap(Spacing::XXSmall.px())
         .child(
             h_flex()
                 .gap(Spacing::Medium.px())
                 .child(div().flex_1().min_w_0().child(Headline::new("Recordings")))
-                .child(
-                    Button::new("recordings-settings", "Settings")
-                        .style(ButtonStyle::Subtle)
-                        .size(ButtonSize::Compact)
-                        .icon(IconName::Settings)
-                        .on_click(dispatch(ShowRecordingSettings)),
-                )
                 .child(
                     Button::new("recordings-open", "Open file…")
                         .style(ButtonStyle::Subtle)
@@ -325,22 +320,7 @@ fn header(shown: &[Saved], cx: &App) -> AnyElement {
                         .on_click(dispatch(OpenRecording)),
                 ),
         )
-        .child(
-            div().mt(Spacing::XXSmall.px()).child(
-                Label::new(
-                    "What boards printed while you recorded them, newest first. Open one to see it all at once, or play it back with its timing.",
-                )
-                .color(Color::Muted)
-                .description(),
-            ),
-        )
-        .child(
-            div().mt(Spacing::XSmall.px()).child(
-                Label::new(kept.join(" "))
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder),
-            ),
-        )
+        .children(summary)
         .into_any_element()
 }
 
@@ -362,7 +342,7 @@ impl RenderOnce for RecordingsPage {
             return page.child(EmptyState::new(
                 IconName::Record,
                 "No recordings yet",
-                "Press Record above the output of a running project or a board's monitor, or turn on Record every run in Settings. Each recording keeps what the board printed, its boots and its crashes.",
+                "Record a running project or a board's monitor.",
             ));
         }
         page.children(

@@ -392,13 +392,6 @@ impl RecordingView {
                     )
                     .children(summary.into_iter().flat_map(problem_tags)),
             )
-            .child(
-                Label::new(replay.path.display().to_string())
-                    .mono()
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder)
-                    .truncate(),
-            )
             .into_any_element()
     }
 
@@ -525,9 +518,8 @@ impl RecordingView {
                     .size(IconSize::Small)
                     .color(Color::Muted),
             ),
-            Playback::Shown => StatusStrip::new("Showing all of it")
+            Playback::Shown => StatusStrip::new("Showing everything")
                 .leading(Indicator::idle())
-                .detail("Play to watch it again with the timing it was recorded with")
                 .end_slot(controls(
                     button("recording-play", "Play", IconName::Play)
                         .style(ButtonStyle::Filled)

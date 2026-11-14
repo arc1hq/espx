@@ -398,7 +398,7 @@ crates/espx-desktop/
                    stream as a virtualized gpui list over the filtered rows; reuse keeps one
                    per console and returns it as a cached view; reveal scrolls to an entry
                    and highlights it; the Recorder and its Record
-                   split button or RecordingBadge), the entries (lines, boots,
+                   button or RecordingBadge), the entries (lines, boots,
                    resets, panics, notes) and problems as elements, LevelFilter
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
                    project, agent), the open projects as a list (one line each: name, chip
@@ -425,8 +425,8 @@ crates/espx-desktop/
       recordings.rs RecordingsPage: what is recording now, then every recording in
                    ~/.espx/sessions (the store's recording_files) grouped by day, newest first,
                    each with its name or time, board, project, summary, size, problem tags,
-                   Play and a menu (Rename…, Show in Finder, Delete…); Settings, Open file…,
-                   how much is kept; facts, problem_tags, moment_label and moment_tone, the
+                   Play and a menu (Rename…, Show in Finder, Delete…); Open file…, and how
+                   much is kept with Settings; facts, problem_tags, moment_label and moment_tone, the
                    wording the replay page shares
       recording.rs RecordingView (an entity per open recording: the title, renamed in
                    place in the `RecordingRename` key context, Show in Finder, Delete… and
@@ -1744,8 +1744,8 @@ Enter writes the line plus `\n` through `hub.write`, like `espx monitor
 --input`, and the console notes what was sent or why it was not.
 
 **Recording.** While a project runs or a board monitor is live, the output
-toolbar has Record beside Follow and Clear: a `SplitButton` whose click
-records from now (`ToggleRecording`) and whose menu also has Record from the
+toolbar has Record beside Follow and Clear: one plain button that
+records from now (`ToggleRecording`), whose right-click `ContextMenu` also has Record from the
 last boot (`StartRecording { since: Since::Boot }`, which writes what the
 ring holds since the boot first, see Session recordings), so a panic that
 just happened can still be kept. The palette has both as "Record <board>"
@@ -1821,10 +1821,11 @@ edit), Show in Finder and Delete… (`ConfirmDeleteRecording`). Delete asks
 first, in a `Modal` naming the recording, because the file is removed for
 good; the workspace closes its page if it is open, `Store::delete_recording`
 calls `recording::delete` on the background executor and raises
-`RecordingDeleted`, a toast. The header says how many recordings there are,
-their size and what Settings keeps, and has Settings
-(`ShowRecordingSettings`, the settings window at Recordings) and Open
-file….
+`RecordingDeleted`, a toast. The header is the title and Open file…; under it,
+only when there are recordings, one line says how many, their size and
+what Settings keeps, with Settings (`ShowRecordingSettings`, the settings
+window at Recordings). The page explains nothing it does not need to: an
+empty one says only to record a running project or a board's monitor.
 
 **Replay.** File > Open Recording…, the page's Open file…, the palette's
 "Open recording…", a row and the saved toast's Open open a

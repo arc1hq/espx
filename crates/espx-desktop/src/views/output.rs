@@ -8,8 +8,8 @@ use espx_desktop::settings::{OutputClock, SettingsStore};
 use espx_desktop::theme::MONO_FONT;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    rems_from_px, Button, ButtonSize, ButtonStyle, IconName, Label, LabelSize, MenuEntry, Page,
-    RecordingBadge, SegmentedControl, SplitButton, Tag,
+    rems_from_px, Button, ButtonSize, ButtonStyle, ContextMenu, IconName, Label, LabelSize,
+    MenuEntry, Page, RecordingBadge, SegmentedControl, Tag,
 };
 use gpui::{
     list, Entity, ListAlignment, ListOffset, ListState, Pixels, StyleRefinement, Subscription,
@@ -663,14 +663,14 @@ fn recorder_control(recorder: Recorder) -> AnyElement {
     };
     let Some((elapsed, size)) = recording else {
         let record = Button::new("record", "Record")
+            .style(ButtonStyle::Subtle)
+            .size(ButtonSize::Compact)
             .icon(IconName::Record)
             .busy(changing)
             .on_click(dispatch(toggle.clone()));
-        return SplitButton::new("record-split", record)
-            .style(ButtonStyle::Subtle)
-            .size(ButtonSize::Compact)
-            .entry(MenuEntry::action("Record from now", toggle).icon(IconName::Record))
-            .entry(
+        return ContextMenu::new("record-menu", record)
+            .entries(vec![
+                MenuEntry::action("Record from now", toggle).icon(IconName::Record),
                 MenuEntry::action(
                     "Record from the last boot",
                     StartRecording {
@@ -679,7 +679,7 @@ fn recorder_control(recorder: Recorder) -> AnyElement {
                     },
                 )
                 .icon(IconName::Refresh),
-            )
+            ])
             .into_any_element();
     };
     RecordingBadge::new("recording-badge", format!("REC {elapsed}"))
