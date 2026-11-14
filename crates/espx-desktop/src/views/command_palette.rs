@@ -1,13 +1,15 @@
 use super::{
-    BuildProject, CheckToolchain, CleanProject, ConfirmErase, ConnectClient, FlashProject, GoBack,
-    GoForward, InstallToolchain, InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor,
-    OpenRecording, OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RunAndRecord, RunProject,
-    SelectTheme, ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar,
-    ToggleTheme, Travel,
+    BuildProject, CheckForUpdates, CheckToolchain, CleanProject, ConfirmErase, ConnectClient,
+    FlashProject, GoBack, GoForward, InstallCommandLineTool, InstallToolchain, InstallXtensa,
+    Navigate, NewProject, OpenFolder, OpenMonitor, OpenRecording, OpenSettings, Page, Quit,
+    ReadBoardInfo, ResetBoard, RestartToUpdate, RunAndRecord, RunProject, SelectTheme,
+    ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme,
+    Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
 use crate::store::Store;
+use crate::updater::Updater;
 use espx_core::hub::Since;
 use espx_desktop::fuzzy;
 use espx_desktop::ui::prelude::*;
@@ -113,8 +115,32 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
         }
         (Setup::Running(_), _) | (Setup::Idle | Setup::Failed(_), None) => {}
     }
+    commands.extend(updater_commands(cx));
     commands.push(Command::new("Show key bindings", ShowKeyBindings));
     commands.push(Command::new("Quit espx", Quit));
+    commands
+}
+
+fn updater_commands(cx: &App) -> Vec<Command> {
+    let Some(updater) = Updater::global(cx) else {
+        return Vec::new();
+    };
+    let updater = updater.read(cx);
+    let mut commands = Vec::new();
+    if let Some(version) = updater.status.ready() {
+        commands.push(Command::new(
+            format!("Restart to update to espx {version}"),
+            RestartToUpdate,
+        ));
+    } else if updater.status.can_check() {
+        commands.push(Command::new("Check for updates", CheckForUpdates));
+    }
+    if updater.cli.offered() {
+        commands.push(Command::new(
+            "Install command line tool",
+            InstallCommandLineTool,
+        ));
+    }
     commands
 }
 

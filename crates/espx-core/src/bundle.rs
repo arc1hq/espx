@@ -121,19 +121,36 @@ fn swap(staged: &Path, app: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+pub const RELAUNCH_ENV: &[&str] = &["ESPX_HOME", "ESPX_BASE_URL", "ESPX_TOOLS_URL"];
+
+const RELAUNCH: &str = "pid=$1; app=$2; shift 2; while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done; open \"$@\" \"$app\" || open \"$app\"";
+
+pub fn relaunch_args(pid: u32, app: &Path, env: &[(String, String)]) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_string(),
+        RELAUNCH.to_string(),
+        "sh".to_string(),
+        pid.to_string(),
+        app.to_string_lossy().into_owned(),
+    ];
+    for (name, value) in env {
+        args.push("--env".to_string());
+        args.push(format!("{name}={value}"));
+    }
+    args
+}
+
 pub fn relaunch(app: &Path) {
-    let pid = std::process::id().to_string();
-    let app = app.to_string_lossy().into_owned();
-    exec::spawn_detached(
-        "/bin/sh",
-        &[
-            "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; open \"$2\"",
-            "sh",
-            &pid,
-            &app,
-        ],
-    );
+    let env: Vec<(String, String)> = RELAUNCH_ENV
+        .iter()
+        .filter_map(|name| {
+            let value = std::env::var(name).ok().filter(|value| !value.is_empty())?;
+            Some(((*name).to_string(), value))
+        })
+        .collect();
+    let args = relaunch_args(std::process::id(), app, &env);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    exec::spawn_detached("/bin/sh", &args);
 }
 
 pub fn cli_link() -> PathBuf {
@@ -194,6 +211,25 @@ mod tests {
             None
         );
         assert_eq!(app_of(Path::new("espx")), None);
+    }
+
+    #[test]
+    fn a_relaunch_waits_for_this_process_and_keeps_the_espx_environment() {
+        let env = [("ESPX_HOME".to_string(), "/tmp/espx home".to_string())];
+        let args = relaunch_args(42, Path::new("/A/espx.app"), &env);
+        assert_eq!(args[0], "-c");
+        assert!(args[1].contains("kill -0"));
+        assert_eq!(
+            args[2..],
+            [
+                "sh",
+                "42",
+                "/A/espx.app",
+                "--env",
+                "ESPX_HOME=/tmp/espx home"
+            ]
+        );
+        assert_eq!(relaunch_args(42, Path::new("/A/espx.app"), &[]).len(), 5);
     }
 
     #[test]

@@ -1,13 +1,15 @@
 mod page_data;
 
-use crate::views::{OpenSettings, Workspace};
+use crate::live::Now;
+use crate::updater::{CliLink, Status, Trigger, Updater};
+use crate::views::{InstallCommandLineTool, OpenSettings, Workspace};
 use espx_desktop::settings::{self, Settings, SettingsStore};
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonLike, ButtonSize, ButtonStyle, EmptyState, Headline, IconName,
     InputEvent, InputField, KeyHint, Label, LabelSize, Select, SettingGroup, SettingRow, Switch,
-    TextInput,
+    TextInput, Tooltip,
 };
 use gpui::{
     actions, point, size, Action, Bounds, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
@@ -129,7 +131,7 @@ pub struct SettingsWindow {
 impl SettingsWindow {
     fn new(window: &mut Window, cx: &mut Context<SettingsWindow>) -> SettingsWindow {
         let search = cx.new(|cx| TextInput::new("Search settings", cx));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&search, |view, _, event: &InputEvent, cx| match event {
                 InputEvent::Changed(_) => view.query_changed(cx),
                 InputEvent::Submitted(_) => {}
@@ -139,6 +141,9 @@ impl SettingsWindow {
                 theme::system_changed(window.appearance(), cx);
             }),
         ];
+        if let Some(updater) = Updater::global(cx) {
+            subscriptions.push(cx.observe(&updater, |_, _, cx| cx.notify()));
+        }
         search.read(cx).focus_handle(cx).focus(window, cx);
         SettingsWindow {
             focus: cx.focus_handle(),
@@ -508,6 +513,8 @@ fn control(
                 .on_click(move |_, _, cx| cx.open_url(url))
                 .into_any_element()
         }
+        Control::Updates => updates(&id, cx),
+        Control::CommandLineTool => command_line_tool(&id, cx),
         Control::Keys(action) => h_flex()
             .gap(Spacing::Large.px())
             .children(
@@ -515,6 +522,95 @@ fn control(
                     .into_iter()
                     .map(|hint| hint.color(Color::Default)),
             )
+            .into_any_element(),
+    }
+}
+
+fn note(text: impl Into<SharedString>, color: Color) -> Label {
+    Label::new(text)
+        .size(LabelSize::Small)
+        .color(color)
+        .truncate()
+}
+
+fn updates(id: &ElementId, cx: &App) -> AnyElement {
+    let Some(updater) = Updater::global(cx) else {
+        return note("Not available", Color::Muted).into_any_element();
+    };
+    let state = updater.read(cx);
+    let summary = state.status.summary(state.checked, &Now::system());
+    let failure = match &state.status {
+        Status::Failed(message) => Some(message.clone()),
+        Status::NotBundled
+        | Status::Idle
+        | Status::Checking
+        | Status::Downloading { .. }
+        | Status::Installing { .. }
+        | Status::Ready { .. }
+        | Status::UpToDate => None,
+    };
+    let color = if failure.is_some() {
+        Color::Error
+    } else {
+        Color::Muted
+    };
+    let button = match &state.status {
+        Status::NotBundled => None,
+        Status::Ready { .. } => {
+            let updater = updater.clone();
+            Some(
+                Button::new(id.clone(), "Restart to update")
+                    .style(ButtonStyle::Filled)
+                    .on_click(move |_, _, cx| updater.update(cx, Updater::restart)),
+            )
+        }
+        status => {
+            let updater = updater.clone();
+            Some(
+                Button::new(id.clone(), "Check now")
+                    .busy(status.busy())
+                    .on_click(move |_, _, cx| {
+                        updater.update(cx, |updater, cx| updater.check(Trigger::Manual, cx));
+                    }),
+            )
+        }
+    };
+    h_flex()
+        .gap(Spacing::Medium.px())
+        .child(
+            div()
+                .id("update-status")
+                .max_w(px(240.))
+                .min_w_0()
+                .child(note(summary, color))
+                .when_some(failure, |status, failure| {
+                    status.tooltip(Tooltip::text(failure))
+                }),
+        )
+        .children(button)
+        .into_any_element()
+}
+
+fn command_line_tool(id: &ElementId, cx: &App) -> AnyElement {
+    let cli = Updater::global(cx).map_or(CliLink::Unavailable, |updater| updater.read(cx).cli);
+    let install = |label: &'static str| {
+        Button::new(id.clone(), label)
+            .busy(cli == CliLink::Linking)
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(InstallCommandLineTool), cx);
+            })
+            .into_any_element()
+    };
+    match cli {
+        CliLink::Unavailable => {
+            note("Comes with the installed app", Color::Muted).into_any_element()
+        }
+        CliLink::Linked => note("Installed", Color::Muted).into_any_element(),
+        CliLink::Missing | CliLink::Linking => install("Install"),
+        CliLink::Other => h_flex()
+            .gap(Spacing::Medium.px())
+            .child(note("Another espx is there", Color::Muted))
+            .child(install("Replace"))
             .into_any_element(),
     }
 }

@@ -349,7 +349,8 @@ impl Store {
     }
 
     fn save_state(&mut self) {
-        if let Err(error) = self.state.save(&state::file()) {
+        let recent = self.state.recent.clone();
+        if let Err(error) = DesktopState::change(&state::file(), |saved| saved.recent = recent) {
             self.notice = Some(format!(
                 "Could not save the open projects to {}: {error}",
                 state::file().display()

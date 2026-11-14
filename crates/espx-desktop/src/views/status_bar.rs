@@ -1,11 +1,12 @@
 use super::{
     dispatch, navigate, CheckToolchain, ConfirmErase, ConnectClient, InstallToolchain, Navigate,
-    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, SelectTheme, TogglePopover,
-    ToggleRecording, ToggleSidebar, ToggleTheme,
+    OpenMonitor, Page, PopoverKind, RenameBoard, ResetBoard, RestartToUpdate, SelectTheme,
+    TogglePopover, ToggleRecording, ToggleSidebar, ToggleTheme,
 };
 use crate::live::{self, Setup};
 use crate::session::Phase;
 use crate::store::Store;
+use crate::updater::Updater;
 use espx_desktop::settings::{self, ThemeMode};
 use espx_desktop::theme::Appearance;
 use espx_desktop::ui::prelude::*;
@@ -452,6 +453,21 @@ fn recording_menu(store: &Store) -> Vec<MenuEntry> {
         .collect()
 }
 
+fn update_item(detailed: bool, cx: &App) -> Option<ButtonLike> {
+    let updater = Updater::global(cx)?;
+    let version = updater.read(cx).status.ready()?.to_string();
+    let parts = Parts::new(detailed)
+        .icon(IconName::ArrowDown, Color::Accent)
+        .text("Restart to update")
+        .detail(version)
+        .finish();
+    Some(
+        item("update")
+            .children(parts)
+            .on_click(dispatch(RestartToUpdate)),
+    )
+}
+
 fn agent(store: &Store, parts: Parts, cx: &App) -> Vec<AnyElement> {
     let parts = parts.icon(IconName::Sparkle, Color::ChromeMuted);
     let connected: Vec<&str> = store
@@ -526,11 +542,13 @@ impl RenderOnce for StatusBar {
             open,
             popover_for(PopoverKind::Recording),
         );
+        let update = update_item(detailed, cx);
         let trailing =
             h_flex()
                 .min_w_0()
                 .overflow_hidden()
                 .gap(px(1.))
+                .children(update)
                 .children(recording)
                 .child(anchor(
                     ContextMenu::new(

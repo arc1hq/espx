@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/bundle-desktop --cli <path to an espx binary> --out <dir>" >&2
+  exit 2
+}
+
+fail() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+cli=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cli)
+      [ $# -ge 2 ] || usage
+      cli=$2
+      shift 2
+      ;;
+    --out)
+      [ $# -ge 2 ] || usage
+      out=$2
+      shift 2
+      ;;
+    -h | --help) usage ;;
+    *)
+      echo "error: unknown argument $1" >&2
+      usage
+      ;;
+  esac
+done
+[ -n "$cli" ] && [ -n "$out" ] || usage
+
+if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
+  fail "espx.app is built on an Apple silicon Mac; this is $(uname -s) $(uname -m)"
+fi
+[ -f "$cli" ] && [ -x "$cli" ] || fail "$cli is not an executable espx binary"
+case " $(lipo -archs "$cli" 2>/dev/null || true) " in
+  *" arm64 "*) ;;
+  *) fail "$cli is not an arm64 macOS binary" ;;
+esac
+
+cli="$(cd "$(dirname "$cli")" && pwd)/$(basename "$cli")"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+cd "$(dirname "$0")/.."
+
+version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+[ -n "$version" ] || fail "could not read [workspace.package] version from Cargo.toml"
+cli_version=$("$cli" --version | awk '{print $2}')
+[ "$cli_version" = "$version" ] ||
+  fail "$cli is espx $cli_version, but this checkout is $version; build the CLI from the same commit"
+
+cargo build --release --locked -p espx-desktop
+
+app="$out/espx.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp target/release/espx-desktop "$app/Contents/MacOS/espx-desktop"
+cp "$cli" "$app/Contents/MacOS/espx"
+chmod 755 "$app/Contents/MacOS/espx-desktop" "$app/Contents/MacOS/espx"
+cp crates/espx-desktop/resources/espx.icns "$app/Contents/Resources/espx.icns"
+cat >"$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>espx</string>
+  <key>CFBundleExecutable</key>
+  <string>espx-desktop</string>
+  <key>CFBundleIconFile</key>
+  <string>espx.icns</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.espx.desktop</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>espx</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$version</string>
+  <key>CFBundleVersion</key>
+  <string>$version</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+plutil -lint -s "$app/Contents/Info.plist"
+
+codesign --force --deep -s - "$app"
+codesign --verify --strict --deep "$app"
+
+zip="$out/espx-$version-macos-arm64.zip"
+rm -f "$zip"
+ditto -c -k --keepParent "$app" "$zip"
+
+dmg="$out/espx-$version-macos-arm64.dmg"
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+ditto "$app" "$staging/espx.app"
+ln -s /Applications "$staging/Applications"
+rm -f "$dmg"
+hdiutil create -quiet -volname "espx $version" -srcfolder "$staging" -fs HFS+ -format UDZO "$dmg"
+
+echo "$app"
+echo "$zip"
+echo "$dmg"

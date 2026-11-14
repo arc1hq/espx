@@ -120,6 +120,17 @@ installs through espup.
 scripts/check   # fmt, clippy -D warnings and every test
 ```
 
+To build the app as a release ships it, an `espx.app` with the CLI inside,
+its zip and its dmg (Apple silicon only):
+
+```sh
+cargo build --release --locked -p espx-cli
+scripts/bundle-desktop --cli target/release/espx --out dist
+```
+
+The app updates itself from espx.dev once a day and puts its CLI in
+`~/.espx/bin` when you choose Install Command Line Tool in the espx menu.
+
 The tests need no board. Each parser runs against output captured from the
 real tools in `tests/fixtures/`. The hardware suite is ignored by default:
 

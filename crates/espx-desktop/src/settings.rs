@@ -26,6 +26,7 @@ pub struct Settings {
     pub boards: BoardSettings,
     pub recordings: RecordingSettings,
     pub agents: AgentSettings,
+    pub updates: UpdateSettings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +220,20 @@ pub struct AgentSettings {
 impl Default for AgentSettings {
     fn default() -> AgentSettings {
         AgentSettings { status_bar: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub check_automatically: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> UpdateSettings {
+        UpdateSettings {
+            check_automatically: true,
+        }
     }
 }
 
@@ -624,6 +639,7 @@ mod tests {
         assert_eq!(settings.boards.monitor_baud, DEFAULT_BAUD);
         assert!(!settings.boards.all_ports && settings.boards.confirm_erase);
         assert!(settings.toolchain.check_at_launch && settings.agents.status_bar);
+        assert!(settings.updates.check_automatically);
         assert!(!settings.recordings.record_runs);
         assert_eq!(settings.recordings.keep().age, None);
         assert_eq!(settings.recordings.keep().bytes, Some(1 << 30));
@@ -675,6 +691,9 @@ space = "250mb"
 
 [agents]
 status_bar = false
+
+[updates]
+check_automatically = false
 "#,
         );
         assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
@@ -699,6 +718,7 @@ status_bar = false
         assert_eq!(settings.boards.monitor_baud, 921_600);
         assert!(settings.boards.all_ports && !settings.boards.confirm_erase);
         assert!(!settings.agents.status_bar);
+        assert!(!settings.updates.check_automatically);
         assert!(settings.recordings.record_runs);
         assert_eq!(settings.recordings.keep, KeepRecordings::Month);
         assert_eq!(settings.recordings.space, RecordingSpace::Mb250);
@@ -788,6 +808,20 @@ status_bar = false
         assert!(loaded.problems.iter().any(|problem| problem
             .to_string()
             .contains("must be between 100 and 20000")));
+    }
+
+    #[test]
+    fn automatic_update_checks_take_only_a_boolean() {
+        let loaded = parse("[updates]\ncheck_automatically = \"daily\"\nchannel = \"beta\"\n");
+        assert!(loaded.settings.updates.check_automatically);
+        assert_eq!(unknown(&loaded.problems), ["updates.channel"]);
+        assert!(loaded.problems.iter().any(|problem| matches!(
+            problem,
+            Problem::InvalidValue { key, .. } if key == "updates.check_automatically"
+        )));
+        let off = parse("[updates]\ncheck_automatically = false\n");
+        assert!(off.problems.is_empty(), "{:?}", off.problems);
+        assert!(!off.settings.updates.check_automatically);
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub const RECENT: usize = 12;
 #[serde(default)]
 pub struct DesktopState {
     pub recent: Vec<PathBuf>,
+    pub update_checked: Option<u64>,
 }
 
 impl DesktopState {
@@ -31,6 +32,12 @@ impl DesktopState {
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
         settings::save(path, &self.text())
+    }
+
+    pub fn change(path: &Path, change: impl FnOnce(&mut DesktopState)) -> io::Result<()> {
+        let mut state = DesktopState::load(path);
+        change(&mut state);
+        state.save(path)
     }
 
     pub fn opened(&mut self, dir: &Path) {
@@ -125,6 +132,25 @@ mod tests {
         state.save(&path).unwrap();
         assert_eq!(DesktopState::load(&path), state);
         assert!(!path.with_extension("toml.new").exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_change_keeps_what_another_writer_saved() {
+        let dir = std::env::temp_dir().join(format!("espx-desktop-change-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        let path = dir.join(FILE);
+        DesktopState::change(&path, |state| {
+            state.update_checked = Some(1_700_000_000_000);
+        })
+        .unwrap();
+        DesktopState::change(&path, |state| state.opened(Path::new("/code/blinky"))).unwrap();
+        let state = DesktopState::load(&path);
+        assert_eq!(state.update_checked, Some(1_700_000_000_000));
+        assert_eq!(dirs(&state), ["/code/blinky"]);
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("update_checked = 1700000000000"));
         fs::remove_dir_all(&dir).ok();
     }
 }

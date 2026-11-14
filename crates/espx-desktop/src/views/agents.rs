@@ -1,7 +1,8 @@
-use super::{dispatch, AllowAgent, ConnectClient, DisconnectClient};
+use super::{dispatch, AllowAgent, ConnectClient, DisconnectClient, InstallCommandLineTool};
 use crate::connections::{Applied, Connection, Connections, EspxProblem, Work};
 use crate::live::{self, Activity, Allow, ClientActivity, Opened, ProjectId};
 use crate::store::{PolicyEdit, Store};
+use crate::updater::{CliLink, Updater};
 use espx_core::audit::Outcome;
 use espx_core::clients::{Change, Server};
 use espx_core::config::{AgentConfig, AgentPolicy, ProjectConfig};
@@ -657,12 +658,23 @@ fn activity(store: &Store, expanded: Vec<Entity<bool>>, cx: &App) -> AnyElement 
 
 const INSTALL_ESPX: &str = "cargo install --path crates/espx-cli";
 
-fn espx_banner(problem: &EspxProblem, connections: &Entity<Connections>) -> Banner {
+fn espx_banner(problem: &EspxProblem, connections: &Entity<Connections>, cli: CliLink) -> Banner {
     let connections = connections.clone();
     let check = Button::new("check-espx", "Check again")
         .size(ButtonSize::Compact)
         .on_click(move |_, _, cx| connections.update(cx, Connections::refresh));
     match problem {
+        EspxProblem::Missing if cli.offered() || cli == CliLink::Linking => Banner::new(
+            Severity::Warning,
+            "Agents start espx through its command-line tool. This app carries one; install it and agents can use it.",
+        )
+        .title("The espx command-line tool is not installed")
+        .end_slot(
+            Button::new("install-espx", "Install command line tool")
+                .size(ButtonSize::Compact)
+                .busy(cli == CliLink::Linking)
+                .on_click(dispatch(InstallCommandLineTool)),
+        ),
         EspxProblem::Missing => Banner::new(
             Severity::Warning,
             "Agents start espx through its command-line tool. Install it from a checkout of espx, then check again.",
@@ -738,7 +750,9 @@ impl RenderOnce for AgentsPage {
 .description(),
             ))
             .when_some(missing_espx, |page, problem| {
-                page.child(espx_banner(&problem, &store.connections))
+                let cli = Updater::global(cx)
+                    .map_or(CliLink::Unavailable, |updater| updater.read(cx).cli);
+                page.child(espx_banner(&problem, &store.connections, cli))
             })
             .child(Section::new("Clients").description(
                 "Connect adds espx's MCP server to the client's own settings, for every project. Restart an app after connecting it.",

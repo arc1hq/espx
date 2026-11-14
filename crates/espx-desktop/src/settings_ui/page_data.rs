@@ -117,6 +117,8 @@ pub enum Control {
     Path(fn(&App) -> PathBuf),
     Link(&'static str),
     Keys(fn() -> Box<dyn Action>),
+    Updates,
+    CommandLineTool,
 }
 
 pub struct SettingItem {
@@ -768,6 +770,27 @@ fn about() -> Vec<SettingItem> {
             "Version",
             "The espx core this app runs on.",
             Control::Value(|| update::current_version().to_string()),
+        ),
+        item(
+            Category::About,
+            "Updates",
+            "New releases are downloaded and installed in the background. A restart finishes the update.",
+            Control::Updates,
+        ),
+        item(
+            Category::About,
+            "Check for updates automatically",
+            "Once a day, while espx is open.",
+            switch(
+                |settings| settings.updates.check_automatically,
+                |settings, on| settings.updates.check_automatically = on,
+            ),
+        ),
+        item(
+            Category::About,
+            "Command line tool",
+            "Puts the espx inside this app in ~/.espx/bin for terminals and agents. It updates with the app.",
+            Control::CommandLineTool,
         ),
         item(
             Category::About,

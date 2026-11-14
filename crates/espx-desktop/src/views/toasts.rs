@@ -1,5 +1,6 @@
 use super::{
-    ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardInfo, ResetBoard, RunAgain, ShowRecording,
+    CheckForUpdates, ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardInfo, ResetBoard,
+    RestartToUpdate, RunAgain, ShowRecording,
 };
 use crate::connections::{Outcome, Work};
 use crate::live::{Asker, Need};
@@ -11,7 +12,7 @@ use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{Expiry, IconName, Toast, ToastAction, ToastId, ToastManager};
 use gpui::Entity;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Toasts {
     pub manager: Entity<ToastManager>,
@@ -19,6 +20,7 @@ pub struct Toasts {
     tasks: HashMap<String, ToastId>,
     clients: HashMap<Client, ToastId>,
     needs: Vec<(Need, ToastId)>,
+    update: Option<ToastId>,
 }
 
 fn reported(report: &Report) -> Toast {
@@ -65,6 +67,7 @@ impl Toasts {
             tasks: HashMap::new(),
             clients: HashMap::new(),
             needs: Vec::new(),
+            update: None,
         }
     }
 
@@ -278,5 +281,52 @@ impl Toasts {
         };
         let slot = self.clients.remove(&outcome.client);
         self.show(slot, toast, cx);
+    }
+
+    pub fn update_checking(&mut self, cx: &mut App) {
+        let toast = Toast::new("Checking for updates…").loading();
+        self.update = Some(self.show(self.update, toast, cx));
+    }
+
+    pub fn up_to_date(&mut self, version: &str, cx: &mut App) {
+        let toast = Toast::new("espx is up to date")
+            .severity(Severity::Success)
+            .description(format!("This is espx {version}, the newest release."))
+            .expiry(Expiry::Timed);
+        self.update = Some(self.show(self.update, toast, cx));
+    }
+
+    pub fn update_ready(&mut self, version: &str, cx: &mut App) {
+        let toast = Toast::new(format!("espx {version} is ready"))
+            .severity(Severity::Success)
+            .icon(IconName::ArrowDown)
+            .description("Restart espx to use it. Runs and board monitors stop when it quits.")
+            .action(ToastAction::new("Restart to update", RestartToUpdate));
+        self.update = Some(self.show(self.update, toast, cx));
+    }
+
+    pub fn update_failed(&mut self, message: &str, retry: bool, cx: &mut App) {
+        let toast = Toast::new("Could not update espx")
+            .severity(Severity::Error)
+            .description(message.to_string())
+            .when(retry, |toast| {
+                toast.action(ToastAction::new("Try again", CheckForUpdates))
+            });
+        self.update = Some(self.show(self.update, toast, cx));
+    }
+
+    pub fn cli_linked(&mut self, linked: &Result<PathBuf, String>, cx: &mut App) {
+        let toast = match linked {
+            Ok(link) => Toast::new("Installed the espx command-line tool")
+                .severity(Severity::Success)
+                .description(format!(
+                    "{} now runs the espx inside this app, and updates with it.",
+                    crate::live::abbreviate(link)
+                )),
+            Err(message) => Toast::new("Could not install the command-line tool")
+                .severity(Severity::Error)
+                .description(message.clone()),
+        };
+        self.show(None, toast, cx);
     }
 }
