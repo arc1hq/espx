@@ -1,0 +1,662 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+repository=arc1hq/espx
+bucket=espx-releases
+wrangler_command=${ESPX_RELEASE_WRANGLER:-npx --yes wrangler@4.156.1}
+release_home=$HOME/.espx-release
+secret_key=$release_home/minisign.key
+public_key=$release_home/minisign.pub
+keychain_account=espx-release
+keychain_service=espx-release-minisign
+staging_ledger=$release_home/staging-keys
+cli_targets=(aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu)
+index_tool=$root/scripts/release-index.mjs
+
+version=
+only=
+staging=false
+dry_run=false
+clean=false
+products=()
+prefix=
+base_url=
+notes_base=
+work=
+tree=
+release_date=
+read -r -a wrangler <<<"$wrangler_command"
+
+usage() {
+  cat >&2 <<'EOF'
+usage: scripts/release <version> [--only cli|desktop] [--staging] [--dry-run]
+       scripts/release --staging --clean [--dry-run]
+
+Publishes espx <version> to the espx-releases bucket behind espx.dev.
+  --only cli|desktop   publish one product instead of both
+  --staging            rehearse under the staging/ prefix: no commit, tag or push,
+                       the aarch64-apple-darwin CLI and the app built here
+  --clean              with --staging: delete every staging/ object
+  --dry-run            run the checks and print what would happen
+
+ESPX_RELEASE_BASE_URL  where to verify the published release
+                       (https://espx.dev, or https://espx.dev/staging with --staging)
+ESPX_RELEASE_WRANGLER  how to run wrangler (npx --yes wrangler@4.156.1)
+EOF
+  exit 2
+}
+
+say() { printf '\033[36m=>\033[0m %s\n' "$*" >&2; }
+warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
+die() {
+  printf '\033[31merror:\033[0m %s\n' "$*" >&2
+  exit 1
+}
+would() { printf '\033[35mwould\033[0m %s\n' "$*" >&2; }
+ships() { [[ " ${products[*]} " == *" $1 "* ]]; }
+
+parse_arguments() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --only)
+        [[ $# -ge 2 ]] || usage
+        only=$2
+        shift 2
+        ;;
+      --only=*)
+        only=${1#--only=}
+        shift
+        ;;
+      --staging) staging=true && shift ;;
+      --dry-run) dry_run=true && shift ;;
+      --clean) clean=true && shift ;;
+      -h | --help) usage ;;
+      -*) die "unknown option $1" ;;
+      *)
+        [[ -z $version ]] || usage
+        version=${1#v}
+        shift
+        ;;
+    esac
+  done
+
+  if $clean; then
+    $staging || die "--clean only deletes the staging/ prefix; pass --staging --clean"
+    [[ -z $version && -z $only ]] || die "--staging --clean takes no version and no --only"
+    return
+  fi
+  [[ -n $version ]] || usage
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+    die "'$version' is not a version like 0.1.0 or 0.2.0-rc.1"
+  case "$only" in
+    "") products=(cli desktop) ;;
+    cli | desktop) products=("$only") ;;
+    *) die "--only takes cli or desktop, not '$only'" ;;
+  esac
+}
+
+configure() {
+  if $staging; then
+    prefix=staging/
+    base_url=${ESPX_RELEASE_BASE_URL:-https://espx.dev/staging}
+    notes_base=https://espx.dev/staging/changelog
+  else
+    prefix=
+    base_url=${ESPX_RELEASE_BASE_URL:-https://espx.dev}
+    notes_base=https://espx.dev/changelog
+  fi
+  base_url=${base_url%/}
+  work=$(mktemp -d "${TMPDIR:-/tmp}/espx-release.XXXXXX")
+  mkdir -p "$work/index" "$work/files" "$work/cli" "$work/out" "$work/verify" "$work/remote"
+  trap finish EXIT
+}
+
+finish() {
+  local status=$?
+  if [[ -n $tree && -d $tree ]]; then
+    git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || warn "could not remove the worktree $tree"
+  fi
+  if $dry_run || $clean; then
+    rm -rf "$work"
+  elif [[ -n $work ]]; then
+    say "work files are in $work"
+  fi
+  exit "$status"
+}
+
+run_wrangler() {
+  (cd "$work" && "${wrangler[@]}" "$@")
+}
+
+r2_get() {
+  local key=$1 out=$2 log
+  log=$(run_wrangler r2 object get "$bucket/$key" --remote --file "$out" 2>&1) && return 0
+  rm -f "$out"
+  if grep -q "The specified key does not exist" <<<"$log"; then
+    return 1
+  fi
+  printf '%s\n' "$log" >&2
+  die "could not read $bucket/$key"
+}
+
+r2_put() {
+  local key=$1 file=$2 type=$3 log
+  if $staging; then
+    [[ $key == staging/* ]] || die "refusing to write $key in a staging run"
+    printf '%s\n' "$key" >>"$staging_ledger"
+  fi
+  say "upload $key ($type)"
+  log=$(run_wrangler r2 object put "$bucket/$key" --file "$file" --content-type "$type" --remote 2>&1) || {
+    printf '%s\n' "$log" >&2
+    die "could not upload $bucket/$key"
+  }
+}
+
+r2_put_release_file() {
+  local key=$1 file=$2 type=$3 existing
+  existing=$work/remote/$(basename "$file")
+  if r2_get "$key" "$existing"; then
+    [[ $(sha256 "$existing") == "$(sha256 "$file")" ]] ||
+      die "$key already exists with other contents; release files never change, so release a new version"
+    say "$key is already uploaded with the same contents"
+    return
+  fi
+  r2_put "$key" "$file" "$type"
+}
+
+r2_delete() {
+  local key=$1 log
+  [[ $key == staging/* ]] || die "refusing to delete $key: only staging/ keys are ever deleted"
+  if $dry_run; then
+    would "delete $bucket/$key"
+    return
+  fi
+  say "delete $key"
+  log=$(run_wrangler r2 object delete "$bucket/$key" --remote 2>&1) && return 0
+  grep -q "The specified key does not exist" <<<"$log" && return 0
+  printf '%s\n' "$log" >&2
+  die "could not delete $bucket/$key"
+}
+
+sha256() {
+  shasum -a 256 "$1" | cut -d' ' -f1
+}
+
+content_type() {
+  case "$1" in
+    *.tar.gz) echo application/gzip ;;
+    *.zip) echo application/zip ;;
+    *.dmg) echo application/x-apple-diskimage ;;
+    *.minisig) echo text/plain ;;
+    *.json) echo application/json ;;
+    *.md) echo "text/markdown; charset=utf-8" ;;
+    *) die "no content type for $1" ;;
+  esac
+}
+
+workspace_version() {
+  awk '/^\[/ { section = $0 }
+    section == "[workspace.package]" && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' "$1/Cargo.toml"
+}
+
+locked_version() {
+  grep -A1 '^name = "espx-cli"$' "$1/Cargo.lock" | sed -n 's/^version = "\(.*\)"$/\1/p'
+}
+
+set_version() {
+  local dir=$1 wanted=$2
+  awk -v wanted="$wanted" '/^\[/ { section = $0 }
+    section == "[workspace.package]" && $1 == "version" && !done { print "version = \"" wanted "\""; done = 1; next }
+    { print }' "$dir/Cargo.toml" >"$dir/Cargo.toml.new"
+  mv "$dir/Cargo.toml.new" "$dir/Cargo.toml"
+  (cd "$dir" && cargo update --workspace --offline --quiet)
+  [[ $(workspace_version "$dir") == "$wanted" ]] || die "could not set the version in $dir/Cargo.toml"
+  [[ $(locked_version "$dir") == "$wanted" ]] || die "cargo did not move espx-cli to $wanted in $dir/Cargo.lock"
+}
+
+compare_versions() {
+  node "$index_tool" compare "$1" "$2"
+}
+
+heading_products() {
+  local joined
+  joined=$(printf '%s, ' "${products[@]}")
+  echo "${joined%, }"
+}
+
+released_heading() {
+  grep -m1 -E "^## ${version//./\\.} \\(" "$1" || true
+}
+
+unreleased_notes() {
+  awk '/^## / { inside = ($0 == "## Unreleased"); next } inside && NF' "$1"
+}
+
+date_changelog() {
+  local file=$1 heading
+  heading="## $version ($release_date) $(heading_products)"
+  awk -v heading="$heading" '{ print } $0 == "## Unreleased" && !done { print ""; print heading; done = 1 }' \
+    "$file" >"$file.new"
+  mv "$file.new" "$file"
+}
+
+choose_release_date() {
+  local heading
+  heading=$(released_heading "$root/CHANGELOG.md")
+  if [[ -n $heading ]]; then
+    release_date=$(sed -E 's/^## [^ ]+ \(([0-9-]+)\).*/\1/' <<<"$heading")
+  else
+    release_date=$(date -u +%Y-%m-%d)
+  fi
+}
+
+check_tools() {
+  say "check tools"
+  [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] ||
+    die "releases are made on an Apple silicon Mac, which builds and signs the app"
+  local tool
+  for tool in git cargo node npx curl shasum tar minisign security; do
+    command -v "$tool" >/dev/null || die "$tool is not on the PATH"
+  done
+  if ! $staging; then
+    command -v gh >/dev/null || die "gh is not on the PATH: brew install gh"
+    gh auth status >/dev/null 2>&1 || die "gh is not logged in: run gh auth login"
+  fi
+  if ! $clean; then
+    [[ -f $secret_key ]] || die "no release key at $secret_key"
+    [[ -f $public_key ]] || die "no release public key at $public_key"
+    security find-generic-password -a "$keychain_account" -s "$keychain_service" >/dev/null 2>&1 ||
+      die "no Keychain item $keychain_service for account $keychain_account holds the key's password"
+  fi
+  local whoami
+  whoami=$(run_wrangler whoami 2>&1 || true)
+  [[ $whoami == *"You are logged in"* ]] || die "wrangler is not logged in: run ${wrangler_command} login"
+}
+
+check_git() {
+  if $staging; then
+    [[ -z $(git -C "$root" status --porcelain) ]] ||
+      warn "the tree has uncommitted changes; the rehearsal builds HEAD without them"
+    if ships desktop && ! git -C "$root" cat-file -e HEAD:scripts/bundle-desktop 2>/dev/null; then
+      die "HEAD has no scripts/bundle-desktop to build the app with"
+    fi
+    return
+  fi
+  say "check git"
+  local branch head tag=v$version tagged remote
+  branch=$(git -C "$root" symbolic-ref --quiet --short HEAD || true)
+  [[ $branch == main ]] || die "releases are made from main, not ${branch:-a detached HEAD}"
+  [[ -z $(git -C "$root" status --porcelain) ]] || die "the tree has uncommitted changes"
+  git -C "$root" fetch --quiet origin main
+  head=$(git -C "$root" rev-parse HEAD)
+  [[ $head == "$(git -C "$root" rev-parse origin/main)" ]] ||
+    die "main is not in sync with origin/main: pull or push first"
+  if tagged=$(git -C "$root" rev-parse --verify --quiet "refs/tags/$tag^{commit}"); then
+    [[ $tagged == "$head" ]] || die "the tag $tag already exists on another commit"
+    say "the tag $tag is already on HEAD; carrying on with that release"
+  fi
+  remote=$(git -C "$root" ls-remote origin "refs/tags/$tag^{}" | cut -f1)
+  [[ -n $remote ]] || remote=$(git -C "$root" ls-remote origin "refs/tags/$tag" | cut -f1)
+  [[ -z $remote || $remote == "$head" ]] || die "origin already has a tag $tag on another commit"
+  if ships desktop && [[ ! -x $root/scripts/bundle-desktop ]]; then
+    die "there is no scripts/bundle-desktop to build the app with"
+  fi
+}
+
+check_changelog() {
+  say "check CHANGELOG.md"
+  local file=$root/CHANGELOG.md heading
+  [[ -f $file ]] || die "there is no CHANGELOG.md"
+  grep -qx "## Unreleased" "$file" || die "CHANGELOG.md has no '## Unreleased' heading"
+  heading=$(released_heading "$file")
+  if [[ -n $heading ]]; then
+    say "CHANGELOG.md already has $heading"
+    return
+  fi
+  [[ -n $(unreleased_notes "$file") ]] ||
+    die "CHANGELOG.md has nothing under '## Unreleased': write the notes for $version first"
+}
+
+check_versions() {
+  say "check versions"
+  local workspace product
+  workspace=$(workspace_version "$root")
+  if ! $staging && [[ $(compare_versions "$version" "$workspace") == -1 ]]; then
+    die "$version is older than the workspace version $workspace"
+  fi
+  for product in "${products[@]}"; do
+    if ! r2_get "${prefix}$product.json" "$work/index/$product.json"; then
+      say "${prefix}$product.json does not exist yet: no $product release is published"
+    fi
+    node "$index_tool" check "$work/index/$product.json" "$product" "$version"
+    local last
+    last=$(node "$index_tool" latest "$work/index/$product.json" "$product")
+    say "$product: ${last:-nothing} published, $version next"
+  done
+}
+
+check_gate() {
+  say "run scripts/check"
+  "$root/scripts/check" || die "scripts/check failed"
+}
+
+prepare_release() {
+  local workspace tag=v$version
+  workspace=$(workspace_version "$root")
+  if $dry_run; then
+    if [[ $workspace == "$version" ]]; then
+      would "keep the workspace version $workspace"
+    else
+      would "set the workspace version to $version (Cargo.toml, then cargo update --workspace --offline)"
+    fi
+    if [[ -z $(released_heading "$root/CHANGELOG.md") ]]; then
+      would "turn '## Unreleased' into '## $version ($release_date) $(heading_products)' under a new '## Unreleased'"
+    fi
+    would "commit \"Release $version\", tag $tag and push main and $tag to origin"
+    return
+  fi
+  [[ $workspace == "$version" ]] || {
+    say "set the version to $version"
+    set_version "$root" "$version"
+  }
+  if [[ -z $(released_heading "$root/CHANGELOG.md") ]]; then
+    say "date the changelog"
+    date_changelog "$root/CHANGELOG.md"
+  fi
+  if [[ -n $(git -C "$root" status --porcelain) ]]; then
+    git -C "$root" add Cargo.toml Cargo.lock CHANGELOG.md
+    git -C "$root" commit --quiet -m "Release $version"
+  fi
+  git -C "$root" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null ||
+    git -C "$root" tag -a "$tag" -m "espx $version"
+  say "push main and $tag"
+  git -C "$root" push --atomic origin main "refs/tags/$tag"
+}
+
+download_ci_builds() {
+  local targets=("$@") sha run="" attempt target archive
+  if $dry_run; then
+    would "watch the release workflow run for v$version and download ${targets[*]}"
+    return
+  fi
+  sha=$(git -C "$root" rev-parse "v$version^{commit}")
+  say "find the release workflow run for v$version"
+  for attempt in $(seq 1 60); do
+    run=$(gh run list -R "$repository" --workflow release.yml --commit "$sha" --event push \
+      --json databaseId,headBranch --jq "[.[] | select(.headBranch == \"v$version\")][0].databaseId // empty")
+    [[ -n $run ]] && break
+    [[ $attempt == 60 ]] && die "no release workflow run started for v$version"
+    sleep 5
+  done
+  say "watch run $run"
+  gh run watch "$run" -R "$repository" --exit-status --interval 30 >&2 ||
+    die "the release workflow run $run failed: gh run view $run -R $repository --log-failed"
+  for target in "${targets[@]}"; do
+    archive=espx-$version-$target.tar.gz
+    gh run download "$run" -R "$repository" -n "$target" -D "$work/ci/$target"
+    [[ -f $work/ci/$target/$archive ]] || die "the $target artifact of run $run holds no $archive"
+    cp "$work/ci/$target/$archive" "$work/files/$archive"
+  done
+}
+
+extract_darwin_cli() {
+  local archive=$work/files/espx-$version-aarch64-apple-darwin.tar.gz reported
+  [[ $(tar -tzf "$archive") == espx ]] || die "$archive holds more than espx"
+  tar -xzf "$archive" -C "$work/cli" espx
+  reported=$("$work/cli/espx" --version)
+  [[ $reported == "espx $version" ]] || die "the aarch64-apple-darwin espx says '$reported', not espx $version"
+}
+
+build_staging_cli() {
+  local target_dir=${CARGO_TARGET_DIR:-$root/target} archive=espx-$version-aarch64-apple-darwin.tar.gz
+  if $dry_run; then
+    would "build espx $version for aarch64-apple-darwin in a temporary worktree of HEAD (CARGO_TARGET_DIR=$target_dir)"
+    return
+  fi
+  tree=$work/tree
+  say "check out HEAD in $tree"
+  git -C "$root" worktree add --detach --quiet "$tree" HEAD
+  [[ $(workspace_version "$tree") == "$version" ]] || set_version "$tree" "$version"
+  [[ -n $(released_heading "$tree/CHANGELOG.md") ]] || date_changelog "$tree/CHANGELOG.md"
+  say "build espx $version"
+  (cd "$tree" && CARGO_TARGET_DIR=$target_dir cargo build --release --locked -p espx-cli)
+  cp "$target_dir/release/espx" "$work/cli/espx"
+  strip "$work/cli/espx"
+  COPYFILE_DISABLE=1 tar -czf "$work/files/$archive" -C "$work/cli" espx
+  extract_darwin_cli
+}
+
+bundle_desktop() {
+  local source=$root target_dir=${CARGO_TARGET_DIR:-$root/target} name
+  if $dry_run; then
+    would "bundle espx.app around the aarch64-apple-darwin espx with scripts/bundle-desktop"
+    return
+  fi
+  if [[ -n $tree ]]; then
+    source=$tree
+  fi
+  say "bundle the desktop app"
+  (cd "$source" && CARGO_TARGET_DIR=$target_dir scripts/bundle-desktop --cli "$work/cli/espx" --out "$work/desktop")
+  [[ -x $work/desktop/espx.app/Contents/MacOS/espx-desktop ]] || die "the bundle has no Contents/MacOS/espx-desktop"
+  [[ $("$work/desktop/espx.app/Contents/MacOS/espx" --version) == "espx $version" ]] ||
+    die "the espx inside espx.app is not espx $version"
+  for name in "espx-$version-macos-arm64.zip" "espx-$version-macos-arm64.dmg"; do
+    [[ -f $work/desktop/$name ]] || die "scripts/bundle-desktop wrote no $name"
+    cp "$work/desktop/$name" "$work/files/$name"
+  done
+}
+
+release_password() {
+  security find-generic-password -a "$keychain_account" -s "$keychain_service" -w
+}
+
+sign_file() {
+  local file=$1 name comment
+  name=$(basename "$file")
+  comment="espx $version $name"
+  release_password | minisign -S -s "$secret_key" -m "$file" -x "$file.minisig" -t "$comment" >/dev/null 2>&1 ||
+    die "minisign could not sign $name"
+  verify_signature "$file" "$file.minisig" "$name"
+}
+
+verify_signature() {
+  local file=$1 signature=$2 name=$3 trusted
+  trusted=$(minisign -V -p "$public_key" -m "$file" -x "$signature" -Q) ||
+    die "the signature of $name does not verify with $public_key"
+  [[ $trusted == "espx $version $name" ]] ||
+    die "the signature of $name carries '$trusted', not 'espx $version $name'"
+}
+
+product_files() {
+  case "$1" in
+    cli)
+      local target
+      if $staging; then
+        echo "espx-$version-aarch64-apple-darwin.tar.gz"
+      else
+        for target in "${cli_targets[@]}"; do
+          echo "espx-$version-$target.tar.gz"
+        done
+      fi
+      ;;
+    desktop)
+      echo "espx-$version-macos-arm64.zip"
+      echo "espx-$version-macos-arm64.dmg"
+      ;;
+  esac
+}
+
+sign_files() {
+  local product name
+  for product in "${products[@]}"; do
+    while read -r name; do
+      if $dry_run; then
+        would "sign $name with $secret_key as 'espx $version $name' and verify it with $public_key"
+      else
+        say "sign $name"
+        sign_file "$work/files/$name"
+      fi
+    done < <(product_files "$product")
+  done
+}
+
+publish() {
+  local product name changelog=$root/CHANGELOG.md
+  if [[ -n $tree ]]; then
+    changelog=$tree/CHANGELOG.md
+  fi
+  if $dry_run; then
+    for product in "${products[@]}"; do
+      while read -r name; do
+        would "upload ${prefix}releases/$version/$name ($(content_type "$name"))"
+        would "upload ${prefix}releases/$version/$name.minisig ($(content_type "$name.minisig"))"
+      done < <(product_files "$product")
+    done
+    for product in "${products[@]}"; do
+      would "upload ${prefix}$product.json (application/json) with $version added, notes at $notes_base#$version"
+    done
+    would "upload ${prefix}changelog.md (text/markdown; charset=utf-8) from CHANGELOG.md"
+    return
+  fi
+  for product in "${products[@]}"; do
+    local paths=()
+    while read -r name; do
+      paths+=("$work/files/$name")
+    done < <(product_files "$product")
+    node "$index_tool" add "$work/index/$product.json" "$product" "$version" "$release_date" \
+      "$notes_base#$version" "$work/out/$product.json" "${paths[@]}"
+  done
+  for product in "${products[@]}"; do
+    while read -r name; do
+      r2_put_release_file "${prefix}releases/$version/$name" "$work/files/$name" "$(content_type "$name")"
+      r2_put_release_file "${prefix}releases/$version/$name.minisig" "$work/files/$name.minisig" text/plain
+    done < <(product_files "$product")
+  done
+  for product in "${products[@]}"; do
+    r2_put "${prefix}$product.json" "$work/out/$product.json" application/json
+  done
+  r2_put "${prefix}changelog.md" "$changelog" "text/markdown; charset=utf-8"
+}
+
+field() {
+  awk -v key="$1" 'index($0, key "=") == 1 { print substr($0, length(key) + 2); exit }' <<<"$2"
+}
+
+verify_endpoint() {
+  local product=$1 name=$2 target=aarch64-apple-darwin format url body attempt file
+  case "$name" in
+    *.tar.gz)
+      format=tar.gz
+      target=${name#espx-"$version"-}
+      target=${target%.tar.gz}
+      ;;
+    *.zip) format=zip ;;
+    *.dmg) format=dmg ;;
+  esac
+  url="$base_url/v1/latest.txt?product=$product&target=$target&format=$format"
+  for attempt in $(seq 1 18); do
+    body=$(curl -fsS "$url" 2>/dev/null || true)
+    [[ $(field version "$body") == "$version" ]] && break
+    [[ $attempt == 18 ]] && die "$url does not name $version after three minutes"
+    sleep 10
+  done
+  [[ $(field file "$body") == "$name" ]] || die "$url names $(field file "$body"), not $name"
+  [[ $(field sha256 "$body") == "$(sha256 "$work/files/$name")" ]] || die "$url has another sha256 for $name"
+  file=$work/verify/$name
+  curl -fsSL "$(field url "$body")" -o "$file" || die "could not download $(field url "$body")"
+  curl -fsSL "$(field signature_url "$body")" -o "$file.minisig" ||
+    die "could not download $(field signature_url "$body")"
+  [[ $(sha256 "$file") == "$(sha256 "$work/files/$name")" ]] || die "the downloaded $name differs from the one uploaded"
+  verify_signature "$file" "$file.minisig" "$name"
+  say "$product $target $format: $version, sha256 and signature verified"
+}
+
+verify_release() {
+  local product name
+  for product in "${products[@]}"; do
+    while read -r name; do
+      if $dry_run; then
+        would "check $base_url/v1/latest.txt?product=$product names $version and $name, download it and verify its signature"
+      else
+        verify_endpoint "$product" "$name"
+      fi
+    done < <(product_files "$product")
+  done
+  if $dry_run; then
+    return
+  fi
+  local changelog
+  changelog=$(curl -fsS "$base_url/v1/changelog.md" 2>/dev/null || true)
+  if grep -q "^## ${version//./\\.} (" <<<"$changelog"; then
+    say "$base_url/v1/changelog.md has $version"
+  else
+    warn "$base_url/v1/changelog.md does not show $version yet; it is cached for up to five minutes"
+  fi
+}
+
+clean_staging() {
+  check_tools
+  local keys=$work/keys product
+  : >"$keys"
+  for product in cli desktop; do
+    if r2_get "staging/$product.json" "$work/index/$product.json"; then
+      node "$index_tool" keys "$work/index/$product.json" "$product" staging/ >>"$keys"
+    fi
+  done
+  [[ -f $staging_ledger ]] && cat "$staging_ledger" >>"$keys"
+  r2_delete staging/cli.json
+  r2_delete staging/desktop.json
+  r2_delete staging/changelog.md
+  local key
+  while read -r key; do
+    [[ -n $key ]] && r2_delete "$key"
+  done < <(sort -u "$keys" | grep -v -x -e staging/cli.json -e staging/desktop.json -e staging/changelog.md || true)
+  if ! $dry_run; then
+    : >"$staging_ledger"
+    say "the staging/ prefix is empty"
+  fi
+}
+
+main() {
+  parse_arguments "$@"
+  configure
+  if $clean; then
+    clean_staging
+    return
+  fi
+  choose_release_date
+  check_tools
+  check_git
+  check_changelog
+  check_versions
+  check_gate
+  if $staging; then
+    build_staging_cli
+  else
+    prepare_release
+    local targets=(aarch64-apple-darwin)
+    if ships cli; then
+      targets=("${cli_targets[@]}")
+    fi
+    download_ci_builds "${targets[@]}"
+    if ! $dry_run; then
+      extract_darwin_cli
+    fi
+  fi
+  if ships desktop; then
+    bundle_desktop
+  fi
+  sign_files
+  publish
+  verify_release
+  if $dry_run; then
+    say "dry run: nothing was changed"
+  else
+    say "published espx $version ($(heading_products))${prefix:+ under $prefix}"
+  fi
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
+fi
