@@ -238,7 +238,7 @@ impl Creation {
             }
             Err(Error::Interrupted) => Phase::Idle,
             Err(error) => Phase::Failed {
-                message: error.to_string(),
+                message: crate::wording::error(&error),
             },
         };
         cx.notify();

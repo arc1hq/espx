@@ -322,7 +322,7 @@ fn work(store: &Store, detailed: bool, cx: &App) -> Option<(Page, Vec<AnyElement
                 parts.icon(IconName::Loader, Color::ChromeMuted),
                 format!("building · {crates} crates"),
             ),
-            Phase::Flashing { .. } => (
+            Phase::Flashing => (
                 parts.icon(IconName::Loader, Color::ChromeMuted),
                 "flashing".to_string(),
             ),
@@ -337,9 +337,11 @@ fn work(store: &Store, detailed: bool, cx: &App) -> Option<(Page, Vec<AnyElement
                 parts.icon(IconName::Loader, Color::ChromeMuted),
                 "cleaning".to_string(),
             ),
-            Phase::Idle | Phase::Done { .. } | Phase::Stopped | Phase::Failed { .. } => {
-                return None
-            }
+            Phase::Idle
+            | Phase::Done { .. }
+            | Phase::Stopped
+            | Phase::BoardBack
+            | Phase::Failed { .. } => return None,
         };
         Some((
             Page::Project(opened.id),
@@ -354,10 +356,12 @@ fn work(store: &Store, detailed: bool, cx: &App) -> Option<(Page, Vec<AnyElement
 fn board(store: &Store, parts: Parts) -> Vec<AnyElement> {
     match store.live.boards.first() {
         Some(first) => {
-            let parts = parts
-                .dot(Color::Success)
-                .text(first.label())
-                .detail(first.short_path().to_string());
+            let parts = parts.dot(Color::Success).text(first.label());
+            let parts = if first.path_in_label() {
+                parts
+            } else {
+                parts.detail(first.short_path().to_string())
+            };
             match store.live.boards.len() {
                 0 | 1 => parts,
                 count => parts.detail(format!("+{} more", count - 1)),
@@ -384,8 +388,12 @@ fn agent(store: &Store, parts: Parts, cx: &App) -> Vec<AnyElement> {
         several => parts.text(plural(several.len(), "agent", "agents")),
     };
     match store.live.activity.last() {
-        Some(entry) => parts.detail(format!("{} {}", entry.tool, live::ago(entry.ts, store.now))),
-        None if connected.is_empty() => parts,
+        _ if connected.is_empty() => parts,
+        Some(entry) => parts.detail(format!(
+            "last call {} {}",
+            entry.tool,
+            live::ago(entry.ts, store.now)
+        )),
         None => parts.detail("connected"),
     }
     .finish()

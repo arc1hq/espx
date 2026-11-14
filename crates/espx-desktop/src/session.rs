@@ -1,5 +1,6 @@
-use crate::console::{failure, kilobytes, Console, Entry, Note};
+use crate::console::{kilobytes, Console, Entry, Note};
 use crate::stream;
+use crate::wording;
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Diagnostic, Project};
 use espx_core::config::{self, ProjectConfig};
@@ -7,7 +8,7 @@ use espx_core::espflash::{self, FlashOutput};
 use espx_core::event::{now_ms, Event, Frame};
 use espx_core::exec::Sink;
 use espx_core::hub::{FlashOptions, Hub, MonitorOptions, Sequenced};
-use espx_core::recover::{self, NeedsHuman};
+use espx_core::recover::{self, HumanAction, NeedsHuman};
 use espx_core::size::Size;
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
@@ -63,11 +64,8 @@ pub enum Phase {
         crates: usize,
         current: String,
     },
-    Flashing {
-        board: String,
-    },
+    Flashing,
     Running {
-        board: String,
         since: u64,
     },
     Cleaning,
@@ -75,6 +73,7 @@ pub enum Phase {
         summary: String,
     },
     Stopped,
+    BoardBack,
     Failed {
         message: String,
         needs: Option<NeedsHuman>,
@@ -84,11 +83,14 @@ pub enum Phase {
 impl Phase {
     pub fn busy(&self) -> bool {
         match self {
-            Phase::Building { .. }
-            | Phase::Flashing { .. }
-            | Phase::Running { .. }
-            | Phase::Cleaning => true,
-            Phase::Idle | Phase::Done { .. } | Phase::Stopped | Phase::Failed { .. } => false,
+            Phase::Building { .. } | Phase::Flashing | Phase::Running { .. } | Phase::Cleaning => {
+                true
+            }
+            Phase::Idle
+            | Phase::Done { .. }
+            | Phase::Stopped
+            | Phase::BoardBack
+            | Phase::Failed { .. } => false,
         }
     }
 }
@@ -201,11 +203,24 @@ impl RunSession {
             Phase::Failed { needs, .. } => needs.as_ref(),
             Phase::Idle
             | Phase::Building { .. }
-            | Phase::Flashing { .. }
+            | Phase::Flashing
             | Phase::Running { .. }
             | Phase::Cleaning
             | Phase::Done { .. }
-            | Phase::Stopped => None,
+            | Phase::Stopped
+            | Phase::BoardBack => None,
+        }
+    }
+
+    pub fn board_back(&mut self, cx: &mut Context<RunSession>) {
+        if let Phase::Failed {
+            needs: Some(needs), ..
+        } = &self.phase
+        {
+            if needs.action == HumanAction::Replug {
+                self.phase = Phase::BoardBack;
+                cx.notify();
+            }
         }
     }
 
@@ -294,22 +309,18 @@ fn work(
                     .then(|| recover::diagnose(&error, &[], false))
                     .flatten()
             });
-            let hint = needs.as_ref().map(|needs| needs.message.clone());
-            note(updates, Note::Failure, failure(&error), hint);
-            send(
-                updates,
-                Update::Phase(Phase::Failed {
-                    message: failure(&error),
-                    needs,
-                }),
-            );
+            let message = wording::error(&error);
+            let hint = needs
+                .as_ref()
+                .map(|needs| wording::need(needs.action).to_string());
+            note(updates, Note::Failure, message.clone(), hint);
+            send(updates, Update::Phase(Phase::Failed { message, needs }));
         }
     }
 }
 
 struct Target {
     board: BoardId,
-    label: String,
     baud: Option<u32>,
 }
 
@@ -318,7 +329,6 @@ fn target(project: &Project, updates: &Sender<Update>) -> Result<Target, Error> 
     let target = config::resolve_board(Some(&project.dir), None)?;
     send(updates, Update::Board(target.id.clone()));
     Ok(Target {
-        label: target.name.clone().unwrap_or_else(|| target.port.clone()),
         board: BoardId(target.id),
         baud: ProjectConfig::load(&project.dir)?.baud(),
     })
@@ -367,16 +377,11 @@ fn flash(
     flashed.result.map(|()| flashed.lines)
 }
 
-fn flashing(target: &Target, cancel: &AtomicBool, updates: &Sender<Update>) -> Result<(), Error> {
+fn flashing(cancel: &AtomicBool, updates: &Sender<Update>) -> Result<(), Error> {
     if cancel.load(Ordering::SeqCst) {
         return Err(Error::Interrupted);
     }
-    send(
-        updates,
-        Update::Phase(Phase::Flashing {
-            board: target.label.clone(),
-        }),
-    );
+    send(updates, Update::Phase(Phase::Flashing));
     Ok(())
 }
 
@@ -390,7 +395,7 @@ fn run(
 ) -> Result<(), Error> {
     let target = target(project, updates)?;
     build(project, cancel, updates)?;
-    flashing(&target, cancel, updates)?;
+    flashing(cancel, updates)?;
     let attachment = hub.share(
         &target.board,
         MonitorOptions {
@@ -402,13 +407,7 @@ fn run(
     let session = attachment.session();
     let mut cursor = hub.end(session)?;
     flash(project, hub, &target, cancel, updates, needs)?;
-    send(
-        updates,
-        Update::Phase(Phase::Running {
-            board: target.label,
-            since: now_ms(),
-        }),
-    );
+    send(updates, Update::Phase(Phase::Running { since: now_ms() }));
     stream::follow(hub, session, &mut cursor, cancel, |item| {
         forward(item, updates);
     })
@@ -423,7 +422,7 @@ fn flash_only(
 ) -> Result<String, Error> {
     let target = target(project, updates)?;
     build(project, cancel, updates)?;
-    flashing(&target, cancel, updates)?;
+    flashing(cancel, updates)?;
     let started = Instant::now();
     let lines = flash(project, hub, &target, cancel, updates, needs)?;
     let bytes = lines.iter().find_map(|line| espflash::flash_size(line));
@@ -432,8 +431,9 @@ fn flash_only(
         Some(bytes) => format!("{} in {seconds:.1} s", kilobytes(bytes)),
         None => format!("in {seconds:.1} s"),
     };
+    let summary = format!("Flashed {detail}");
     note(updates, Note::Flash, "Flashed", Some(detail));
-    Ok(format!("Flashed to {}", target.label))
+    Ok(summary)
 }
 
 fn clean(

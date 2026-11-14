@@ -121,7 +121,11 @@ impl BoardMonitor {
         let task = cx.spawn(async move |this, cx| {
             let entry = match written.await {
                 Ok(()) => Entry::note(Note::Sent, text, None),
-                Err(error) => Entry::note(Note::Failure, format!("Not sent: {error}"), Some(text)),
+                Err(error) => Entry::note(
+                    Note::Failure,
+                    format!("Not sent: {}", crate::wording::error(&error)),
+                    Some(text),
+                ),
             };
             this.update(cx, |monitor, cx| {
                 monitor.sending.remove(&id);
@@ -190,7 +194,7 @@ fn watch(
             updates
                 .send(Update::Ended {
                     resume: None,
-                    error: Some(error.to_string()),
+                    error: Some(crate::wording::error(&error)),
                 })
                 .ok();
             return;
@@ -216,11 +220,11 @@ fn watch(
             });
             let error = match followed {
                 Ok(()) | Err(Error::Interrupted) => None,
-                Err(error) => Some(error.to_string()),
+                Err(error) => Some(crate::wording::error(&error)),
             };
             (Some((session, cursor)), error)
         }
-        Err(error) => (None, Some(error.to_string())),
+        Err(error) => (None, Some(crate::wording::error(&error))),
     };
     drop(attachment);
     updates.send(Update::Ended { resume, error }).ok();

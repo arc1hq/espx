@@ -43,15 +43,27 @@ fn check_item(index: usize, check: &Check) -> ListItem {
                 ),
         ),
         Status::Outdated { installed, latest } => item
-            .description(format!("{latest} is available. Run `{}`.", check.fix))
+            .description(format!("{latest} is available."))
             .end_slot(value(installed.clone(), Color::Warning)),
         Status::Missing if check.optional => {
             item.end_slot(value("not installed", Color::Placeholder))
         }
         Status::Missing => item
-            .description(format!("Run `{}`.", check.fix))
+            .description(remedy(check))
             .end_slot(value("missing", Color::Error)),
     }
+}
+
+fn remedy(check: &Check) -> String {
+    if check.fix.starts_with("espx") {
+        return "Install missing tools adds it.".to_string();
+    }
+    let mut chars = check.fix.chars();
+    let fix: String = chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    format!("{}.", fix.replace("https://", ""))
 }
 
 impl RenderOnce for ToolchainPage {
@@ -124,7 +136,7 @@ impl RenderOnce for ToolchainPage {
         .child(
             Section::new("On demand")
                 .description(
-                    "Only for ESP32, ESP32-S2 and ESP32-S3, like `espx setup --chip esp32,esp32s2,esp32s3`: espup installs Espressif's Rust fork, a large download.",
+                    "Only for ESP32, ESP32-S2 and ESP32-S3: espup installs Espressif's Rust fork, a large download.",
                 )
                 .when(
                     toolchain.xtensa_missing()

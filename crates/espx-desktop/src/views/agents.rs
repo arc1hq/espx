@@ -743,7 +743,7 @@ impl RenderOnce for AgentsPage {
             ))
             .child(clients)
             .child(Section::new("Project permissions").description(
-                "What agents may do to boards, kept in `[agent]` of each open project's espx.toml. Changes are written there at once; other lines and comments stay as they were.",
+                "What agents may do to boards, kept in the [agent] section of each open project's espx.toml. Changes are written there at once; other lines and comments stay as they were.",
             ))
             .child(policies)
             .child(

@@ -16,6 +16,7 @@ use crate::history::History;
 use crate::live::{Allow, Asker, Need, ProjectId};
 use crate::session::{Mode, RunSession};
 use crate::store::{Store, StoreEvent};
+use crate::wording;
 use command_palette::CommandPalette;
 use espx_core::clients::Client;
 use espx_core::config::{self, Action as AgentAction};
@@ -792,25 +793,28 @@ impl Workspace {
                     needs
                         .iter()
                         .enumerate()
-                        .map(|(index, need)| self.need_banner(index, need, store)),
+                        .map(|(index, need)| self.need_banner(index, need, store, cx)),
                 )
                 .into_any_element(),
         )
     }
 
-    fn need_banner(&self, index: usize, need: &Need, store: &Store) -> Banner {
+    fn need_banner(&self, index: usize, need: &Need, store: &Store, cx: &App) -> Banner {
+        let mode = match &need.asker {
+            Asker::Run(id) => store
+                .session(*id)
+                .map_or(Mode::Run, |session| session.read(cx).mode),
+            Asker::Agent(_) => Mode::Run,
+        };
         let then = match &need.asker {
-            Asker::Run(_) => "Then run it again.".to_string(),
+            Asker::Run(_) => format!("Then {} again.", mode.verb().to_lowercase()),
             Asker::Agent(client) => format!("Then ask {client} to flash again."),
         };
-        let message = match need.action {
-            HumanAction::DownloadMode => format!(
-                "espx could not get the bootloader to answer, also at 115200 baud. Hold the BOOT button, tap RESET, then let go of BOOT. {then}"
-            ),
-            HumanAction::Replug => format!(
-                "The board is not on the USB bus. Plug it in, or unplug it and plug it back in, with a data cable; this clears once it is back. {then}"
-            ),
+        let clears = match need.action {
+            HumanAction::DownloadMode => "",
+            HumanAction::Replug => " This clears once it is back.",
         };
+        let message = format!("{}{clears} {then}", wording::need(need.action));
         let dismiss = {
             let need = need.clone();
             on_store(&self.store, move |store, cx| store.dismiss_need(&need, cx))
@@ -824,9 +828,11 @@ impl Workspace {
                 },
                 |actions, id| {
                     actions.child(
-                        Button::new(("need-run", index), "Run again")
+                        Button::new(("need-run", index), format!("{} again", mode.verb()))
                             .size(ButtonSize::Compact)
-                            .on_click(on_store(&self.store, move |store, cx| store.run(id, cx))),
+                            .on_click(on_store(&self.store, move |store, cx| {
+                                store.start(id, mode, cx);
+                            })),
                     )
                 },
             )
@@ -1212,9 +1218,9 @@ pub fn session_glyph(session: Option<&Entity<RunSession>>, cx: &App) -> Option<A
     let phase = &session?.read(cx).phase;
     let color = match phase {
         Phase::Running { .. } => Color::Success,
-        Phase::Building { .. } | Phase::Flashing { .. } | Phase::Cleaning => Color::Accent,
+        Phase::Building { .. } | Phase::Flashing | Phase::Cleaning => Color::Accent,
         Phase::Failed { .. } => Color::Error,
-        Phase::Idle | Phase::Done { .. } | Phase::Stopped => return None,
+        Phase::Idle | Phase::Done { .. } | Phase::Stopped | Phase::BoardBack => return None,
     };
     Some(espx_desktop::ui::Indicator::dot(color).into_any_element())
 }

@@ -175,15 +175,17 @@ impl NewProjectDialog {
         if !name.is_empty() {
             name_error = scaffold::check_name(&name)
                 .err()
-                .map(|error| error.to_string());
+                .map(|error| crate::wording::error(&error));
         }
         match self.location_path(cx) {
             Err(message) => location_error = Some(message),
             Ok(dir) if !name.is_empty() && name_error.is_none() => {
                 match scaffold::check_location(&dir, &name) {
                     Ok(()) => {}
-                    Err(error @ Error::ProjectExists(_)) => name_error = Some(error.to_string()),
-                    Err(error) => location_error = Some(error.to_string()),
+                    Err(error @ Error::ProjectExists(_)) => {
+                        name_error = Some(crate::wording::error(&error));
+                    }
+                    Err(error) => location_error = Some(crate::wording::error(&error)),
                 }
             }
             Ok(_) => {}
@@ -384,7 +386,7 @@ impl NewProjectDialog {
             Callout::new(
                 Severity::Info,
                 format!(
-                    "The {} is an Xtensa chip. It builds with Espressif's Rust fork, the `esp` toolchain, which is installed.",
+                    "The {} is an Xtensa chip. It builds with Espressif's Rust fork, which is installed.",
                     self.chip.name
                 ),
             )
@@ -392,8 +394,8 @@ impl NewProjectDialog {
             Callout::new(
                 Severity::Warning,
                 format!(
-                    "The {} is an Xtensa chip and needs Espressif's Rust fork, the `esp` toolchain. Install it first: Install Xtensa toolchain on the Toolchain page, or `espx setup --chip {}`.",
-                    self.chip.name, self.chip.id
+                    "The {} is an Xtensa chip and needs Espressif's Rust fork. Install it first with Install Xtensa toolchain on the Toolchain page.",
+                    self.chip.name
                 ),
             )
         })
@@ -532,7 +534,7 @@ impl Render for NewProjectDialog {
             .child(
                 FormField::new("Bind to")
                     .optional()
-                    .description("Writes [board] id to espx.toml, like espx new --board-id: Run and Flash pick this board, and the project's agents may flash it.")
+                    .description("Writes the board to espx.toml: Run and Flash pick this board, and the project's agents may flash it.")
                     .child(self.bind_select(&view, busy, cx)),
             )
             .children(self.xtensa_note(cx))

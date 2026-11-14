@@ -283,7 +283,8 @@ crates/espx-desktop/
                    another error), the last failure per client; ConnectionsEvent (Started
                    and Finished with an Outcome: title, detail, failed), which become toasts
     live.rs        what the window shows, read from the core: Live (attached boards with names
-                   and catalog model, the agent log's tail and its calls grouped by client,
+                   and catalog model or a bound project's model or chip, the labels of boards seen
+                   before and now unplugged, the agent log's tail and its calls grouped by client,
                    ClientActivity and Activity rows formatted on the poll's thread, Allow for a
                    denied call, each watched folder's Reading, read errors), Readers (the
                    poll's Tail and Policies: espx.toml read again only when its modification
@@ -297,6 +298,9 @@ crates/espx-desktop/
                    (Run only), flashes (recover::flash_with_retry) and reads its events, or
                    stops after the build or the flash, or runs cargo clean; stream::pump
                    drains the worker's channel into the entity
+    wording.rs     the app's own words for what the core reports: error (an Error, by variant
+                   and code), said (an ErrorReport, by code), need (a HumanAction), holder_name
+                   (a lease holder as a person reads it); the core's messages stay the CLI's
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
                    output.max_lines, each with a sequence number (first, end, get), with a
                    revision and a start time; Entry::of turns a hub event into an entry;
@@ -1466,6 +1470,14 @@ and toasts the result. When the project's policy (the open project's, else
 the poll's reading of that folder) already allows the call, the row says
 "allowed now" instead.
 
+**Board labels.** A board is named everywhere through `live::Board::label`
+or `Store::board_label`: its name in boards.toml, else the catalog model
+(from the USB ids or a bound open project's recorded board), else the chip of
+a bound open project, else "Board on <port>". The poll's `Readers` remembers
+each board's label, so `Live.labels` still names a board that is unplugged
+(a replug banner, a toast, an agent's call), and a port beside a label is
+shown only when the label does not already hold it.
+
 **Needs you.** A flash that only a person can rescue (`recover::NeedsHuman`:
 `download_mode` or `replug`) shows as a warning banner under the crumb bar,
 on every page, until it is resolved, and raises a toast when it first
@@ -1528,8 +1540,13 @@ palette command are disabled or absent, while the project's session is busy,
 so it never deletes artifacts a build or a flash is using. Starting any mode
 while the session is busy cancels the old worker first, like Run again.
 `Phase::Stopped` and the failed strip's Try again follow the session's mode.
-A failure carries `recover::diagnose`'s `NeedsHuman` (see Needs you), whose
-message is the status strip's hint; a bootloader that does not answer is
+A failure carries `recover::diagnose`'s `NeedsHuman` (see Needs you); the
+strip then shows only the error, without Try again, because the needs-you
+banner holds the one call to action, and a replug need resolved by the board
+coming back turns the strip into `Phase::BoardBack` with "<board> is back"
+and the mode's again button. Every core error the app shows goes through
+`wording::error`, keyed on the variant or code, and a need through
+`wording::need`, never the core's CLI and agent wording; a bootloader that does not answer is
 tried once more at `recover::RETRY_BAUD` first, with a note in the output. The store holds
 one `Arc<Hub>` for every session and for board reset (`hub.reset`) and
 erase (`hub.borrow` around `espflash::erase_flash`, after stopping the
@@ -1590,7 +1607,9 @@ into `live.boards` at once, so the sidebar, status bar and palette show it
 before the next poll; `BadBoardName` and `NameTaken` come back as their
 message under the field, which says what to do. Escape is `CancelRename`
 in the `BoardRename` key context, deeper than the workspace's `Dismiss`.
-The Overview tab adds the lease holder (`hub.holder`) and the last boot
+The Overview tab adds what is using the board (`Store::users`: a project
+running on it or flashing it, the board monitor, a board task, and another
+holder of the lease through `wording::holder_name`) and the last boot
 (`hub.last_boot`), which `Live::read` takes from the store's hub on every
 poll, and the open projects bound to the board (click to open one).
 When the catalog knows the model, from the USB ids (`Board::catalog`) or

@@ -1,0 +1,329 @@
+use crate::console::kilobytes;
+use espx_core::error::{ErrorCode, ErrorReport};
+use espx_core::recover::HumanAction;
+use espx_core::Error;
+
+pub const DOWNLOAD_MODE: &str =
+    "The bootloader did not answer, also at the slower 115200 baud. Hold the BOOT button, tap RESET, then let go of BOOT.";
+pub const REPLUG: &str =
+    "The board is not on the USB bus. Plug it in, or unplug it and plug it back in, with a data cable.";
+
+pub fn need(action: HumanAction) -> &'static str {
+    match action {
+        HumanAction::DownloadMode => DOWNLOAD_MODE,
+        HumanAction::Replug => REPLUG,
+    }
+}
+
+pub const UPLOAD_CORRUPTED: &str = "The board answered, but what was sent to it arrived corrupted, so it could not be flashed. Its USB serial chip is probably on the Mac's built-in driver. Install the chip maker's driver and allow it in System Settings, under Privacy & Security, or plug the cable into the board's other USB port, labelled USB.";
+
+pub fn error(error: &Error) -> String {
+    match error {
+        Error::NotProject(dir) => format!(
+            "{dir} has no Cargo.toml, so it is not a Rust project. Open the project's own folder, or start one with New project."
+        ),
+        Error::XtensaToolchainMissing { chip } => format!(
+            "The {chip} needs Espressif's Rust fork for Xtensa chips, which is not installed. Install it with Install Xtensa toolchain on the Toolchain page."
+        ),
+        Error::BoardChipMismatch { board, chip } => {
+            format!("The {board} does not use the {chip}. Choose the board's own chip.")
+        }
+        Error::BadProjectName { name, reason } => format!(
+            "{name} cannot be a project name: {}. Pick another name.",
+            reason.replace('`', "")
+        ),
+        Error::ToolMissing(tool) => {
+            format!("{tool} is not installed. Install the toolchain on the Toolchain page.")
+        }
+        Error::BoardUnreachable { port, detail } => format!(
+            "Could not talk to the board{}: {detail}. Check the cable, and make sure no other app has the port open.",
+            port.as_ref()
+                .map(|port| format!(" on {port}"))
+                .unwrap_or_default()
+        ),
+        Error::InstallFailed { path, source } => format!("Could not replace {path}: {source}."),
+        Error::Timeout { after, .. } => format!("Timed out after {after}."),
+        Error::BuildFailed { errors, .. } => build_failed(*errors),
+        Error::ImageTooLarge { flash, partition } => format!(
+            "The firmware is {} and the app partition holds only {}. Make the firmware smaller, with opt-level = \"z\" or fewer features, or give it a bigger partition in espflash.toml.",
+            kilobytes(*flash),
+            kilobytes(*partition)
+        ),
+        Error::BoardLeased { holder, .. } => format!(
+            "The board is in use by {}. Try again once it is done.",
+            holder_name(holder).unwrap_or_else(|| "this app".to_string())
+        ),
+        Error::BoardGone { after, .. } => format!(
+            "The board did not come back within {after}. Press its reset button or plug it in again; the app keeps looking for it."
+        ),
+        Error::PortRequired { ports } if !ports.is_empty() => format!(
+            "Several boards are plugged in ({}) and this project is not bound to one. Unplug the others, or put the board's id under [board] in the project's espx.toml.",
+            ports.join(", ")
+        ),
+        Error::BadBoardName(name) => format!(
+            "{name} cannot be a board name. Use letters, digits, -, _ and ., starting with a letter or digit."
+        ),
+        Error::NameTaken { name, .. } => format!(
+            "Another board is already called {name}. Pick another name, or rename that board first."
+        ),
+        Error::PolicyDenied { action, .. } => policy_denied(action),
+        Error::PolicyNotEditable { path } => format!(
+            "{path} sets the agent permissions as an inline table or with dotted keys, which the app cannot change in place. Move them into an [agent] section, or edit the file by hand."
+        ),
+        Error::ClientNotFound { program, .. } => {
+            format!("{program} was not found on this Mac. Install it, then check again.")
+        }
+        Error::ClientCommandFailed { detail, .. } => format!("The command failed: {detail}."),
+        Error::UploadCorrupted { .. } => UPLOAD_CORRUPTED.to_string(),
+        Error::Remote(report) => said(report),
+        _ => worded(error.code(), &error.to_string()),
+    }
+}
+
+pub fn said(report: &ErrorReport) -> String {
+    worded(report.code, &report.message)
+}
+
+pub fn result<T>(result: Result<T, Error>) -> Result<T, String> {
+    result.map_err(|failure| error(&failure))
+}
+
+fn build_failed(errors: usize) -> String {
+    match errors {
+        0 => "The build failed. The output says why.".to_string(),
+        1 => "The build failed with 1 error. The Problems tab shows it.".to_string(),
+        count => format!("The build failed with {count} errors. The Problems tab lists them."),
+    }
+}
+
+fn policy_denied(action: &str) -> String {
+    format!(
+        "The project's espx.toml does not let agents {action} this board. Allow it on the AI agents page."
+    )
+}
+
+fn worded(code: ErrorCode, message: &str) -> String {
+    let fixed = match code {
+        ErrorCode::NotProject => "The folder has no Cargo.toml, so it is not a Rust project.",
+        ErrorCode::RustNotFound => {
+            "rustup and cargo are not installed. Install them from rustup.rs, then check the toolchain again."
+        }
+        ErrorCode::XtensaToolchainMissing => {
+            "This chip needs Espressif's Rust fork for Xtensa chips. Install it with Install Xtensa toolchain on the Toolchain page."
+        }
+        ErrorCode::UnknownChip => "espx does not know this chip.",
+        ErrorCode::UnknownBoard => "espx does not know this board.",
+        ErrorCode::BoardChipMismatch => "The board does not use this chip. Choose the board's own chip.",
+        ErrorCode::BadProjectName => "That cannot be a project name. Pick another name.",
+        ErrorCode::ToolMissing => {
+            "A tool espx needs is not installed. Install the toolchain on the Toolchain page."
+        }
+        ErrorCode::BoardUnreachable => {
+            "Could not talk to the board. Check the cable, and make sure no other app has the port open."
+        }
+        ErrorCode::UnsupportedPlatform => "No espx release is published for this computer.",
+        ErrorCode::InstallFailed => "Could not replace an installed file.",
+        ErrorCode::ShellUnsupported
+        | ErrorCode::NotATty
+        | ErrorCode::NothingSelected
+        | ErrorCode::BadPattern
+        | ErrorCode::BadDuration
+        | ErrorCode::MonitorExtraArgs => "The request was not valid.",
+        ErrorCode::Timeout => "Timed out.",
+        ErrorCode::MonitorClosed => "The monitor stopped before the line it waited for.",
+        ErrorCode::Rejected => "The board printed a line that was not expected.",
+        ErrorCode::BuildFailed => "The build failed. The output says why.",
+        ErrorCode::ImageTooLarge => "The firmware is larger than the app partition.",
+        ErrorCode::BoardLeased => "The board is in use. Try again once it is done.",
+        ErrorCode::BoardGone => {
+            "The board did not come back. Press its reset button or plug it in again."
+        }
+        ErrorCode::NotAttached => "The board's monitor is not open. Start the monitor first.",
+        ErrorCode::SessionClosed => "The monitor session ended. Start the monitor again.",
+        ErrorCode::PortRequired => "No board is plugged in. Connect one with a USB cable.",
+        ErrorCode::BoardNotAttached => {
+            "The board is not plugged in. Plug it in with a data cable."
+        }
+        ErrorCode::BadBoardName => {
+            "That cannot be a board name. Use letters, digits, -, _ and ., starting with a letter or digit."
+        }
+        ErrorCode::NameTaken => "Another board already has that name. Pick another name.",
+        ErrorCode::PolicyDenied => {
+            "The project's espx.toml does not let agents do that to this board. Allow it on the AI agents page."
+        }
+        ErrorCode::PolicyNotEditable => {
+            "The project's espx.toml sets the agent permissions in a way the app cannot change in place. Edit the file by hand."
+        }
+        ErrorCode::ClientNotFound => "The agent's app was not found on this Mac. Install it, then check again.",
+        ErrorCode::ClientCommandFailed => "The agent's command failed.",
+        ErrorCode::EspxNotFound => {
+            "The espx command-line tool is not installed, and agents start espx through it."
+        }
+        ErrorCode::HubUnreachable => "Lost the connection to the boards. Try again.",
+        ErrorCode::HubServed => "Another espx app or terminal already has the boards open.",
+        ErrorCode::Interrupted => "Stopped.",
+        ErrorCode::UploadCorrupted => UPLOAD_CORRUPTED,
+        ErrorCode::ProjectExists
+        | ErrorCode::NotADirectory
+        | ErrorCode::Dependencies
+        | ErrorCode::EnvCapture
+        | ErrorCode::Spawn
+        | ErrorCode::CommandFailed
+        | ErrorCode::WriteFailed
+        | ErrorCode::Fetch
+        | ErrorCode::Manifest
+        | ErrorCode::ToolUnavailable
+        | ErrorCode::ArchiveMissing
+        | ErrorCode::ChecksumMismatch
+        | ErrorCode::Recording
+        | ErrorCode::Config
+        | ErrorCode::ClientConfig
+        | ErrorCode::Io => return sentence(message),
+    };
+    fixed.to_string()
+}
+
+fn sentence(message: &str) -> String {
+    let word = message.split_whitespace().next().unwrap_or_default();
+    if !word.chars().all(|c| c.is_ascii_lowercase()) {
+        return message.to_string();
+    }
+    let mut chars = message.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+pub fn holder_name(holder: &str) -> Option<String> {
+    if holder == crate::session::HOLDER {
+        return None;
+    }
+    let named = match holder
+        .strip_prefix("espx mcp (")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        Some(client) => format!("the agent {client}"),
+        None if holder.starts_with("espx") => "espx in a terminal".to_string(),
+        None => holder.to_string(),
+    };
+    Some(named)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{error, holder_name, said};
+    use espx_core::error::{ErrorCode, ErrorReport};
+    use espx_core::recover::{self, HumanAction, NeedsHuman};
+    use espx_core::Error;
+
+    fn plain(text: &str) {
+        assert!(!text.contains('`'), "{text}");
+        assert!(!text.contains("espx devices"), "{text}");
+        assert!(!text.contains("--"), "{text}");
+        assert!(!text.to_lowercase().contains("ask a person"), "{text}");
+    }
+
+    #[test]
+    fn errors_the_app_shows_name_no_command() {
+        let errors = [
+            Error::BoardUnreachable {
+                port: Some("/dev/cu.usbmodem2101".into()),
+                detail: "Device or resource busy".into(),
+            },
+            Error::BoardNotAttached("58:8C:81:53:AD:2C".into()),
+            Error::PortRequired { ports: Vec::new() },
+            Error::PortRequired {
+                ports: vec!["/dev/a".into(), "/dev/b".into()],
+            },
+            Error::ToolMissing("cargo-espflash"),
+            Error::XtensaToolchainMissing {
+                chip: "esp32s3".into(),
+            },
+            Error::NotProject("/tmp/x".into()),
+            Error::RustNotFound,
+            Error::BuildFailed {
+                errors: 2,
+                code: 101,
+            },
+            Error::ImageTooLarge {
+                flash: 2_000_000,
+                partition: 1_000_000,
+            },
+            Error::BoardLeased {
+                board: "x".into(),
+                holder: "espx mcp (claude-code)".into(),
+            },
+            Error::BadBoardName("a b".into()),
+            Error::NameTaken {
+                name: "lab".into(),
+                id: "x".into(),
+            },
+            Error::PolicyDenied {
+                action: "flash",
+                board: "x".into(),
+            },
+            Error::PolicyNotEditable {
+                path: "espx.toml".into(),
+            },
+            Error::BadProjectName {
+                name: "a b".into(),
+                reason: "use only ASCII letters, digits, `-` and `_`",
+            },
+            Error::EspxNotFound {
+                bin: "~/.espx/bin".into(),
+            },
+            Error::HubUnreachable {
+                path: "hub.sock".into(),
+                detail: "gone".into(),
+            },
+        ];
+        for failure in &errors {
+            plain(&error(failure));
+        }
+    }
+
+    #[test]
+    fn a_remote_error_is_worded_by_its_code() {
+        let report = ErrorReport {
+            code: ErrorCode::BoardNotAttached,
+            message: "board `x` is not connected. Plug it in, or pick another with --port from `espx devices`".into(),
+        };
+        let text = error(&Error::Remote(report.clone()));
+        plain(&text);
+        assert_eq!(text, said(&report));
+        let config = ErrorReport {
+            code: ErrorCode::Config,
+            message: "espx.toml: bad key. Fix the file".into(),
+        };
+        assert_eq!(said(&config), "espx.toml: bad key. Fix the file");
+        let fetch = ErrorReport {
+            code: ErrorCode::Fetch,
+            message: "could not fetch x".into(),
+        };
+        assert_eq!(said(&fetch), "Could not fetch x");
+    }
+
+    #[test]
+    fn needs_are_worded_for_the_person_at_the_window() {
+        for action in [HumanAction::DownloadMode, HumanAction::Replug] {
+            assert!(NeedsHuman::new(action).message.contains("Ask a person"));
+            plain(super::need(action));
+        }
+        let missing = recover::diagnose(&Error::BoardNotAttached("x".into()), &[], false);
+        assert_eq!(missing.map(|needs| needs.action), Some(HumanAction::Replug));
+    }
+
+    #[test]
+    fn holders_read_as_who_has_the_board() {
+        assert_eq!(holder_name(crate::session::HOLDER), None);
+        assert_eq!(
+            holder_name("espx mcp (claude-code)").as_deref(),
+            Some("the agent claude-code")
+        );
+        assert_eq!(
+            holder_name("espx flash").as_deref(),
+            Some("espx in a terminal")
+        );
+    }
+}

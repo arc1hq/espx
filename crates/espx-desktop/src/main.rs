@@ -10,6 +10,7 @@ mod state;
 mod store;
 mod stream;
 mod views;
+mod wording;
 
 use espx_desktop::{settings, theme, ui};
 use gpui::{

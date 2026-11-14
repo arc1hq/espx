@@ -1,8 +1,11 @@
 use crate::connections::Connections;
-use crate::live::{self, Asker, Live, Need, Opened, ProjectId, Readers, Reading, Setup, Toolchain};
+use crate::live::{
+    self, Asker, Bound, Live, Need, Opened, ProjectId, Readers, Reading, Setup, Toolchain,
+};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::session::{Mode, Phase, RunOptions, RunSession, HOLDER};
 use crate::state::{self, DesktopState};
+use crate::wording;
 use espx_core::board::BoardId;
 use espx_core::chips::{self, Arch};
 use espx_core::config::{self, Action, AgentConfig, AgentPolicy, Named, Names, ProjectConfig};
@@ -94,6 +97,14 @@ pub enum BoardTask {
 }
 
 impl BoardTask {
+    fn using(self) -> &'static str {
+        match self {
+            BoardTask::Reset => "this app, resetting it",
+            BoardTask::Erase => "this app, erasing it",
+            BoardTask::Info => "this app, reading board info",
+        }
+    }
+
     fn running(self, label: &str) -> String {
         match self {
             BoardTask::Reset => format!("Resetting {label}…"),
@@ -161,19 +172,19 @@ impl Store {
             async move |this, cx| {
                 let mut readers = Readers::new(ACTIVITY);
                 loop {
-                    let (all, projects) = this.read_with(cx, |store, cx| {
+                    let (all, projects, bound) = this.read_with(cx, |store, cx| {
                         let projects: Vec<PathBuf> = store
                             .projects
                             .iter()
                             .map(|opened| opened.project.dir.clone())
                             .collect();
-                        (cx.settings().boards.all_ports, projects)
+                        (cx.settings().boards.all_ports, projects, store.bound())
                     })?;
                     let hub = Arc::clone(&hub);
                     let (live, read) = cx
                         .background_executor()
                         .spawn(async move {
-                            let live = Live::read(all, &hub, &mut readers, &projects);
+                            let live = Live::read(all, &hub, &mut readers, &projects, &bound);
                             (live, readers)
                         })
                         .await;
@@ -345,7 +356,7 @@ impl Store {
             setup::run(chips.as_deref(), false, &mut |progress| {
                 steps.send(live::step(&progress)).ok();
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| wording::error(&error))
         });
         self.progress = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(PROGRESS).await;
@@ -472,7 +483,9 @@ impl Store {
             move || hub.reset(&board, Some(HOLDER)),
             |_, label, result| match result {
                 Ok(()) => Report::done(format!("{label} was reset")),
-                Err(error) => Report::failed(format!("Could not reset {label}"), error.to_string()),
+                Err(error) => {
+                    Report::failed(format!("Could not reset {label}"), wording::error(&error))
+                }
             },
         );
     }
@@ -496,12 +509,10 @@ impl Store {
                     Ok(_) => Report::done(format!("Read board info from {label}")),
                     Err(error) => Report::failed(
                         format!("Could not read board info from {label}"),
-                        crate::console::failure(error),
+                        wording::error(error),
                     ),
                 };
-                store
-                    .board_info
-                    .insert(key, result.map_err(|error| crate::console::failure(&error)));
+                store.board_info.insert(key, wording::result(result));
                 report
             },
         );
@@ -529,7 +540,9 @@ impl Store {
             },
             |_, label, result| match result {
                 Ok(()) => Report::done(format!("Flash erased on {label}")),
-                Err(error) => Report::failed(format!("Could not erase {label}"), error.to_string()),
+                Err(error) => {
+                    Report::failed(format!("Could not erase {label}"), wording::error(&error))
+                }
             },
         );
     }
@@ -618,10 +631,7 @@ impl Store {
         board: String,
         cx: &mut Context<Store>,
     ) {
-        let label = self
-            .live
-            .board(&board)
-            .map_or_else(|| board.clone(), live::Board::label);
+        let label = self.board_label(Some(&board));
         let project = dir.file_name().map_or_else(
             || dir.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
@@ -657,7 +667,7 @@ impl Store {
             let config = work()?;
             let policy = Names::load()
                 .map(|names| AgentPolicy::new(&config, &names))
-                .map_err(|error| error.to_string());
+                .map_err(|error| wording::error(&error));
             Ok::<_, Error>(Reading {
                 stamp: live::stamp(&stamped),
                 config: Ok(config),
@@ -695,11 +705,12 @@ impl Store {
                 }
             }
             Err(error) => {
-                let message = format!("espx.toml was not changed. {error}");
+                let worded = wording::error(&error);
+                let message = format!("espx.toml was not changed. {worded}");
                 if done.is_some() {
                     cx.emit(StoreEvent::PolicyChanged(Report::failed(
                         "espx.toml was not changed",
-                        error.to_string(),
+                        worded,
                     )));
                 }
                 self.policy_edits
@@ -722,10 +733,7 @@ impl Store {
         }
         self.board_tasks.insert(id.clone(), task);
         cx.notify();
-        let label = self
-            .live
-            .board(&id)
-            .map_or_else(|| id.clone(), live::Board::label);
+        let label = self.board_label(Some(&id));
         cx.emit(StoreEvent::BoardTaskStarted {
             board: id.clone(),
             title: task.running(&label),
@@ -869,7 +877,7 @@ impl Store {
                         .is_none_or(|known| known.eq_ignore_ascii_case(board))
             };
             if replug {
-                session.update(cx, RunSession::resolve_need);
+                session.update(cx, RunSession::board_back);
             }
         }
     }
@@ -896,12 +904,67 @@ impl Store {
 
     pub fn board_label(&self, board: Option<&str>) -> String {
         match board {
-            Some(id) => self
-                .live
-                .board(id)
-                .map_or_else(|| id.to_string(), live::Board::label),
+            Some(id) => self.live.label(id),
             None => "the board".to_string(),
         }
+    }
+
+    fn bound(&self) -> Vec<Bound> {
+        self.projects
+            .iter()
+            .filter_map(|opened| {
+                opened.bound().map(|board| Bound {
+                    board: board.to_string(),
+                    model: opened.catalog.map(|known| known.name),
+                    chip: opened.project.chip.map(|chip| chip.name),
+                })
+            })
+            .collect()
+    }
+
+    pub fn users(&self, board: &str, cx: &gpui::App) -> Vec<String> {
+        let mut users: Vec<String> = self
+            .sessions
+            .iter()
+            .filter_map(|(id, running)| {
+                let session = running.session.read(cx);
+                let on_board = session
+                    .board
+                    .as_deref()
+                    .is_some_and(|known| known.eq_ignore_ascii_case(board));
+                let doing = match session.phase {
+                    Phase::Flashing => "flashing it",
+                    Phase::Running { .. } => "running on it",
+                    Phase::Idle
+                    | Phase::Building { .. }
+                    | Phase::Cleaning
+                    | Phase::Done { .. }
+                    | Phase::Stopped
+                    | Phase::BoardBack
+                    | Phase::Failed { .. } => return None,
+                };
+                let name = &self.project(*id)?.project.name;
+                on_board.then(|| format!("{name}, {doing}"))
+            })
+            .collect();
+        if self
+            .monitor(board)
+            .is_some_and(|monitor| monitor.read(cx).state.active())
+        {
+            users.push("the board monitor".to_string());
+        }
+        if let Some(task) = self.board_tasks.get(board) {
+            users.push(task.using().to_string());
+        }
+        if let Some(holder) = self
+            .live
+            .board(board)
+            .and_then(|known| known.holder.as_deref())
+            .and_then(wording::holder_name)
+        {
+            users.push(holder);
+        }
+        users
     }
 
     pub fn need_title(&self, need: &Need) -> String {
@@ -1065,7 +1128,11 @@ impl Store {
                 cx.emit(StoreEvent::ProjectOpened(id));
             }
             Err(error) => {
-                self.notice = Some(format!("Could not open {}: {error}", dir.display()));
+                self.notice = Some(format!(
+                    "Could not open {}: {}",
+                    dir.display(),
+                    wording::error(&error)
+                ));
             }
         }
         cx.notify();

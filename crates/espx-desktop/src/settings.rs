@@ -281,11 +281,11 @@ impl fmt::Display for Problem {
                 "{FILE} is not valid TOML, so the defaults are in use and changes are not saved until it is fixed: {error}"
             ),
             Problem::UnknownKey(key) => {
-                write!(f, "{FILE} has an unknown key `{key}`. It is ignored.")
+                write!(f, "{FILE} has an unknown key, {key}. It is ignored.")
             }
             Problem::InvalidValue { key, message } => write!(
                 f,
-                "`{key}` in {FILE} is not valid ({message}). The default is in use."
+                "{key} in {FILE} is not valid ({message}). The default is in use."
             ),
             Problem::Unsaved(error) => write!(f, "Could not save {FILE}: {error}"),
         }
@@ -651,7 +651,7 @@ status_bar = false
         );
         assert!(loaded.problems[1]
             .to_string()
-            .contains("`layout.sidbar_width`"));
+            .contains("key, layout.sidbar_width."));
     }
 
     #[test]

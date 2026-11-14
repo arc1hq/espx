@@ -34,8 +34,33 @@ pub struct Board {
     pub port: Port,
     pub name: Option<String>,
     pub model: Option<&'static str>,
+    pub chip: Option<&'static str>,
     pub holder: Option<String>,
     pub boot: Option<Boot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub board: String,
+    pub model: Option<&'static str>,
+    pub chip: Option<&'static str>,
+}
+
+impl Bound {
+    fn names(&self, id: &str, name: Option<&str>, path: Option<&str>) -> bool {
+        self.board.eq_ignore_ascii_case(id)
+            || Some(self.board.as_str()) == name
+            || Some(self.board.as_str()) == path
+    }
+}
+
+fn bound_to<'a>(
+    bound: &'a [Bound],
+    id: &str,
+    name: Option<&str>,
+    path: Option<&str>,
+) -> Option<&'a Bound> {
+    bound.iter().find(|known| known.names(id, name, path))
 }
 
 fn catalog(port: &Port) -> Option<&'static boards::Board> {
@@ -46,9 +71,13 @@ fn catalog(port: &Port) -> Option<&'static boards::Board> {
 }
 
 impl Board {
-    fn of(port: Port, names: &Names, hub: &Hub) -> Board {
+    fn of(port: Port, names: &Names, hub: &Hub, bound: &[Bound]) -> Board {
         let id = config::board_id(&port);
-        let model = catalog(&port).map(|known| known.name);
+        let name = names.name_of(&id).map(str::to_string);
+        let project = bound_to(bound, &id, name.as_deref(), Some(&port.path));
+        let model = catalog(&port)
+            .map(|known| known.name)
+            .or_else(|| project.and_then(|project| project.model));
         let key = BoardId(id.clone());
         let boot = hub.last_boot(&key).and_then(|item| match item.event {
             Event::Boot { reason, .. } => Some(Boot {
@@ -58,7 +87,8 @@ impl Board {
             _ => None,
         });
         Board {
-            name: names.name_of(&id).map(str::to_string),
+            name,
+            chip: project.and_then(|project| project.chip),
             holder: hub.holder(&key),
             boot,
             id,
@@ -88,7 +118,12 @@ impl Board {
         self.name
             .clone()
             .or_else(|| self.model.map(str::to_string))
+            .or_else(|| self.chip.map(str::to_string))
             .unwrap_or_else(|| format!("Board on {}", self.short_path()))
+    }
+
+    pub fn path_in_label(&self) -> bool {
+        self.name.is_none() && self.model.is_none() && self.chip.is_none()
     }
 
     pub fn short_path(&self) -> &str {
@@ -158,7 +193,7 @@ impl Activity {
     fn of(entry: &Entry, now: &Now, label: &dyn Fn(&str) -> String) -> Activity {
         let detail = match &entry.outcome {
             Outcome::Ok => None,
-            Outcome::Denied(report) | Outcome::Failed(report) => Some(report.message.clone()),
+            Outcome::Denied(report) | Outcome::Failed(report) => Some(crate::wording::said(report)),
         };
         let allow = match (&entry.outcome, entry.denied, &entry.project, &entry.board) {
             (Outcome::Denied(_), Some(action), Some(project), Some(board)) => Some(Allow {
@@ -301,12 +336,13 @@ impl Policies {
                 let (known, config) = self.configs.entry(dir.clone()).or_insert_with(|| {
                     (
                         stamp,
-                        ProjectConfig::load(dir).map_err(|error| error.to_string()),
+                        ProjectConfig::load(dir).map_err(|error| crate::wording::error(&error)),
                     )
                 });
                 if *known != stamp {
                     *known = stamp;
-                    *config = ProjectConfig::load(dir).map_err(|error| error.to_string());
+                    *config =
+                        ProjectConfig::load(dir).map_err(|error| crate::wording::error(&error));
                 }
                 let policy = match (&*config, names) {
                     (Ok(config), Ok(names)) => Ok(AgentPolicy::new(config, names)),
@@ -326,6 +362,7 @@ impl Policies {
 pub struct Readers {
     pub log: Tail,
     pub policies: Policies,
+    pub labels: HashMap<String, String>,
 }
 
 impl Readers {
@@ -333,6 +370,7 @@ impl Readers {
         Readers {
             log: Tail::new(activity),
             policies: Policies::default(),
+            labels: HashMap::new(),
         }
     }
 }
@@ -343,13 +381,20 @@ pub struct Live {
     pub activity: Vec<Entry>,
     pub clients: Vec<ClientActivity>,
     pub policies: HashMap<PathBuf, Reading>,
+    pub labels: HashMap<String, String>,
     pub problems: Vec<String>,
 }
 
 impl Live {
-    pub fn read(all: bool, hub: &Hub, readers: &mut Readers, projects: &[PathBuf]) -> Live {
+    pub fn read(
+        all: bool,
+        hub: &Hub,
+        readers: &mut Readers,
+        projects: &[PathBuf],
+        bound: &[Bound],
+    ) -> Live {
         let mut problems = Vec::new();
-        let loaded = Names::load().map_err(|error| error.to_string());
+        let loaded = Names::load().map_err(|error| crate::wording::error(&error));
         if let Err(error) = &loaded {
             problems.push(error.clone());
         }
@@ -357,22 +402,47 @@ impl Live {
         let log = &mut readers.log;
         let boards: Vec<Board> = board::ports(all)
             .unwrap_or_else(|error| {
-                problems.push(error.to_string());
+                problems.push(crate::wording::error(&error));
                 Vec::new()
             })
             .into_iter()
-            .map(|port| Board::of(port, &names, hub))
+            .map(|port| Board::of(port, &names, hub, bound))
             .collect();
         if let Err(error) = log.poll() {
-            problems.push(error.to_string());
+            problems.push(crate::wording::error(&error));
         }
         let activity: Vec<Entry> = log.entries().iter().cloned().collect();
+        let remembered = &mut readers.labels;
+        for board in &boards {
+            remembered.insert(board.id.to_ascii_lowercase(), board.label());
+        }
+        let mut ids: Vec<String> = remembered.keys().cloned().collect();
+        ids.extend(activity.iter().filter_map(|entry| entry.board.clone()));
+        ids.extend(bound.iter().map(|known| known.board.clone()));
+        let labels: HashMap<String, String> = ids
+            .iter()
+            .map(|id| {
+                let key = id.to_ascii_lowercase();
+                let attached = boards
+                    .iter()
+                    .find(|board| board.id.eq_ignore_ascii_case(id));
+                let label = attached
+                    .map(Board::label)
+                    .or_else(|| names.name_of(id).map(str::to_string))
+                    .or_else(|| remembered.get(&key).cloned())
+                    .or_else(|| {
+                        bound_to(bound, id, None, None)
+                            .and_then(|known| known.model.or(known.chip))
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| id.clone());
+                (key, label)
+            })
+            .collect();
         let label = |id: &str| {
-            boards
-                .iter()
-                .find(|board| board.id.eq_ignore_ascii_case(id))
-                .map(Board::label)
-                .or_else(|| names.name_of(id).map(str::to_string))
+            labels
+                .get(&id.to_ascii_lowercase())
+                .cloned()
                 .unwrap_or_else(|| id.to_string())
         };
         let clients = by_client(&activity, &Now::system(), &label);
@@ -389,6 +459,7 @@ impl Live {
             activity,
             clients,
             policies,
+            labels,
             problems,
         }
     }
@@ -397,6 +468,13 @@ impl Live {
         self.boards
             .iter()
             .find(|board| board.id.eq_ignore_ascii_case(id))
+    }
+
+    pub fn label(&self, id: &str) -> String {
+        self.board(id)
+            .map(Board::label)
+            .or_else(|| self.labels.get(&id.to_ascii_lowercase()).cloned())
+            .unwrap_or_else(|| id.to_string())
     }
 }
 
@@ -540,8 +618,8 @@ impl Opened {
             id,
             catalog: context::recorded_board(dir),
             stamp: stamp(dir),
-            config: ProjectConfig::load(dir).map_err(|error| error.to_string()),
-            policy: AgentPolicy::load(Some(dir)).map_err(|error| error.to_string()),
+            config: ProjectConfig::load(dir).map_err(|error| crate::wording::error(&error)),
+            policy: AgentPolicy::load(Some(dir)).map_err(|error| crate::wording::error(&error)),
             project,
         })
     }

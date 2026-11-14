@@ -89,7 +89,7 @@ impl ProjectView {
             view.update(cx, |view, cx| {
                 view.facts = Some(match result {
                     Ok(context) => Facts::Ready(Box::new(context)),
-                    Err(error) => Facts::Failed(error.to_string()),
+                    Err(error) => Facts::Failed(crate::wording::error(&error)),
                 });
                 cx.notify();
             })
@@ -111,7 +111,7 @@ impl ProjectView {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                         Copy::Copied
                     }
-                    Err(error) => Copy::Failed(error.to_string()),
+                    Err(error) => Copy::Failed(crate::wording::error(&error)),
                 };
                 cx.notify();
             })
@@ -122,6 +122,14 @@ impl ProjectView {
         let board = store.live.boards.first().map(crate::live::Board::label);
         let phase = session.map_or(&Phase::Idle, |session| &session.phase);
         let mode = session.map_or(Mode::Run, |session| session.mode);
+        let on = store.board_label(session.and_then(|session| session.board.as_deref()));
+        let again = move |id: &'static str| {
+            Button::new(id, format!("{} again", mode.verb()))
+                .size(ButtonSize::Compact)
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(mode_action(mode), cx);
+                })
+        };
         match phase {
             Phase::Idle | Phase::Stopped => {
                 let message = match (board, phase) {
@@ -147,7 +155,7 @@ impl ProjectView {
                         .color(Color::Muted),
                 )
                 .detail(format!("compiling {current} · {crates} crates")),
-            Phase::Flashing { board } => StatusStrip::new(format!("Flashing {board}"))
+            Phase::Flashing => StatusStrip::new(format!("Flashing {on}"))
                 .leading(
                     Icon::new(IconName::Loader)
                         .spinning()
@@ -155,7 +163,7 @@ impl ProjectView {
                         .color(Color::Muted),
                 )
                 .detail("writing the firmware, then resetting the board"),
-            Phase::Running { board, since } => StatusStrip::new(format!("Running on {board}"))
+            Phase::Running { since } => StatusStrip::new(format!("Running on {on}"))
                 .tone(Some(Severity::Success))
                 .leading(Indicator::dot(Color::Success))
                 .detail(format!("up {}", uptime(store.now.saturating_sub(*since)))),
@@ -166,7 +174,7 @@ impl ProjectView {
                         .size(IconSize::Small)
                         .color(Color::Muted),
                 )
-                .detail("cargo clean: removing the build artifacts"),
+                .detail("removing the build artifacts"),
             Phase::Done { summary } => StatusStrip::new(summary.clone())
                 .tone(Some(Severity::Success))
                 .leading(
@@ -181,17 +189,12 @@ impl ProjectView {
                         .size(IconSize::Small)
                         .color(Color::Error),
                 )
-                .when_some(
-                    needs.as_ref().map(|needs| needs.message.clone()),
-                    StatusStrip::detail,
-                )
-                .end_slot(
-                    Button::new("retry-run", "Try again")
-                        .size(ButtonSize::Compact)
-                        .on_click(move |_, window, cx| {
-                            window.dispatch_action(mode_action(mode), cx);
-                        }),
-                ),
+                .when(needs.is_none(), |strip| strip.end_slot(again("retry-run"))),
+            Phase::BoardBack => {
+                StatusStrip::new(format!("{on} is back. {} again to flash it.", mode.verb()))
+                    .leading(Indicator::dot(Color::Success))
+                    .end_slot(again("board-back-run"))
+            }
         }
     }
 
@@ -350,7 +353,7 @@ impl ProjectView {
             Some(Facts::Ready(context)) => context,
         };
         let description = if context.locked {
-            "The esp-rs crates Cargo.lock resolved, as espx deps lists them."
+            "The esp-rs crates Cargo.lock resolved."
         } else {
             "Not built yet, so these are the requirements in Cargo.toml; a build pins exact versions."
         };
@@ -404,7 +407,7 @@ impl ProjectView {
         v_flex()
             .child(
                 Section::new("Agent context")
-                    .description("What espx context prints: the chip, board, crates, examples link and attached boards as markdown, for an agent that has no MCP connection.")
+                    .description("The chip, board, crates, examples link and attached boards as markdown, for an agent that has no MCP connection.")
                     .end_slot(
                         Button::new("copy-context", label)
                             .icon(if self.copy == Copy::Copied {
@@ -518,10 +521,10 @@ fn blank_output(cx: &App) -> AnyElement {
 
 fn board_line(opened: &Opened, store: &Store) -> String {
     opened.bound().map_or_else(
-        || "none bound (set `[board] id` in espx.toml)".to_string(),
+        || "none bound (set id under [board] in espx.toml)".to_string(),
         |id| match store.live.board(id) {
             Some(board) => format!("{} · plugged in on {}", board.label(), board.port.path),
-            None => format!("{id} · not plugged in"),
+            None => format!("{} · not plugged in", store.board_label(Some(id))),
         },
     )
 }

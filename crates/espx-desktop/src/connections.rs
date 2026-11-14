@@ -82,7 +82,7 @@ impl Scan {
         Scan {
             espx: espx.map_err(|error| match error {
                 Error::EspxNotFound { .. } => EspxProblem::Missing,
-                other => EspxProblem::Failed(other.to_string()),
+                other => EspxProblem::Failed(crate::wording::error(&other)),
             }),
             connections,
         }
@@ -220,7 +220,9 @@ impl Connections {
                         connections.applied.insert(client, Applied { work, change });
                     }
                     Err(error) => {
-                        connections.failures.insert(client, error.to_string());
+                        connections
+                            .failures
+                            .insert(client, crate::wording::error(&error));
                     }
                 }
                 cx.emit(ConnectionsEvent::Finished(outcome));
@@ -298,11 +300,11 @@ impl Connections {
             }
             (Work::Connecting, Err(error)) => (
                 format!("Could not connect {label}"),
-                Some(error.to_string()),
+                Some(crate::wording::error(error)),
             ),
             (Work::Disconnecting, Err(error)) => (
                 format!("Could not disconnect {label}"),
-                Some(error.to_string()),
+                Some(crate::wording::error(error)),
             ),
         };
         Outcome {

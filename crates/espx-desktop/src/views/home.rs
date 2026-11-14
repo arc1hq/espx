@@ -144,7 +144,9 @@ fn guide(store: &Store, handle: &Entity<Store>) -> Checklist {
         ])
 }
 
-fn run_state(session: &RunSession, now: u64) -> (AnyElement, String) {
+fn run_state(session: &RunSession, store: &Store) -> (AnyElement, String) {
+    let now = store.now;
+    let board = store.board_label(session.board.as_deref());
     let spinner = || {
         Icon::new(IconName::Loader)
             .spinning()
@@ -158,8 +160,8 @@ fn run_state(session: &RunSession, now: u64) -> (AnyElement, String) {
             "Not run yet".to_string(),
         ),
         Phase::Building { crates, .. } => (spinner(), format!("Building · {crates} crates")),
-        Phase::Flashing { board } => (spinner(), format!("Flashing {board}")),
-        Phase::Running { board, since } => (
+        Phase::Flashing => (spinner(), format!("Flashing {board}")),
+        Phase::Running { since } => (
             Indicator::dot(Color::Success).into_any_element(),
             format!(
                 "Running on {board} · up {}",
@@ -169,6 +171,10 @@ fn run_state(session: &RunSession, now: u64) -> (AnyElement, String) {
         Phase::Cleaning => (spinner(), "Cleaning".to_string()),
         Phase::Done { summary } => (Indicator::idle().into_any_element(), summary.clone()),
         Phase::Stopped => (Indicator::idle().into_any_element(), "Stopped".to_string()),
+        Phase::BoardBack => (
+            Indicator::idle().into_any_element(),
+            format!("{board} is back"),
+        ),
         Phase::Failed { message, .. } => (
             Indicator::dot(Color::Error).into_any_element(),
             message.clone(),
@@ -244,7 +250,7 @@ fn project_row(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App)
                 bound_text(opened, store),
             )
         },
-        |session| run_state(session.read(cx), store.now),
+        |session| run_state(session.read(cx), store),
     );
     ListItem::new(("project-row", opened.id.0), opened.project.name.clone())
         .start_slot(folder_icon(cx))
@@ -267,7 +273,7 @@ fn project_row(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App)
 fn project_card(opened: &Opened, store: &Store, handle: &Entity<Store>, cx: &App) -> Card {
     let state = store
         .session(opened.id)
-        .map(|session| run_state(session.read(cx), store.now));
+        .map(|session| run_state(session.read(cx), store));
     Card::new(("project-card", opened.id.0))
         .on_click(navigate(Page::Project(opened.id)))
         .child(

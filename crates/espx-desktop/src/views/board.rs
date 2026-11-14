@@ -179,7 +179,12 @@ impl BoardView {
                 Ok(_) => view.finish_rename(window, cx),
                 Err(error) => {
                     if let Some(rename) = view.rename.as_mut() {
-                        rename.error = Some(error.to_string().into());
+                        rename.error = Some(
+                            error
+                                .downcast_ref::<espx_core::Error>()
+                                .map_or_else(|| error.to_string(), crate::wording::error)
+                                .into(),
+                        );
                         rename.saving = None;
                     }
                     cx.notify();
@@ -231,7 +236,7 @@ impl BoardView {
         let saving = rename.saving.is_some();
         let message = rename.error.clone().map_or_else(
             || {
-                Label::new("Letters, digits, -, _ and ., up to 64 characters. Saved in ~/.espx/boards.toml, the names `espx boards name` writes.")
+                Label::new("Letters, digits, -, _ and ., up to 64 characters. Saved in ~/.espx/boards.toml, where the espx command-line tool reads names too.")
                     .size(LabelSize::Small)
                     .color(Color::Muted)
             },
@@ -295,9 +300,15 @@ impl BoardView {
                     .when(watching, |row| {
                         row.child(Tag::new("monitoring", Severity::Info))
                     })
-                    .when_some(board.holder.clone(), |row, holder| {
-                        row.child(Tag::new(format!("held by {holder}"), Severity::Warning))
-                    }),
+                    .when_some(
+                        board
+                            .holder
+                            .as_deref()
+                            .and_then(crate::wording::holder_name),
+                        |row, holder| {
+                            row.child(Tag::new(format!("in use by {holder}"), Severity::Warning))
+                        },
+                    ),
             )
     }
 
@@ -322,7 +333,7 @@ impl BoardView {
             )
     }
 
-    fn overview(board: &Board, store: &Store) -> AnyElement {
+    fn overview(board: &Board, store: &Store, cx: &App) -> AnyElement {
         let bound: Vec<&Opened> = store
             .projects
             .iter()
@@ -343,7 +354,7 @@ impl BoardView {
                 PageLayout::new()
                     .children(banner)
                     .child(details_section)
-                    .child(details(board, store.now))
+                    .child(details(board, store.now, &store.users(&board.id, cx)))
                     .children(pins(catalog(board, &bound)))
                     .children(board_info(
                         board,
@@ -356,7 +367,7 @@ impl BoardView {
                     .child(actions(board, store.board_tasks.get(&board.id).copied()))
                     .child(Section::new("Projects").when(bound.is_empty(), |section| {
                         section.description(
-                            "No open project flashes this board. Bind one with `[board] id` in its espx.toml; agents may only touch boards a project allows.",
+                            "No open project flashes this board. A project flashes the board its espx.toml names under [board], and its agents may only touch boards it allows.",
                         )
                     }))
                     .when(!bound.is_empty(), |page| {
@@ -531,7 +542,7 @@ impl Render for BoardView {
         let monitor = monitor_handle.as_ref().map(|monitor| monitor.read(cx));
         let watching = monitor.is_some_and(|monitor| monitor.state.active());
         let body = match self.tab {
-            BoardTab::Overview => BoardView::overview(board, store),
+            BoardTab::Overview => BoardView::overview(board, store, cx),
             BoardTab::Monitor => v_flex()
                 .flex_1()
                 .min_h_0()
@@ -553,7 +564,7 @@ pub fn no_board() -> PageLayout {
     ))
 }
 
-fn details(board: &Board, now: u64) -> Details {
+fn details(board: &Board, now: u64, users: &[String]) -> Details {
     let usb = board.port.usb.as_ref();
     let field = |value: Option<&String>| value.cloned().unwrap_or_else(|| "—".to_string());
     Details::new()
@@ -582,11 +593,12 @@ fn details(board: &Board, now: u64) -> Details {
             board.name.clone().unwrap_or_else(|| "—".to_string()),
         )
         .text(
-            "Held by",
-            board
-                .holder
-                .clone()
-                .unwrap_or_else(|| "nobody, the board is free".to_string()),
+            "In use by",
+            if users.is_empty() {
+                "nothing right now".to_string()
+            } else {
+                users.join(" · ")
+            },
         )
         .text(
             "Last boot",
@@ -656,8 +668,8 @@ fn pins(catalog: Option<&'static boards::Board>) -> Vec<AnyElement> {
     vec![
         Section::new("Pins")
             .description(format!(
-                "{} ({}), what espx board {} prints. Check them before driving a GPIO.",
-                model.name, model.id, model.id
+                "The {} ({}) pins from espx's board catalog. Check them before driving a GPIO.",
+                model.name, model.id
             ))
             .into_any_element(),
         Details::new()
