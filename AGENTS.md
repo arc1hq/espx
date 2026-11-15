@@ -60,5 +60,7 @@ of it. The rules below are the ones no tool can check, so they are on you.
 - A change to behavior updates `CLAUDE.md` and `README.md` in the same
   commit. Every source file has a line in `CLAUDE.md`'s Layout and every
   command a row in the README's table; `tidy.rs` fails otherwise.
+- Before a release, run the `site-sync` skill (`.claude/skills/site-sync/`)
+  to bring espx.dev's docs, screenshots and app drawing up to date.
 - Write for a reader who has not seen your conversation. Do not put prompt or
   iteration history in code, commit messages or docs.
