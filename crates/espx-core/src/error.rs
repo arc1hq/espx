@@ -104,16 +104,16 @@ pub enum Error {
     #[error("this espx is the command-line tool inside {app}, and it updates with the app. Update the app instead; it checks for updates itself.")]
     ManagedByApp { app: String },
 
-    #[error("this espx ({path}) was installed by cargo. Update it with `cargo install --path crates/espx-cli` in an up-to-date checkout of espx, or switch to the released espx with `curl -fsSL https://espx.dev/install.sh | sh`.")]
+    #[error("this espx ({path}) was installed by cargo. Update it with `cargo install --path crates/espx-cli` in an up-to-date checkout of espx, or switch to the released espx with `curl -fsSL https://www.espx.dev/install.sh | sh`.")]
     ManagedByCargo { path: String },
 
     #[error("the downloaded app {path} failed its integrity check: {detail}. Nothing was replaced; try the update again.")]
     BundleInvalid { path: String, detail: String },
 
-    #[error("{0} is not an installed app (it runs from a build folder), so it cannot update itself. Install espx with `curl -fsSL https://espx.dev/install.sh | sh -s -- --desktop`.")]
+    #[error("{0} is not an installed app (it runs from a build folder), so it cannot update itself. Install espx with `curl -fsSL https://www.espx.dev/install.sh | sh -s -- --desktop`.")]
     NotBundled(String),
 
-    #[error("could not replace {path}: {source}. Re-run where you can write that file, or reinstall with `curl -fsSL https://espx.dev/install.sh | sh`")]
+    #[error("could not replace {path}: {source}. Re-run where you can write that file, or reinstall with `curl -fsSL https://www.espx.dev/install.sh | sh`")]
     InstallFailed { path: String, source: io::Error },
 
     #[error("`{0}` needs a terminal. Run it in one, or drop -i and say what you want with flags.")]

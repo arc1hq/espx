@@ -1,7 +1,7 @@
 product=desktop
 version=0.2.0
 date=2026-12-01
-notes_url=https://espx.dev/changelog#0.2.0
+notes_url=https://www.espx.dev/changelog#0.2.0
 current=0.1.0
 update_available=true
 target=aarch64-apple-darwin
@@ -9,6 +9,6 @@ format=zip
 file=espx-0.2.0-macos-arm64.zip
 sha256=0d7c3a5e3fbe1d1b3cfb5c1a7d0d4a1f2b8e9c6d5a4b3c2d1e0f9a8b7c6d5e4f
 size=31457280
-url=https://espx.dev/v1/download/0.2.0/espx-0.2.0-macos-arm64.zip
-signature_url=https://espx.dev/v1/download/0.2.0/espx-0.2.0-macos-arm64.zip.minisig
+url=https://www.espx.dev/v1/download/0.2.0/espx-0.2.0-macos-arm64.zip
+signature_url=https://www.espx.dev/v1/download/0.2.0/espx-0.2.0-macos-arm64.zip.minisig
 http_status=200

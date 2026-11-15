@@ -301,8 +301,8 @@ mod tests {
     #[test]
     fn the_latest_url_names_the_product() {
         assert_eq!(
-            latest_url("https://espx.dev", Product::Desktop, "aarch64-apple-darwin", "0.1.0"),
-            "https://espx.dev/v1/latest.txt?product=desktop&target=aarch64-apple-darwin&current=0.1.0"
+            latest_url("https://www.espx.dev", Product::Desktop, "aarch64-apple-darwin", "0.1.0"),
+            "https://www.espx.dev/v1/latest.txt?product=desktop&target=aarch64-apple-darwin&current=0.1.0"
         );
     }
 

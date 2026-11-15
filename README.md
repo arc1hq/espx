@@ -8,22 +8,22 @@ core.
 It doesn't reimplement the toolchain. espx installs pinned builds of
 espflash, cargo-espflash and esp-generate into `~/.espx/bin`, checks each
 against a SHA-256, and runs them with the right flags. The full docs are at
-[espx.dev](https://espx.dev/docs).
+[espx.dev](https://www.espx.dev/docs).
 
 ## Install
 
 On an Apple silicon Mac, or on Linux for arm64 or x86_64:
 
 ```sh
-curl -fsSL https://espx.dev/install.sh | sh                  # the espx command, into ~/.espx/bin
-curl -fsSL https://espx.dev/install.sh | sh -s -- --desktop  # and the app, into ~/Applications
+curl -fsSL https://www.espx.dev/install.sh | sh                  # the espx command, into ~/.espx/bin
+curl -fsSL https://www.espx.dev/install.sh | sh -s -- --desktop  # and the app, into ~/Applications
 ```
 
 The app carries its own copy of the command and offers to link it into
 `~/.espx/bin`; it updates itself and that copy. `espx update` updates a
 standalone `espx`. Every file is signed with the espx release key
 (minisign, key `DC7D2A30607CC7E8`), and espx checks the signature and the
-SHA-256 before it installs anything. [espx.dev/download](https://espx.dev/download)
+SHA-256 before it installs anything. [espx.dev/download](https://www.espx.dev/download)
 has the disk image and every file with its checksum.
 
 To build from source you need [rustup](https://rustup.rs) with a stable

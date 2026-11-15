@@ -7,7 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_BASE_URL: &str = "https://espx.dev";
+pub const DEFAULT_BASE_URL: &str = "https://www.espx.dev";
 pub const DEFAULT_TOOLS_URL: &str = "https://esparc.arc1.io";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -41,7 +41,7 @@ Publishes espx <version> to the espx-releases bucket behind espx.dev.
   --dry-run            run the checks and print what would happen
 
 ESPX_RELEASE_BASE_URL  where to verify the published release
-                       (https://espx.dev, or https://espx.dev/staging with --staging)
+                       (https://www.espx.dev, or https://www.espx.dev/staging with --staging)
 ESPX_RELEASE_WRANGLER  how to run wrangler (npx --yes wrangler@4.156.1)
 EOF
   exit 2
@@ -99,12 +99,12 @@ parse_arguments() {
 configure() {
   if $staging; then
     prefix=staging/
-    base_url=${ESPX_RELEASE_BASE_URL:-https://espx.dev/staging}
-    notes_base=https://espx.dev/staging/changelog
+    base_url=${ESPX_RELEASE_BASE_URL:-https://www.espx.dev/staging}
+    notes_base=https://www.espx.dev/staging/changelog
   else
     prefix=
-    base_url=${ESPX_RELEASE_BASE_URL:-https://espx.dev}
-    notes_base=https://espx.dev/changelog
+    base_url=${ESPX_RELEASE_BASE_URL:-https://www.espx.dev}
+    notes_base=https://www.espx.dev/changelog
   fi
   base_url=${base_url%/}
   work=$(mktemp -d "${TMPDIR:-/tmp}/espx-release.XXXXXX")
@@ -556,7 +556,7 @@ verify_endpoint() {
   esac
   url="$base_url/v1/latest.txt?product=$product&target=$target&format=$format"
   for attempt in $(seq 1 18); do
-    body=$(curl -fsS "$url" 2>/dev/null || true)
+    body=$(curl -fsSL "$url" 2>/dev/null || true)
     [[ $(field version "$body") == "$version" ]] && break
     [[ $attempt == 18 ]] && die "$url does not name $version after three minutes"
     sleep 10
@@ -587,7 +587,7 @@ verify_release() {
     return
   fi
   local changelog
-  changelog=$(curl -fsS "$base_url/v1/changelog.md" 2>/dev/null || true)
+  changelog=$(curl -fsSL "$base_url/v1/changelog.md" 2>/dev/null || true)
   if grep -q "^## ${version//./\\.} (" <<<"$changelog"; then
     say "$base_url/v1/changelog.md has $version"
   else

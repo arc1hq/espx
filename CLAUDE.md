@@ -1643,7 +1643,7 @@ temporary folder the script names. `--dry-run` runs every check, including
 `scripts/check` and reading the indexes, and prints what it would do.
 
 `--staging` is a rehearsal under the `staging/` prefix, verified against
-`https://espx.dev/staging` (`ESPX_RELEASE_BASE_URL` points it at a Worker
+`https://www.espx.dev/staging` (`ESPX_RELEASE_BASE_URL` points it at a Worker
 preview). It never commits, tags or pushes and does not need main. The
 workflow cannot run before it is on the default branch, so staging builds
 the aarch64-apple-darwin CLI and the app here, in a temporary git worktree

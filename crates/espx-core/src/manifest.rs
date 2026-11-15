@@ -148,18 +148,18 @@ mod tests {
         assert_eq!(release.version, "0.2.0");
         assert_eq!(
             release.notes_url.as_deref(),
-            Some("https://espx.dev/changelog#0.2.0")
+            Some("https://www.espx.dev/changelog#0.2.0")
         );
         let artifact = release.artifact.unwrap();
         assert_eq!(artifact.file, "espx-0.2.0-aarch64-apple-darwin.tar.gz");
         assert_eq!(artifact.size, Some(538_922));
         assert!(artifact
             .url
-            .starts_with("https://espx.dev/v1/download/0.2.0/"));
+            .starts_with("https://www.espx.dev/v1/download/0.2.0/"));
         assert_eq!(
             artifact.signature_url.as_deref(),
             Some(
-                "https://espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz.minisig"
+                "https://www.espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz.minisig"
             )
         );
     }

@@ -1,7 +1,7 @@
 product=cli
 version=0.2.0
 date=2026-12-01
-notes_url=https://espx.dev/changelog#0.2.0
+notes_url=https://www.espx.dev/changelog#0.2.0
 current=0.1.0
 update_available=true
 target=aarch64-apple-darwin
@@ -9,6 +9,6 @@ format=tar.gz
 file=espx-0.2.0-aarch64-apple-darwin.tar.gz
 sha256=e59f12fec32cf68cca76bdc0b57f2877938a65e676607a125e487a7457ccbb12
 size=538922
-url=https://espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz
-signature_url=https://espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz.minisig
+url=https://www.espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz
+signature_url=https://www.espx.dev/v1/download/0.2.0/espx-0.2.0-aarch64-apple-darwin.tar.gz.minisig
 http_status=200
