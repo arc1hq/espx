@@ -1,8 +1,8 @@
 use super::{
     BuildProject, CheckForUpdates, CheckToolchain, CleanProject, ConfirmErase, ConnectClient,
-    FlashProject, GoBack, GoForward, InstallCommandLineTool, InstallToolchain, InstallXtensa,
-    Navigate, NewProject, OpenFolder, OpenMonitor, OpenRecording, OpenSettings, Page, Quit,
-    ReadBoardInfo, ResetBoard, RestartToUpdate, RunAndRecord, RunProject, SelectTheme,
+    FlashProject, GoBack, GoForward, InspectMemory, InstallCommandLineTool, InstallToolchain,
+    InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor, OpenRecording, OpenSettings,
+    Page, Quit, ReadBoardInfo, ResetBoard, RestartToUpdate, RunAndRecord, RunProject, SelectTheme,
     ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme,
     Travel,
 };
@@ -80,6 +80,7 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
         ("Go to Toolchain", Page::Toolchain),
         ("Go to AI agents", Page::Agents),
         ("Go to Recordings", Page::Recordings),
+        ("Go to Memory", Page::Memory),
     ] {
         if *page != target {
             commands.push(Command::new(label, Navigate { page: target }));
@@ -94,6 +95,15 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
                 },
             ));
         }
+    }
+    for opened in &store.projects {
+        commands.push(Command::new(
+            format!("Inspect memory of {}", opened.project.name),
+            InspectMemory {
+                project: Some(opened.id),
+                board: None,
+            },
+        ));
     }
     board_commands(store, page, &mut commands, cx);
     commands.extend(connect_commands(store, cx));

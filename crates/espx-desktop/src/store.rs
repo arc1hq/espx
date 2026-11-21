@@ -1,5 +1,7 @@
+mod memory;
 mod recording;
 
+pub use memory::{Built, Firmware};
 pub use recording::Recording;
 use recording::Summarized;
 
@@ -191,6 +193,8 @@ pub struct Store {
     summarizing: Option<Task<gpui::Result<()>>>,
     deleting: Option<Task<gpui::Result<()>>>,
     listing: Option<Task<gpui::Result<()>>>,
+    inspected: HashMap<ProjectId, memory::Inspected>,
+    firmware_work: HashMap<ProjectId, Task<gpui::Result<()>>>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -270,6 +274,8 @@ impl Store {
             summarizing: None,
             deleting: None,
             listing: None,
+            inspected: HashMap::new(),
+            firmware_work: HashMap::new(),
             _connections: observed,
             state: DesktopState::load(&state::file()),
             picking: None,
@@ -1087,6 +1093,7 @@ impl Store {
         }
         self.reload_policies();
         self.check_recordings(cx);
+        self.check_firmware(cx);
         if changed {
             self.update_agent_needs(cx);
         }
@@ -1133,6 +1140,7 @@ impl Store {
             self.save_state();
         }
         self.projects.retain(|opened| opened.id != id);
+        self.forget_firmware(id);
         cx.emit(StoreEvent::ProjectClosed(id));
         cx.notify();
     }

@@ -113,6 +113,7 @@ fn go_menu() -> Menu {
                 page: Page::Recordings,
             },
         ),
+        MenuItem::action("Memory", Navigate { page: Page::Memory }),
     ];
     Menu {
         name: "Go".into(),

@@ -2,6 +2,7 @@ mod agents;
 mod board;
 mod command_palette;
 mod home;
+mod memory;
 mod new_project;
 mod output;
 mod plot;
@@ -124,6 +125,7 @@ pub enum Page {
     Project(ProjectId),
     Recordings,
     Recording(ReplayId),
+    Memory,
 }
 
 impl Page {
@@ -135,7 +137,8 @@ impl Page {
             | Page::Board(_)
             | Page::Agents
             | Page::Recordings
-            | Page::Recording(_) => None,
+            | Page::Recording(_)
+            | Page::Memory => None,
         }
     }
 
@@ -144,9 +147,12 @@ impl Page {
             Page::Project(id) => store.project(*id).is_some(),
             Page::Board(Some(id)) => store.live.board(id).is_some(),
             Page::Recording(id) => store.replay(*id).is_some(),
-            Page::Home | Page::Toolchain | Page::Agents | Page::Recordings | Page::Board(None) => {
-                true
-            }
+            Page::Home
+            | Page::Toolchain
+            | Page::Agents
+            | Page::Recordings
+            | Page::Board(None)
+            | Page::Memory => true,
         }
     }
 }
@@ -224,6 +230,13 @@ pub struct AllowAgent {
 #[action(namespace = espx, no_json)]
 pub struct OpenMonitor {
     pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
+pub struct InspectMemory {
+    pub project: Option<ProjectId>,
+    pub board: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Action)]
@@ -336,6 +349,7 @@ pub struct Workspace {
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
     boards: HashMap<String, Entity<board::BoardView>>,
     recordings: HashMap<ReplayId, Entity<recording::RecordingView>>,
+    memory: Option<Entity<memory::MemoryView>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -390,6 +404,7 @@ impl Workspace {
             projects: HashMap::new(),
             boards: HashMap::new(),
             recordings: HashMap::new(),
+            memory: None,
             _subscriptions: subscriptions,
         }
     }
@@ -398,6 +413,9 @@ impl Workspace {
         self.popover = None;
         if page == Page::Recordings {
             self.store.update(cx, Store::list_recordings);
+        }
+        if page == Page::Memory {
+            self.inspect(None, None, cx);
         }
         if self.page != page {
             let left = std::mem::replace(&mut self.page, page);
@@ -422,8 +440,7 @@ impl Workspace {
         let store = self.store.read(cx);
         if let Some(page) = self.history.back(&self.page, |page| page.exists(store)) {
             self.popover = None;
-            self.page = page;
-            cx.notify();
+            self.arrive(page, cx);
         }
     }
 
@@ -431,9 +448,33 @@ impl Workspace {
         let store = self.store.read(cx);
         if let Some(page) = self.history.forward(&self.page, |page| page.exists(store)) {
             self.popover = None;
-            self.page = page;
-            cx.notify();
+            self.arrive(page, cx);
         }
+    }
+
+    fn arrive(&mut self, page: Page, cx: &mut Context<Workspace>) {
+        if page == Page::Memory {
+            self.inspect(None, None, cx);
+        }
+        self.page = page;
+        cx.notify();
+    }
+
+    fn memory_view(&mut self, cx: &mut Context<Workspace>) -> Entity<memory::MemoryView> {
+        let store = self.store.clone();
+        self.memory
+            .get_or_insert_with(|| cx.new(|cx| memory::MemoryView::new(store, cx)))
+            .clone()
+    }
+
+    fn inspect(
+        &mut self,
+        project: Option<ProjectId>,
+        board: Option<String>,
+        cx: &mut Context<Workspace>,
+    ) {
+        let view = self.memory_view(cx);
+        view.update(cx, |view, cx| view.aim(project, board, cx));
     }
 
     fn current_project(&self) -> Option<ProjectId> {
@@ -649,6 +690,14 @@ impl Workspace {
             Page::Toolchain => vec![current("Toolchain".into())],
             Page::Agents => vec![current("AI agents".into())],
             Page::Recordings => vec![current("Recordings".into())],
+            Page::Memory => match self
+                .memory
+                .as_ref()
+                .and_then(|view| view.read(cx).title(cx))
+            {
+                Some(title) => vec![parent("Memory"), slash(), current(title.into())],
+                None => vec![current("Memory".into())],
+            },
             Page::Board(id) => {
                 let label = id
                     .as_deref()
@@ -802,6 +851,7 @@ impl Workspace {
             Page::Recordings => recordings::RecordingsPage::new(store).into_any_element(),
             Page::Project(id) => self.project_view(id, cx).into_any_element(),
             Page::Recording(id) => self.recording_view(id, cx).into_any_element(),
+            Page::Memory => self.memory_view(cx).into_any_element(),
         }
     }
 
@@ -811,7 +861,7 @@ impl Workspace {
             Page::Toolchain => Some("toolchain-scroll"),
             Page::Agents => Some("agents-scroll"),
             Page::Recordings => Some("recordings-scroll"),
-            Page::Project(_) | Page::Board(_) | Page::Recording(_) => None,
+            Page::Project(_) | Page::Board(_) | Page::Recording(_) | Page::Memory => None,
         }
     }
 
@@ -1244,6 +1294,10 @@ impl Workspace {
             Page::Project(id) => store.session(*id)?.read(cx).board.clone(),
             Page::Board(Some(id)) => Some(id.clone()),
             Page::Board(None) => store.live.boards.first().map(|board| board.id.clone()),
+            Page::Memory => self
+                .memory
+                .as_ref()
+                .and_then(|view| view.read(cx).board().map(str::to_string)),
             Page::Home | Page::Toolchain | Page::Agents | Page::Recordings | Page::Recording(_) => {
                 None
             }
@@ -1325,8 +1379,21 @@ impl Workspace {
         }))
     }
 
+    fn register_memory_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
+        div.on_action(cx.listener(|workspace, action: &InspectMemory, _, cx| {
+            workspace.inspect(action.project, action.board.clone(), cx);
+            workspace.popover = None;
+            if workspace.page != Page::Memory {
+                let left = std::mem::replace(&mut workspace.page, Page::Memory);
+                workspace.history.visit(left);
+            }
+            cx.notify();
+        }))
+    }
+
     fn register_actions(div: Div, cx: &mut Context<Workspace>) -> Div {
         let div = Workspace::register_recording_actions(div, cx);
+        let div = Workspace::register_memory_actions(div, cx);
         Workspace::register_board_actions(div, cx)
             .on_action(cx.listener(|workspace, action: &Navigate, _, cx| {
                 workspace.navigate(action.page.clone(), cx);

@@ -1,5 +1,7 @@
 use super::output::{self, OutputView};
-use super::{dispatch, mode_action, navigate, on_store, BuildProject, Page, RunProject};
+use super::{
+    dispatch, mode_action, navigate, on_store, BuildProject, InspectMemory, Page, RunProject,
+};
 use crate::live::{Now, Opened, ProjectId};
 use crate::session::{Mode, Phase, RunSession};
 use crate::store::Store;
@@ -223,6 +225,19 @@ impl ProjectView {
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                         view.select(ProjectTab::Details, cx);
                     })),
+            )
+            .child(div().flex_1())
+            .child(
+                div().flex_none().pb(Spacing::XSmall.px()).child(
+                    Button::new("project-memory", "Inspect memory")
+                        .style(ButtonStyle::Subtle)
+                        .size(ButtonSize::Compact)
+                        .icon(IconName::Memory)
+                        .on_click(dispatch(InspectMemory {
+                            project: Some(self.id),
+                            board: None,
+                        })),
+                ),
             )
     }
 

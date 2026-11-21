@@ -1,5 +1,5 @@
 use super::output::OutputView;
-use super::{dispatch, navigate, ConfirmErase, Page, ReadBoardInfo, ResetBoard};
+use super::{dispatch, navigate, ConfirmErase, InspectMemory, Page, ReadBoardInfo, ResetBoard};
 use crate::live::{ago, Board, Now, Opened};
 use crate::monitor::{BoardMonitor, Watching};
 use crate::store::{BoardTask, Store};
@@ -229,6 +229,16 @@ impl BoardView {
                         .icon(IconName::Pencil)
                         .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                             view.start_rename(window, cx);
+                        })),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("board-memory", "Inspect memory")
+                        .size(ButtonSize::Compact)
+                        .icon(IconName::Memory)
+                        .on_click(dispatch(InspectMemory {
+                            project: None,
+                            board: Some(board.id.clone()),
                         })),
                 )
                 .into_any_element();

@@ -199,7 +199,8 @@ fn board_items(store: &Store, page: &Page) -> Vec<AnyElement> {
         | Page::Agents
         | Page::Project(_)
         | Page::Recordings
-        | Page::Recording(_) => None,
+        | Page::Recording(_)
+        | Page::Memory => None,
     };
     if store.live.boards.is_empty() {
         vec![item(
@@ -289,6 +290,16 @@ impl RenderOnce for Sidebar {
                 )
                 .children(recordings_state(store))
                 .on_click(navigate(Page::Recordings)),
+            )
+            .child(
+                item(
+                    "memory",
+                    IconName::Memory,
+                    "Memory",
+                    *page == Page::Memory,
+                    false,
+                )
+                .on_click(navigate(Page::Memory)),
             )
             .child(
                 heading("Projects").child(

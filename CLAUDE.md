@@ -233,7 +233,7 @@ crates/espx-desktop/
                    Folder… and Open Recording…, View with Toggle Dark Mode and Select
                    Theme…, Project with Run, Stop, Run and Record, Record or Stop
                    Recording, Build, Flash and Clean, Go with
-                   Back, Forward and the fixed pages), one window with a
+                   Back, Forward and the fixed pages, Memory among them), one window with a
                    transparent titlebar holding the views::Workspace
     creation.rs    Creation: the new-project run (Phase, Step, CreationEvent::Created): the
                    core's scaffold::resolve and create on the background executor with a
@@ -462,6 +462,11 @@ crates/espx-desktop/
                    (open_recording, replay_of, pick_recording, close_replay), each file's
                    Summary read on the background executor and cached by size (summary_of),
                    rename_recording, delete_recording, saved_recording, saved_board
+      memory.rs    the store's firmware reads for the Memory page: Firmware (NotBuilt,
+                   Reading with the last Built, Ready, Failed), Built (the Footprint, the
+                   ELF's modification time, the esp-hal version), inspect, firmware,
+                   check_firmware (the poll: the ELF's modification time, read again only
+                   when it changed), forget_firmware
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward unless the
                    sidebar is open on the left, Stop, the
@@ -469,12 +474,13 @@ crates/espx-desktop/
                    the overlay layers (the popover handed to the status bar and its backdrop,
                    erase and allow dialogs, the ToastManager in the bottom right corner, the
                    "needs you" banners under the crumb bar), one ProjectView per open
-                   project, Page, Travel and PopoverKind, the actions, the
+                   project, the one MemoryView, Page, Travel and PopoverKind, the actions
+                   (InspectMemory: aim the Memory page at a project or a board), the
                    navigate/dispatch/on_store handlers, the command palette layer and the new
                    project layer
     views/
       sidebar.rs   Sidebar: Home, Toolchain (its state) and AI agents (clients connected,
-                   recent activity) and Recordings (what is recording now), then projects and
+                   recent activity), Recordings (what is recording now) and Memory, then projects and
                    boards (REC on a board being recorded); its top strip holds back and forward
                    at its right end when the workspace hands them in, and zooms
                    on a double click
@@ -526,7 +532,7 @@ crates/espx-desktop/
                    in the `BoardRename` key context, the send-line TextInput), bind_keys,
                    no_board: USB details, lease holder, last boot, the catalog's pins, board
                    info, bound projects and what agents may do, reset and erase, the live
-                   monitor
+                   monitor, Inspect memory beside Rename
       agents.rs    AgentsPage: each MCP client's state with Connect/Disconnect (or Copy command)
                    in the action column, what Connect would change or the line to copy behind a
                    Disclosure, what the last change ran or wrote, each open project's
@@ -548,7 +554,19 @@ crates/espx-desktop/
                    Show all, its OutputView), bind_keys
       project.rs   ProjectView (an entity: tab, its OutputView, the gathered context and
                    the context copy): the status strip and the Output, Problems and Details
-                   tabs (crates, the esp-hal examples link, agent context)
+                   tabs (crates, the esp-hal examples link, agent context), Inspect memory at
+                   the tab bar's end
+      memory.rs    MemoryView (the one entity behind Page::Memory: the project and board it is
+                   aimed at, aim and its defaults, the header with the Project and Board
+                   selects, the tabs; the empty states for no project, not built and a failed
+                   read)
+      memory/
+        firmware.rs Explorer (the Firmware tab's state: region, section, crate, symbol, the
+                   rows shown, the symbol search, the narrowed footprint and the ranked
+                   search cached by key) and the tab: the build line with Build, a UsageBar per
+                   used region split by section, What takes the space (the region switch, the
+                   search, the drill-down crumb, the crate Treemap, the SizeRow symbol list
+                   with a symbol's Details inline under its row, Show more)
   examples/
     gallery/
       main.rs      the component gallery, Zed's storybook: GalleryView (every ui component
@@ -1758,9 +1776,11 @@ every ELF fixture, so the map never disagrees with `ImageTooLarge`. Symbols
 come from the ELF's symbol table (functions, objects, and sized untyped ones
 by their section's flags), demangled with `addr2line::demangle_auto`; aliases
 at one address count once. A symbol's crate is the first path segment of its
-demangled name, after `<`, `&`, `mut `, `dyn ` and the like; a name without a
-path (`main`, `esp_app_desc`, C and assembler symbols) has none and shows as
-Other. A section's `unattributed` bytes are what no symbol covers (padding,
+demangled name, after `<`, `&`, `mut `, `dyn ` and the like; a method on a
+primitive type belongs to the trait's crate (`<&str as core::fmt::Debug>::fmt`
+is core's, by the orphan rule) or, inherent, to core (`<char>::escape_debug_ext`);
+a name without a path (`main`, `esp_app_desc`, C and assembler symbols) has
+none and shows as Other. A section's `unattributed` bytes are what no symbol covers (padding,
 literals).
 
 `footprint::of_project` is the one flow every interface uses: the project's
@@ -1803,6 +1823,46 @@ output signal, else the first input signal routed from it, each through
 `friendly` (`U0TXD` is UART0 TX). The C6's function-0 defaults that a reset
 leaves on the pads (SDIO, the JTAG MT pins) are left out of the table, so an
 unused pin does not read as SDIO; UART0 stays, because the ROM uses it.
+
+**The Memory page.** `Page::Memory` is one fixed page (the sidebar's
+Memory, Go > Memory, the palette's "Go to Memory") whose target lives in
+the workspace's single `views::memory::MemoryView`, so history never fills
+with near-duplicate pages. `InspectMemory { project, board }` (the project
+page's Inspect memory at the end of its tab bar, the board page's beside
+Rename, the palette's "Inspect memory of <project>") aims it and moves
+there. `MemoryView::aim` fills in what is missing: a project's board is its
+bound board when that is plugged in, else the only attached board when the
+project binds none; a board's project is the open project bound to it, else
+the one shown, else the first open one; arriving with neither keeps the
+target. The header holds a Project and a Board select; the crumb reads
+"Memory / <project> on <board>". Aiming is never done from a render: the
+workspace calls it from `navigate`, travel (`arrive`) and the action
+handler, and it calls `Store::inspect`.
+
+The store reads a project's footprint (`footprint::of_project` and
+`deps::hal`) on the background executor once the page asks for it and keeps
+it as `store::Firmware` behind an `Arc`, keyed by the ELF's modification
+time. Every poll stats the inspected projects' ELFs and reads again only
+when the time changed, keeping the previous result on screen while it
+reads, so a Build (the tab's own Build button, `Mode::Build`) shows up
+within a second; a read that finishes for an older time is dropped. A
+project with no release build is `Firmware::NotBuilt`, an empty state with
+Build; any other failure is a banner in `wording::error`'s words.
+
+The Firmware tab is one `ui::Page`: a line with the build's time, esp-hal
+version and chip, then a `UsageBar` per region that holds anything, split
+by `Footprint::sections_in` with the sections named for a person (Code,
+Constants, Initialised statics, ...; flash marks what is copied to RAM) and
+the stack as "the rest goes to the stack". What takes the space has a region
+switch and a symbol search; under it a crumb (region, section, crate, symbol)
+steps back up. A click on a bar's part narrows to that section, on a crate
+tile to that crate, on a symbol row opens its Details (name, mangled
+symbol, address, size, section, region, crate, kind) under the row. The
+narrowing is `Footprint::narrow`, cached in the `Explorer` by the ELF's
+sha256 and the query, and the search is `fuzzy::rank` over the narrowed
+symbols' names, cached by its text, so neither runs per frame. The list
+shows 25 rows and 100 more per Show more, never thousands. The other tabs
+(Flash, Variables, Pins) are added as their layers land.
 
 **The desktop app.** It follows Zed's structure for gpui code. State lives
 in a model entity, `store::Store`, which calls the core the way an op does

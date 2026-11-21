@@ -13,6 +13,10 @@ use std::path::Path;
 
 const STACK: &str = ".stack";
 pub const OTHER: &str = "Other";
+const PRIMITIVES: &[&str] = &[
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
 
 pub fn crate_label(krate: Option<&str>) -> &str {
     krate.unwrap_or(OTHER)
@@ -160,13 +164,23 @@ pub fn crate_of(path: &str) -> Option<String> {
             break;
         }
     }
-    let head = &rest[..rest.find("::")?];
-    let valid = !head.is_empty()
-        && head
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_')
-        && !head.starts_with(|character: char| character.is_ascii_digit());
-    valid.then(|| head.to_string())
+    let length = rest
+        .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+        .unwrap_or(rest.len());
+    let head = &rest[..length];
+    if head.is_empty() || head.starts_with(|character: char| character.is_ascii_digit()) {
+        return None;
+    }
+    if rest[length..].starts_with("::") {
+        return Some(head.to_string());
+    }
+    if !PRIMITIVES.contains(&head) {
+        return None;
+    }
+    match rest.find(" as ") {
+        Some(at) => crate_of(&rest[at + 4..]),
+        None => Some("core".to_string()),
+    }
 }
 
 fn demangled(name: &str) -> String {
@@ -717,8 +731,21 @@ mod tests {
         );
         assert_eq!(
             crate_of("<&mut [u8] as core::fmt::Debug>::fmt").as_deref(),
-            None
+            Some("core")
         );
+        assert_eq!(
+            crate_of("<&str as core::fmt::Debug>::fmt").as_deref(),
+            Some("core")
+        );
+        assert_eq!(
+            crate_of("<char>::escape_debug_ext").as_deref(),
+            Some("core")
+        );
+        assert_eq!(
+            crate_of("<u32 as esp_hal::Foo>::bar").as_deref(),
+            Some("esp_hal")
+        );
+        assert_eq!(crate_of("<Foo as core::fmt::Debug>::fmt"), None);
         assert_eq!(
             crate_of("<&mut esp_println::Printer as core::fmt::Write>::write_str").as_deref(),
             Some("esp_println")

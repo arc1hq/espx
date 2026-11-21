@@ -3,6 +3,9 @@ use gpui::{percentage, svg, Animation, AnimationExt, AssetSource, Rems, Result, 
 use std::borrow::Cow;
 use std::time::Duration;
 
+const CHIP: &str = r#"<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>"#;
+const MEMORY: &str = r#"<rect x="1.5" y="4" width="13" height="6.5" rx="1"/><path d="M4.5 6.5v1.5M7 6.5v1.5M9.5 6.5v1.5M12 6.5v1.5M3 10.5V13M5.5 10.5V12M8 10.5V13M10.5 10.5V12M13 10.5V13"/>"#;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
     ArrowDown,
@@ -30,6 +33,7 @@ pub enum IconName {
     Keyboard,
     LightBulb,
     Loader,
+    Memory,
     Moon,
     Option,
     Pause,
@@ -56,7 +60,7 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [IconName; 48] = [
+    pub const ALL: [IconName; 49] = [
         IconName::ArrowDown,
         IconName::ArrowLeft,
         IconName::ArrowRight,
@@ -82,6 +86,7 @@ impl IconName {
         IconName::Keyboard,
         IconName::LightBulb,
         IconName::Loader,
+        IconName::Memory,
         IconName::Moon,
         IconName::Option,
         IconName::Pause,
@@ -126,6 +131,7 @@ impl IconName {
             IconName::Keyboard => "icons/keyboard.svg",
             IconName::LightBulb => "icons/light_bulb.svg",
             IconName::Loader => "icons/loader.svg",
+            IconName::Memory => "icons/memory.svg",
             IconName::Moon => "icons/moon.svg",
             IconName::Pause => "icons/pause.svg",
             IconName::Pencil => "icons/pencil.svg",
@@ -168,9 +174,7 @@ impl IconName {
             IconName::ChevronDown => r#"<path d="M4.5 6.25 8 9.75l3.5-3.5"/>"#,
             IconName::ChevronLeft => r#"<path d="M9.75 4.5 6.25 8l3.5 3.5"/>"#,
             IconName::ChevronRight => r#"<path d="M6.25 4.5 9.75 8l-3.5 3.5"/>"#,
-            IconName::Chip => {
-                r#"<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>"#
-            }
+            IconName::Chip => CHIP,
             IconName::CircleCheck => {
                 r#"<circle cx="8" cy="8" r="5.75"/><path d="M5.6 8.2 7.2 9.8 10.4 6.4"/>"#
             }
@@ -217,6 +221,7 @@ impl IconName {
                 r#"<rect x="1.75" y="4" width="12.5" height="8" rx="1.5"/><path d="M4.5 6.75h.01M7 6.75h.01M9.5 6.75h.01M12 6.75h.01M5 9.5h6"/>"#
             }
             IconName::Loader => r#"<path d="M8 2.25a5.75 5.75 0 1 1-5.75 5.75"/>"#,
+            IconName::Memory => MEMORY,
             IconName::Play => {
                 r#"<path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5z"/>"#
             }
