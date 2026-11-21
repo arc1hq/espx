@@ -358,6 +358,89 @@ fn probe_reads_memory_and_pins_through_the_hub() {
     assert!(!hub.probing(&id), "an idle session closes");
 }
 
+#[test]
+#[ignore = "needs a connected board with a USB-JTAG, probe-rs and the tools from espx setup"]
+fn a_flash_pauses_the_probe_and_the_probe_resumes() {
+    use espx_core::board::{self, BoardId};
+    use espx_core::error::{Error, ErrorCode};
+    use espx_core::hub::Handle;
+    use espx_core::probe::Span;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let _board = BOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    let port = port();
+    let chip = chip();
+    let ws = workspace("probe-flash");
+    espx_ok(
+        &["new", "probed", "--chip", &chip, "--dir", path_str(&ws)],
+        &ws,
+    );
+    let project = ws.join("probed");
+    espx_ok(&["build"], &project);
+    let ports = board::ports(false).unwrap();
+    let id = BoardId::of(board::find(&ports, &port).expect("the board is plugged in"));
+    let handle = Arc::new(Handle::connect("espx e2e"));
+    let _server = handle.serve("espx e2e").ok();
+    let ram = espx_core::memory::regions(&chip)
+        .unwrap()
+        .iter()
+        .find(|region| region.kind == espx_core::memory::RegionKind::Ram)
+        .unwrap()
+        .windows[0]
+        .0;
+    let spans = [Span {
+        address: ram,
+        length: 64,
+    }];
+    handle.probe(&id, &chip, &spans, None).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (handle, stop, id, chip) = (
+            Arc::clone(&handle),
+            Arc::clone(&stop),
+            id.clone(),
+            chip.clone(),
+        );
+        std::thread::spawn(move || {
+            let mut outcomes = Vec::new();
+            while !stop.load(Ordering::SeqCst) {
+                outcomes.push(match handle.probe(&id, &chip, &spans, None) {
+                    Ok(_) => "read".to_string(),
+                    Err(Error::BoardLeased { holder, .. }) => format!("paused for {holder}"),
+                    Err(Error::Remote(report)) if report.code == ErrorCode::BoardLeased => {
+                        format!("paused: {}", report.message)
+                    }
+                    Err(other) => format!("failed: {other}"),
+                });
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            outcomes
+        })
+    };
+    espx_ok(&["flash", "--port", &port], &project);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    stop.store(true, Ordering::SeqCst);
+    let outcomes = watcher.join().unwrap();
+    eprintln!("probe during the flash: {outcomes:?}");
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| !outcome.starts_with("failed")),
+        "{outcomes:?}"
+    );
+    assert!(
+        outcomes.iter().any(|outcome| outcome.starts_with("paused")),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        outcomes.last().map(String::as_str),
+        Some("read"),
+        "{outcomes:?}"
+    );
+    handle.probe(&id, &chip, &spans, None).unwrap();
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 fn monitor_json_says_hello(project: &Path, port: &str) {
     let output = monitor_json_until(project, port, HELLO);
     let lines: Vec<&str> = output.lines().collect();

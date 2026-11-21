@@ -1943,8 +1943,9 @@ spawns it through `exec::spawn_guarded`, then `initialize`, `attach {chip,
 probe, coreConfigs: [{coreIndex: 0}]}` (no `programBinary`: reads need no
 ELF) and `configurationDone`, each a `Content-Length` framed JSON request
 whose answer is read on a thread into a channel and waited for with a
-deadline (`OPEN_DEADLINE` for the three, `READ_DEADLINE` for one tick of
-spans, both 2.5 s); a missed deadline kills the process group and is
+deadline (`OPEN_DEADLINE`, 1.2 s, for the three; `READ_DEADLINE`, 1 s, for
+one tick of spans; `CLOSE_DEADLINE`, 0.3 s, for `disconnect` and again for
+the exit); a missed deadline kills the process group and is
 `Error::ProbeTimeout`, and probe-rs exiting is `ProbeFailed` with its last
 stderr line. `readMemory` answers in base64 (`probe::base64`, hand-rolled).
 Attach neither resets nor halts the core ("Core is running"): on the C6 an
@@ -1980,8 +1981,8 @@ The hub owns the sessions (`Hub::probe(board, chip, spans, holder)`,
 itself and a client that dies leaks nothing: one `probing::Session` per
 board, opened on the first read for that chip (a read for another chip
 reopens it), and closed by a watcher thread after `IDLE` (3 s) without a
-read, so a rate of Off lets go of the probe. Phase 6's 1 Hz and 4 Hz rates
-keep it open. `Hub::probing(board)` says whether a session is open. The
+read, so a reader that stops reading lets go of the probe, while reads
+at 1 Hz or 4 Hz keep it open. `Hub::probing(board)` says whether a session is open. The
 reader thread is never paused for a probe: JTAG and the serial port are
 different USB interfaces.
 
@@ -1995,13 +1996,14 @@ holders of exclusive turns and the holder of the probing turn. `Hub::exclusive`
 (flash, reset, borrow), `Hub::lease` and an `attach` that resets (whose
 reset the reader does on its thread; `open` waits for its `started` signal)
 take an exclusive turn: it blocks new probes, waits up to `EXCLUSIVE_WAIT`
-(3 s, longer than any probe deadline) for the probe in flight, then closes
+(3 s, longer than one probe turn's deadlines together: a close for another
+chip, 0.6 s, an open, 1.2 s, and a tick, 1 s) for the probe in flight, then closes
 the board's DAP session and only then touches the port; a probe still in
 flight after the wait fails the exclusive call with `BoardLeased` naming
 the prober, never an overlap. A probe waits up to `PROBE_WAIT` (1 s) while
 an exclusive turn runs or another holder has an explicit lease, then fails
-with `BoardLeased` naming the flasher or the leaseholder (what Phase 6
-shows as "Paused while <holder> flashes the board"); the leaseholder itself
+with `BoardLeased` naming the flasher or the leaseholder, so a watcher can
+say who it waits for; the leaseholder itself
 may probe, and two probes take turns. Across processes the served hub
 serializes everything; for processes that each run a local hub, every
 session holds a lock file in `paths::probe_locks()` (`~/.espx/probe/<board>.lock`,

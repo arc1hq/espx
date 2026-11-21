@@ -14,9 +14,9 @@ use std::process::ChildStdin;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-pub const OPEN_DEADLINE: Duration = Duration::from_millis(2500);
-pub const READ_DEADLINE: Duration = Duration::from_millis(2500);
-pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
+pub const OPEN_DEADLINE: Duration = Duration::from_millis(1200);
+pub const READ_DEADLINE: Duration = Duration::from_millis(1000);
+pub const CLOSE_DEADLINE: Duration = Duration::from_millis(300);
 pub const MAX_READ: u64 = 16 * 1024;
 const NATIVE_USB: u16 = 0x303a;
 

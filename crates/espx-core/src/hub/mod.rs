@@ -420,7 +420,6 @@ impl Hub {
         };
         let reset = options.reset;
         let thread = std::thread::spawn(move || reader.run(link, reset));
-        let _ = ready.recv_timeout(RECONNECT);
         if let Some(slot) = self.slots().get_mut(&id) {
             slot.open = Some(Open {
                 session,
@@ -431,6 +430,7 @@ impl Hub {
                 thread: Some(thread),
             });
         }
+        let _ = ready.recv_timeout(RECONNECT);
         Ok(Attached {
             session,
             joined: false,
