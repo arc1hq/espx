@@ -3,7 +3,7 @@ use super::monitor;
 use crate::output::{self, emit, ok, step};
 use espx_core::board::BoardId;
 use espx_core::cargo::{self, Project};
-use espx_core::config::ProjectConfig;
+use espx_core::config::{BoardTarget, ProjectConfig};
 use espx_core::error::Error;
 use espx_core::event::Event;
 use espx_core::hub::{FlashOptions, Handle};
@@ -50,7 +50,9 @@ pub fn run(
     let port = target.as_ref().map(|target| target.port.as_str());
     let hub = Handle::connect(CLIENT);
     if monitor && !json && terminal && !hub.is_remote() {
-        return cargo::flash(&project, port, baud, true, true, extra, sink(false));
+        return outside(&hub, target.as_ref(), port, |port| {
+            cargo::flash(&project, port, baud, true, true, extra, sink(false))
+        });
     }
     let options = FlashOptions {
         baud,
@@ -93,7 +95,9 @@ pub fn run(
             )
             .inspect_err(|_| explain(needs.as_ref()))?;
         }
-        _ => cargo::flash(&project, port, baud, false, interactive, extra, sink(json))?,
+        _ => outside(&hub, target.as_ref(), port, |port| {
+            cargo::flash(&project, port, baud, false, interactive, extra, sink(json))
+        })?,
     }
     if json {
         emit(&Event::Done);
@@ -101,6 +105,20 @@ pub fn run(
         ok("flashed");
     }
     Ok(())
+}
+
+pub fn outside<T>(
+    hub: &Handle,
+    target: Option<&BoardTarget>,
+    port: Option<&str>,
+    work: impl FnOnce(Option<&str>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    match target {
+        Some(target) => hub.borrow(&BoardId(target.id.clone()), None, |port| {
+            work(Some(&port.path))
+        }),
+        None => work(port),
+    }
 }
 
 pub fn explain(needs: Option<&NeedsHuman>) {

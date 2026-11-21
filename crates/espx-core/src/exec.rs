@@ -250,15 +250,30 @@ const STDERR_TAIL: usize = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Group(u32);
 
+const GONE: Duration = Duration::from_secs(2);
+
 impl Group {
-    pub fn kill(self) {
+    fn signal(self, signal: &str) -> bool {
         let group = format!("-{}", self.0);
-        let _ = Command::new("kill")
-            .args(["-s", "KILL", "--", &group])
+        Command::new("kill")
+            .args(["-s", signal, "--", &group])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    pub fn kill(self) {
+        self.signal("KILL");
+    }
+
+    fn kill_and_wait(self) {
+        self.kill();
+        let deadline = Instant::now() + GONE;
+        while self.signal("0") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -333,12 +348,13 @@ impl Piped {
         let deadline = Instant::now() + grace;
         loop {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
-                self.group.kill();
+                self.group.kill_and_wait();
                 return true;
             }
             if Instant::now() >= deadline {
                 self.group.kill();
                 let _ = self.child.wait();
+                self.group.kill_and_wait();
                 return false;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -351,6 +367,7 @@ impl Drop for Piped {
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             self.group.kill();
             let _ = self.child.wait();
+            self.group.kill_and_wait();
         }
     }
 }

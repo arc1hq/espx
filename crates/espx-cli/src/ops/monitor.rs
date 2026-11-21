@@ -66,14 +66,9 @@ pub fn run(args: &Args) -> Result<(), Error> {
         ""
     };
     step(&format!("monitoring{}{hint}", where_at(&target, args.baud)));
-    espflash::monitor(
-        Some(&target.port),
-        args.baud,
-        elf.as_deref(),
-        defmt,
-        terminal,
-        args.extra,
-    )
+    super::flash::outside(&hub, Some(&target), None, |port| {
+        espflash::monitor(port, args.baud, elf.as_deref(), defmt, terminal, args.extra)
+    })
 }
 
 const CLIENT: &str = "espx monitor";

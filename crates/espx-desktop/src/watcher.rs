@@ -104,6 +104,7 @@ enum Part {
 #[derive(Default)]
 struct Request {
     generation: u64,
+    chip: &'static str,
     plan: Plan,
     every: Option<Duration>,
 }
@@ -162,7 +163,10 @@ impl Watcher {
             hub,
             parts: Vec::new(),
             generation: 0,
-            request: Arc::new(Mutex::new(Request::default())),
+            request: Arc::new(Mutex::new(Request {
+                chip: chip.id,
+                ..Request::default()
+            })),
             cancel: Arc::new(AtomicBool::new(false)),
             running: false,
             started: Instant::now(),
@@ -361,6 +365,7 @@ impl Watcher {
         {
             let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
             request.generation = self.generation;
+            request.chip = self.chip.id;
             request.plan = plan;
             request.every = every;
         }
@@ -385,11 +390,10 @@ impl Watcher {
         let (sender, receiver) = mpsc::channel();
         let hub = Arc::clone(&self.hub);
         let board = self.board.clone();
-        let chip = self.chip.id;
         let request = Arc::clone(&self.request);
         let spawned = thread::Builder::new()
             .name(format!("espx-watch-{board}"))
-            .spawn(move || work(&hub, &board, chip, &request, &cancel, &sender));
+            .spawn(move || work(&hub, &board, &request, &cancel, &sender));
         if let Err(error) = spawned {
             self.state = Watching::Failed {
                 code: ErrorCode::Spawn,
@@ -502,7 +506,6 @@ impl Drop for Watcher {
 fn work(
     hub: &Hub,
     board: &BoardId,
-    chip: &str,
     request: &Mutex<Request>,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
@@ -514,9 +517,14 @@ fn work(
         if cancel.load(Ordering::SeqCst) {
             return;
         }
-        let (generation, plan, every) = {
+        let (generation, chip, plan, every) = {
             let request = request.lock().unwrap_or_else(PoisonError::into_inner);
-            (request.generation, request.plan.clone(), request.every)
+            (
+                request.generation,
+                request.chip,
+                request.plan.clone(),
+                request.every,
+            )
         };
         let Some(every) = every else {
             thread::sleep(IDLE_POLL);

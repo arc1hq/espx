@@ -22,6 +22,7 @@ struct Use {
     exclusive: Vec<String>,
     probing: Option<String>,
     file: Option<File>,
+    locking: bool,
 }
 
 pub struct Open {
@@ -54,6 +55,7 @@ pub struct Gate {
 pub struct Turn<'a> {
     gate: &'a Gate,
     board: BoardId,
+    holder: String,
     exclusive: bool,
 }
 
@@ -62,7 +64,13 @@ impl Drop for Turn<'_> {
         let mut uses = lock(&self.gate.uses);
         let entry = uses.entry(self.board.clone()).or_default();
         if self.exclusive {
-            entry.exclusive.pop();
+            if let Some(index) = entry
+                .exclusive
+                .iter()
+                .rposition(|holder| *holder == self.holder)
+            {
+                entry.exclusive.remove(index);
+            }
             if entry.exclusive.is_empty() {
                 entry.file = None;
             }
@@ -153,6 +161,7 @@ impl Gate {
                 return Ok(Turn {
                     gate: self,
                     board: board.clone(),
+                    holder: holder.to_string(),
                     exclusive: false,
                 });
             }
@@ -182,6 +191,7 @@ impl Gate {
         let turn = Turn {
             gate: self,
             board: board.clone(),
+            holder: holder.to_string(),
             exclusive: true,
         };
         loop {
@@ -201,26 +211,55 @@ impl Gate {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        let needs_file = uses
-            .get(board)
-            .is_some_and(|entry| entry.file.is_none() && entry.exclusive.len() == 1);
         drop(uses);
         self.close(board);
-        if needs_file {
-            if let Some(path) = self.lock_path(board) {
-                let file = loop {
-                    if let Some(file) = Gate::try_file(&path)? {
-                        break file;
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(leased(board, OTHER_PROCESS));
-                    }
-                    std::thread::sleep(POLL);
-                };
-                lock(&self.uses).entry(board.clone()).or_default().file = Some(file);
-            }
+        if let Some(path) = self.lock_path(board) {
+            self.hold_file(board, &path, deadline)?;
         }
         Ok(turn)
+    }
+
+    fn hold_file(&self, board: &BoardId, path: &Path, deadline: Instant) -> Result<(), Error> {
+        let mut uses = lock(&self.uses);
+        loop {
+            let entry = uses.entry(board.clone()).or_default();
+            if entry.file.is_some() {
+                return Ok(());
+            }
+            if !entry.locking {
+                entry.locking = true;
+                drop(uses);
+                let file = Gate::wait_file(board, path, deadline);
+                uses = lock(&self.uses);
+                let entry = uses.entry(board.clone()).or_default();
+                entry.locking = false;
+                let held = file.map(|file| entry.file = Some(file));
+                drop(uses);
+                self.changed.notify_all();
+                return held;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(leased(board, OTHER_PROCESS));
+            }
+            uses = self
+                .changed
+                .wait_timeout(uses, deadline.saturating_duration_since(now).min(POLL))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    fn wait_file(board: &BoardId, path: &Path, deadline: Instant) -> Result<File, Error> {
+        loop {
+            if let Some(file) = Gate::try_file(path)? {
+                return Ok(file);
+            }
+            if Instant::now() >= deadline {
+                return Err(leased(board, OTHER_PROCESS));
+            }
+            std::thread::sleep(POLL);
+        }
     }
 
     pub fn session(&self, board: &BoardId) -> Arc<Mutex<Session>> {

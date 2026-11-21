@@ -1096,7 +1096,7 @@ the socket a `None` holder is the client's name, so leases and
 Every CLI command that opens a board connects first. `monitor`, `run` and
 `flash --monitor` take the owned-monitor path when a hub is served (even in
 a terminal, because `espflash monitor` cannot open a port the server holds;
-trailing `--` arguments still go to espflash directly), plain `flash`
+trailing `--` arguments still go to espflash, inside `hub.borrow`), plain `flash`
 without `-i` flashes through `hub.flash` (a local hub when nobody serves),
 so espflash's lines are printed one by one and the progress bar is espx's
 own (see Flash progress), and `erase`, `info` and `devices --probe`
@@ -1460,7 +1460,7 @@ so compile errors come back the same way and an oversized image never
 reaches the board. `hub.flash` itself cannot be cancelled mid-write; a
 cancelled flash job stops after the write.
 
-**Jobs.** `setup`, `build`, `flash`, `erase` and `run` are jobs
+**Jobs.** `setup`, `build`, `flash`, `erase`, `run` and `flash_read` are jobs
 (`catalog::JOBS`): `Jobs::start` runs the work in `spawn_blocking` and the
 call waits `wait_s` (default 25 s). Done in time, the call returns the
 result; otherwise `{job, state: "running", tail, progress}` and the job
@@ -2004,7 +2004,10 @@ holding the debug port and polling the core. It runs the program under `sh
 once a second and kills the child with SIGKILL when the parent is gone; the
 child keeps the real stdin through fd 3, because POSIX gives an
 asynchronous command `/dev/null`. The child runs in its own process group,
-which `Group::kill` and `Piped::finish` kill whole.
+which `Group::kill` and `Piped::finish` kill whole; `finish` (and dropping a
+`Piped`) then waits up to 2 s until no process of the group is left, so a
+probe-rs killed in the middle of a read (`ProbeTimeout`) has exited before
+the probe turn ends and the gate lets a flash or a reset in.
 
 The hub owns the sessions (`Hub::probe(board, chip, spans, holder)`,
 `Handle::probe`, the wire's `probe`), so a client never holds probe-rs
@@ -2022,7 +2025,9 @@ power cycle, so a probe never overlaps a flash, a reset or a borrow. The
 lease table cannot gate it (a watcher holding a lease would refuse every
 flash, and the desktop uses one holder for all of its own work), so
 `probing::Gate` keeps its own per-board state behind a `Condvar`: the
-holders of exclusive turns and the holder of the probing turn. `Hub::exclusive`
+holders of exclusive turns (each turn removes its own entry when it ends,
+so a probe names a holder that is still using the board) and the holder
+of the probing turn. `Hub::exclusive`
 (flash, reset, borrow), `Hub::lease` and an `attach` that resets (whose
 reset the reader does on its thread; `open` waits for its `started` signal)
 take an exclusive turn: it blocks new probes, waits up to `EXCLUSIVE_WAIT`
@@ -2037,14 +2042,19 @@ say who it waits for; the leaseholder itself
 may probe, and two probes take turns. Across processes the served hub
 serializes everything; for processes that each run a local hub, every
 session holds a lock file in `paths::probe_locks()` (`~/.espx/probe/<board>.lock`,
-`File::try_lock`) and every exclusive turn takes the same lock, waiting up
-to `EXCLUSIVE_WAIT`, so a flash in another espx process fails with
+`File::try_lock`) and every exclusive turn holds the same lock, waiting up
+to `EXCLUSIVE_WAIT` (one turn of the process tries the file at a time; the
+others wait for it and none goes ahead before the lock is held), so a flash in another espx process fails with
 `BoardLeased` ("another espx process") instead of resetting a board being
 read. `Hub::new()` and the MCP server's hub use the lock files;
 `Hub::with_backend` alone does not (`probe_locks` turns them on), so the
-hub tests touch nothing in `~/.espx`. Flashes that bypass the hub (`espx
-flash -i`, the interactive `run` and `monitor` in a terminal, a plain
-`espflash`) are outside the gate. Measured once on the C6: an idle, attached
+hub tests touch nothing in `~/.espx`. The CLI paths that run espflash on
+the terminal (`flash -i`, `run` and `flash --monitor` in a terminal when
+nobody serves, `monitor` in a terminal or with trailing `--` arguments) run
+it inside `hub.borrow` when the board resolved (`ops::flash::outside`), so
+a served hub pauses its reader and its probes for as long as espflash has
+the port; only `flash -i` with no board resolved (espflash asks which) and
+a plain `espflash` are outside the gate. Measured once on the C6: an idle, attached
 DAP session survives a flash that writes and the resets around it (the
 board kept running and the next read worked), so the danger is a read in
 flight, which the gate rules out; the session is closed around exclusive

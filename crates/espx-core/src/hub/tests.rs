@@ -1619,6 +1619,65 @@ fn a_probe_session_in_another_process_holds_off_its_flashes() {
 }
 
 #[test]
+fn every_exclusive_turn_waits_for_the_other_process_to_let_go() {
+    let fake = Fake::new();
+    let locks = std::env::temp_dir().join(format!("espx-probe-turns-{}", std::process::id()));
+    let ours =
+        Hub::with_backend(Arc::clone(&fake) as Arc<dyn Backend>, LIMITS).probe_locks(locks.clone());
+    let theirs =
+        Hub::with_backend(Arc::clone(&fake) as Arc<dyn Backend>, LIMITS).probe_locks(locks.clone());
+    let board = BoardId::from(C6);
+    theirs.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    let reading = AtomicBool::new(true);
+    let results: Vec<Result<(), Error>> = std::thread::scope(|scope| {
+        let (theirs, board, reading) = (&theirs, &board, &reading);
+        scope.spawn(move || {
+            while reading.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(250));
+                let _ = theirs.probe(board, "esp32c6", &[COUNTER], None);
+            }
+        });
+        let turns: Vec<_> = (0..2)
+            .map(|delay| {
+                let ours = &ours;
+                scope.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(200 * delay));
+                    ours.gate.exclusive(board, "espx desktop").map(drop)
+                })
+            })
+            .collect();
+        let results = turns.into_iter().map(|turn| turn.join().unwrap()).collect();
+        reading.store(false, Ordering::SeqCst);
+        results
+    });
+    for result in &results {
+        assert!(
+            matches!(result, Err(Error::BoardLeased { holder, .. }) if holder == "another espx process"),
+            "{results:?}"
+        );
+    }
+    drop(theirs);
+    assert!(ours.gate.exclusive(&board, "espx desktop").is_ok());
+    let _ = std::fs::remove_dir_all(&locks);
+}
+
+#[test]
+fn a_probe_names_the_holder_still_using_the_board() {
+    let gate = probing::Gate::new(None);
+    let board = BoardId::from(C6);
+    let flash = gate.exclusive(&board, "espx flash").unwrap();
+    let agent = gate.exclusive(&board, "espx mcp (claude-code)").unwrap();
+    drop(flash);
+    let refused = gate.probe(&board, "espx desktop", || None).map(drop);
+    assert!(
+        matches!(&refused, Err(Error::BoardLeased { holder, .. }) if holder == "espx mcp (claude-code)"),
+        "{refused:?}"
+    );
+    drop(agent);
+    assert!(gate.probe(&board, "espx desktop", || None).is_ok());
+}
+
+#[test]
 fn a_client_reads_memory_through_the_served_hub() {
     let fake = Fake::new();
     let hub = hub(&fake, LIMITS);

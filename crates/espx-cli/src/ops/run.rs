@@ -35,15 +35,9 @@ pub fn run(
             project.describe(),
             target.port
         ));
-        return cargo::flash(
-            &project,
-            Some(&target.port),
-            baud,
-            true,
-            true,
-            extra,
-            sink(false),
-        );
+        return super::flash::outside(&hub, Some(&target), None, |port| {
+            cargo::flash(&project, port, baud, true, true, extra, sink(false))
+        });
     }
     step(&format!(
         "building and flashing {} on {} (cargo espflash flash --release)",
