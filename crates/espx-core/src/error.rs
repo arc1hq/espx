@@ -192,6 +192,17 @@ pub enum Error {
     #[error("probe-rs could not read the board: {detail}. Try again; if it keeps failing, unplug the board and plug it back in.")]
     ProbeFailed { detail: String },
 
+    #[error("the firmware {elf} has no symbol named '{name}'. `espx memory size --region RAM` lists its statics; build the project again if you just added it.")]
+    UnknownSymbol { name: String, elf: String },
+
+    #[error(
+        "could not tell which chip {board} has. Run this in the board's project, or pass --chip."
+    )]
+    BoardChipUnknown { board: String },
+
+    #[error("espx does not know the {chip}'s GPIO registers yet, so it cannot read its pins. Pins are read on the ESP32-C6 and ESP32-S3; memory can be read on every chip with a USB-JTAG.")]
+    PinsUnknown { chip: String },
+
     #[error("{}", memory_range(chip, *address, *length))]
     MemoryRange {
         chip: String,
@@ -324,6 +335,9 @@ pub enum ErrorCode {
     ProbeBusy,
     ProbeTimeout,
     ProbeFailed,
+    UnknownSymbol,
+    BoardChipUnknown,
+    PinsUnknown,
     MemoryRange,
     BoardLeased,
     BoardGone,
@@ -411,6 +425,9 @@ impl Error {
             Error::ProbeBusy { .. } => ErrorCode::ProbeBusy,
             Error::ProbeTimeout => ErrorCode::ProbeTimeout,
             Error::ProbeFailed { .. } => ErrorCode::ProbeFailed,
+            Error::UnknownSymbol { .. } => ErrorCode::UnknownSymbol,
+            Error::BoardChipUnknown { .. } => ErrorCode::BoardChipUnknown,
+            Error::PinsUnknown { .. } => ErrorCode::PinsUnknown,
             Error::MemoryRange { .. } => ErrorCode::MemoryRange,
             Error::BoardLeased { .. } => ErrorCode::BoardLeased,
             Error::BoardGone { .. } => ErrorCode::BoardGone,
@@ -446,6 +463,20 @@ impl Error {
             ErrorCode::ProbeMissing => Error::ProbeMissing,
             ErrorCode::ProbeTimeout => Error::ProbeTimeout,
             _ => Error::Remote(report),
+        }
+    }
+
+    pub fn leased_by(&self) -> Option<String> {
+        match self {
+            Error::BoardLeased { holder, .. } => Some(holder.clone()),
+            Error::Remote(report) if report.code == ErrorCode::BoardLeased => Some(
+                report
+                    .message
+                    .split_once(" is leased by ")
+                    .and_then(|(_, rest)| rest.split_once(". Wait"))
+                    .map_or_else(String::new, |(holder, _)| holder.to_string()),
+            ),
+            _ => None,
         }
     }
 
@@ -546,6 +577,9 @@ mod tests {
         let remote = Error::from_report(leased.report());
         assert!(matches!(remote, Error::Remote(_)));
         assert_eq!(remote.report(), leased.report());
+        assert_eq!(leased.leased_by().as_deref(), Some("espx desktop"));
+        assert_eq!(remote.leased_by().as_deref(), Some("espx desktop"));
+        assert_eq!(Error::ProbeTimeout.leased_by(), None);
         assert!(matches!(
             Error::from_report(Error::Interrupted.report()),
             Error::Interrupted

@@ -463,6 +463,9 @@ impl Workspace {
     fn leave(&mut self, next: &Page, cx: &mut Context<Workspace>) {
         if self.page == Page::Memory && *next != Page::Memory {
             self.store.update(cx, |store, _| store.stop_inspecting());
+            if let Some(view) = &self.memory {
+                view.update(cx, memory::MemoryView::hide);
+            }
         }
     }
 
@@ -502,8 +505,11 @@ impl Workspace {
         });
     }
 
-    fn current_project(&self) -> Option<ProjectId> {
-        self.page.project()
+    fn current_project(&self, cx: &App) -> Option<ProjectId> {
+        match (&self.page, &self.memory) {
+            (Page::Memory, Some(view)) => view.read(cx).project(),
+            _ => self.page.project(),
+        }
     }
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -512,7 +518,9 @@ impl Workspace {
             return;
         }
         let travel = self.travel(cx);
-        let commands = command_palette::commands(self.store.read(cx), &self.page, travel, cx);
+        let current = self.current_project(cx);
+        let commands =
+            command_palette::commands(self.store.read(cx), &self.page, current, travel, cx);
         let previous_focus = self.focus.clone();
         let palette = cx.new(|cx| CommandPalette::new(commands, previous_focus, window, cx));
         let dismissed = cx.subscribe_in(
@@ -685,14 +693,14 @@ impl Workspace {
     }
 
     fn start_current(&mut self, mode: Mode, cx: &mut Context<Workspace>) {
-        if let Some(id) = self.current_project() {
+        if let Some(id) = self.current_project(cx) {
             self.store.update(cx, |store, cx| store.start(id, mode, cx));
         }
     }
 
     fn stop_current(&mut self, cx: &mut Context<Workspace>) {
         let id = self
-            .current_project()
+            .current_project(cx)
             .or_else(|| self.store.read(cx).running(cx));
         if let Some(id) = id {
             self.store.update(cx, |store, cx| store.stop(id, cx));
@@ -814,7 +822,7 @@ impl Workspace {
     }
 
     fn crumb_actions(&self, cx: &App) -> Option<AnyElement> {
-        let id = self.current_project()?;
+        let id = self.current_project(cx)?;
         let store = self.store.read(cx);
         let busy = store.busy(id, cx);
         let running = store.session(id).is_some_and(|session| {
@@ -1368,7 +1376,7 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(|workspace, _: &RunAndRecord, _, cx| {
-            if let Some(id) = workspace.current_project() {
+            if let Some(id) = workspace.current_project(cx) {
                 workspace
                     .store
                     .update(cx, |store, cx| store.run_and_record(id, cx));

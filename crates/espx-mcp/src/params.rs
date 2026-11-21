@@ -7,6 +7,7 @@ const PORT: &str = "Board to use: a serial port such as /dev/cu.usbmodem101, a b
 const WAIT: &str = "Seconds to wait for the result (default 25). If the work is not done by then the call returns {job, state: \"running\"} and keeps going; continue with job_wait.";
 const EXPECT: &str = "Regexes that must match log lines in this order; the call succeeds once the last one matches. `until` is a one-pattern shorthand that goes first.";
 const REJECT: &str = "Regexes that must not match any log line or panic message; the first match stops the read and fails it, for example `panicked|Guru`.";
+const CHIP: &str = "The board's chip, such as esp32c6. Omit it when the project's target or the board's USB ids say it.";
 const SESSION: &str =
     "Monitor session from monitor_start or run. Optional when exactly one session is open.";
 
@@ -147,6 +148,48 @@ pub struct MemoryMap {
         description = "How many crates and symbols to return, biggest first (default 20, at most 200)."
     )]
     pub top: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryRead {
+    #[schemars(
+        description = "A static of the project's release build, by its name (COUNTER) or full path (memtest::COUNTER). Its address and size come from that build, so the board should run it (board_firmware tells)."
+    )]
+    pub symbol: Option<String>,
+    #[schemars(
+        description = "Or an address in RAM or RTC memory: a number, or a string in decimal or 0x hex. Give symbol or address, not both."
+    )]
+    pub address: Option<Number>,
+    #[schemars(
+        description = "How many bytes to read: the static's size, else the type's width, else 4. At most 1024 are returned."
+    )]
+    pub length: Option<Number>,
+    #[serde(rename = "as")]
+    #[schemars(
+        rename = "as",
+        description = "How to read the bytes: u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool or hex. Default: from the size (1, 2, 4 or 8 bytes as unsigned, else hex)."
+    )]
+    pub kind: Option<String>,
+    #[schemars(description = CHIP)]
+    pub chip: Option<String>,
+    #[schemars(description = PORT)]
+    pub port: Option<String>,
+    #[schemars(description = DIR)]
+    pub dir: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PinsRead {
+    #[schemars(description = "Only these GPIO numbers. Omit it for every GPIO.")]
+    pub gpio: Option<Vec<u8>>,
+    #[schemars(description = CHIP)]
+    pub chip: Option<String>,
+    #[schemars(description = PORT)]
+    pub port: Option<String>,
+    #[schemars(description = DIR)]
+    pub dir: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]

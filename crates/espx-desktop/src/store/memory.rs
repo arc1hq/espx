@@ -1,9 +1,11 @@
 use super::{BoardTask, Report, Store};
 use crate::live::ProjectId;
 use crate::session::{Mode, Phase, HOLDER};
+use crate::watcher::Watcher;
 use crate::wording;
 use espx_core::board::BoardId;
 use espx_core::cargo::Project;
+use espx_core::chips::Chip;
 use espx_core::deps;
 use espx_core::espflash;
 use espx_core::event::now_ms;
@@ -12,7 +14,7 @@ use espx_core::image::{self, FlashRead};
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
 use espx_desktop::ui::bytes_text;
-use gpui::Context;
+use gpui::{AppContext, Context, Entity};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -73,6 +75,25 @@ fn read(project: &Project, modified: u64) -> Result<Built, Error> {
 }
 
 impl Store {
+    pub fn watcher(
+        &mut self,
+        board: &str,
+        chip: &'static Chip,
+        cx: &mut Context<Store>,
+    ) -> Entity<Watcher> {
+        let hub = Arc::clone(&self.hub);
+        let watcher = self
+            .watchers
+            .entry(board.to_ascii_lowercase())
+            .or_insert_with(|| {
+                let id = BoardId(board.to_string());
+                cx.new(|_| Watcher::new(id, chip, hub))
+            })
+            .clone();
+        watcher.update(cx, |watcher, cx| watcher.set_chip(chip, cx));
+        watcher
+    }
+
     pub fn firmware(&self, id: ProjectId) -> Option<&Firmware> {
         self.inspected.get(&id).map(|inspected| &inspected.firmware)
     }

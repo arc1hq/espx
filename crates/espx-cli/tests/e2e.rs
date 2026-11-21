@@ -441,6 +441,112 @@ fn a_flash_pauses_the_probe_and_the_probe_resumes() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+const COUNTING: &str = r"#![no_std]
+#![no_main]
+
+use core::sync::atomic::{AtomicU32, Ordering};
+use esp_backtrace as _;
+use esp_hal::gpio::{Level, Output, OutputConfig};
+use esp_hal::main;
+use esp_hal::time::{Duration, Instant};
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+pub static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+#[main]
+fn main() -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default());
+    let mut led = Output::new(peripherals.GPIO15, Level::High, OutputConfig::default());
+    loop {
+        COUNTER.fetch_add(1, Ordering::Relaxed);
+        led.toggle();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(250) {}
+    }
+}
+";
+
+fn flash_counting(ws: &Path, name: &str, port: &str) -> PathBuf {
+    let chip = chip();
+    espx_ok(
+        &[
+            "new",
+            name,
+            "--chip",
+            &chip,
+            "-o",
+            "esp-backtrace",
+            "--dir",
+            path_str(ws),
+        ],
+        ws,
+    );
+    let project = ws.join(name);
+    std::fs::write(project.join("src/bin/main.rs"), COUNTING).unwrap();
+    espx_ok(&["flash", "--port", port], &project);
+    project
+}
+
+#[test]
+#[ignore = "needs a connected board with a USB-JTAG, probe-rs and the tools from espx setup"]
+fn memory_peek_reads_the_counter() {
+    let _board = BOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    let port = port();
+    let ws = workspace("peek");
+    let project = flash_counting(&ws, "peeked", &port);
+    let read = || {
+        let output = espx_ok(
+            &["memory", "peek", "COUNTER", "--port", &port, "--json"],
+            &project,
+        );
+        let reading: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reading["name"], "peeked::COUNTER", "{reading}");
+        assert_eq!(reading["kind"], "u32", "{reading}");
+        reading["number"].as_f64().unwrap()
+    };
+    let first = read();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let second = read();
+    eprintln!("COUNTER: {first} then {second}");
+    assert!(second > first, "{first} then {second}");
+    let human = espx_ok(&["memory", "peek", "COUNTER", "--port", &port], &project);
+    assert!(
+        stdout(&human).contains("peeked::COUNTER = "),
+        "{}",
+        stdout(&human)
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[ignore = "needs a connected board with a USB-JTAG, probe-rs and the tools from espx setup"]
+fn memory_pins_see_the_led_toggle() {
+    let _board = BOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    let port = port();
+    let ws = workspace("pins");
+    let project = flash_counting(&ws, "toggled", &port);
+    let mut levels = std::collections::BTreeSet::new();
+    let started = std::time::Instant::now();
+    while levels.len() < 2 && started.elapsed() < std::time::Duration::from_secs(10) {
+        let output = espx_ok(&["memory", "pins", "--port", &port, "--json"], &project);
+        let pins: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let led = pins["pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pin| pin["gpio"] == 15)
+            .expect("GPIO15 in the pins")
+            .clone();
+        assert_eq!(led["direction"], "output", "{led}");
+        levels.insert(led["driven"].as_bool().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    eprintln!("GPIO15 was seen {levels:?}");
+    assert_eq!(levels.len(), 2, "GPIO15 did not toggle: {levels:?}");
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 fn monitor_json_says_hello(project: &Path, port: &str) {
     let output = monitor_json_until(project, port, HELLO);
     let lines: Vec<&str> = output.lines().collect();

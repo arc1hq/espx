@@ -6,6 +6,7 @@ use super::{
     SelectTheme, ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar,
     ToggleTheme, Travel,
 };
+use crate::live::ProjectId;
 use crate::live::Setup;
 use crate::session::Phase;
 use crate::store::Store;
@@ -34,9 +35,14 @@ impl Command {
     }
 }
 
-pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Command> {
+pub fn commands(
+    store: &Store,
+    page: &Page,
+    current: Option<ProjectId>,
+    travel: Travel,
+    cx: &App,
+) -> Vec<Command> {
     let mut commands = Vec::new();
-    let current = page.project();
     let phase = |id| store.session(id).map(|session| &session.read(cx).phase);
     if let Some(opened) = current.and_then(|id| store.project(id)) {
         let running = matches!(phase(opened.id), Some(Phase::Running { .. }));

@@ -745,6 +745,77 @@ pub fn print_board_flash(
     }
 }
 
+pub fn print_json_line<T: Serialize>(value: &T) {
+    if let Ok(text) = serde_json::to_string(value) {
+        println!("{text}");
+    }
+}
+
+pub fn print_reading(reading: &espx_core::peek::Reading) {
+    settle();
+    let target = &reading.target;
+    println!("{} = {}", target.label().bold(), reading.value.bold());
+    let section = target
+        .section
+        .as_deref()
+        .map_or_else(String::new, |section| format!(" in {section}"));
+    let truncated = if reading.truncated {
+        ", the first 1024 read"
+    } else {
+        ""
+    };
+    println!(
+        "  {} at {:#010x}, {}{section}{truncated}",
+        reading.kind.name(),
+        target.address,
+        bytes(target.size)
+    );
+    if let Some(data) = espx_core::event::unhex(&reading.hex) {
+        for line in espx_core::image::hex_lines(target.address, &data) {
+            println!("  {}", line.dimmed());
+        }
+    }
+}
+
+fn elapsed(since: std::time::Duration) -> String {
+    format!("{:>8.1} s", since.as_secs_f64())
+}
+
+pub fn print_reading_change(since: std::time::Duration, reading: &espx_core::peek::Reading) {
+    settle();
+    println!("{}  {}", elapsed(since).dimmed(), reading.value);
+}
+
+fn pin_row(pin: &espx_core::gpio::PinState) -> String {
+    let level = if pin.shown_level() { "high" } else { "low" };
+    let direction = if pin.is_output() { "output" } else { "input" };
+    let function = pin.label.as_deref().unwrap_or("GPIO");
+    format!("GPIO{:<3} {level:<5} {direction:<7} {function}", pin.gpio)
+}
+
+pub fn print_pins(chip: &Chip, pins: &[espx_core::gpio::PinState]) {
+    settle();
+    println!("{} {}", "Pins of the".bold(), chip.name.bold());
+    for pin in pins {
+        let pad = format!(
+            "{}{}, drive {}",
+            pin.pad.pull.label(),
+            if pin.pad.input_enabled {
+                ", input on"
+            } else {
+                ""
+            },
+            pin.pad.drive
+        );
+        println!("  {}  {}", pin_row(pin), pad.dimmed());
+    }
+}
+
+pub fn print_pin_change(since: std::time::Duration, pin: &espx_core::gpio::PinState) {
+    settle();
+    println!("{}  {}", elapsed(since).dimmed(), pin_row(pin));
+}
+
 pub fn print_hex(address: u64, data: &[u8]) {
     for line in espx_core::image::hex_lines(address, data) {
         println!("{line}");

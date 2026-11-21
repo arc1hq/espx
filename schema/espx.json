@@ -230,6 +230,222 @@
         "length"
       ]
     },
+    "MemoryReading": {
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mangled": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "address": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "section": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/ValueKind"
+        },
+        "value": {
+          "type": "string"
+        },
+        "number": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "hex": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ts",
+        "address",
+        "size",
+        "kind",
+        "value",
+        "hex"
+      ]
+    },
+    "ValueKind": {
+      "type": "string",
+      "enum": [
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "f32",
+        "f64",
+        "bool",
+        "hex"
+      ]
+    },
+    "PinsReading": {
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "chip": {
+          "type": "string"
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PinState"
+          }
+        }
+      },
+      "required": [
+        "ts",
+        "chip",
+        "pins"
+      ]
+    },
+    "PinState": {
+      "type": "object",
+      "properties": {
+        "gpio": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "level": {
+          "type": "boolean"
+        },
+        "direction": {
+          "$ref": "#/$defs/PinDirection"
+        },
+        "driven": {
+          "type": "boolean"
+        },
+        "function": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pad": {
+          "$ref": "#/$defs/Pad"
+        },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "io_mux_word": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "out_sel_word": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "gpio",
+        "level",
+        "direction",
+        "driven",
+        "function",
+        "pad",
+        "inputs",
+        "io_mux_word",
+        "out_sel_word"
+      ]
+    },
+    "PinDirection": {
+      "type": "string",
+      "enum": [
+        "input",
+        "output"
+      ]
+    },
+    "Pad": {
+      "type": "object",
+      "properties": {
+        "pull": {
+          "$ref": "#/$defs/Pull"
+        },
+        "input_enabled": {
+          "type": "boolean"
+        },
+        "drive": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pull",
+        "input_enabled",
+        "drive"
+      ]
+    },
+    "Pull": {
+      "type": "string",
+      "enum": [
+        "none",
+        "up",
+        "down",
+        "both"
+      ]
+    },
     "Dependency": {
       "type": "object",
       "properties": {
@@ -1747,6 +1963,9 @@
         "probe_busy",
         "probe_timeout",
         "probe_failed",
+        "unknown_symbol",
+        "board_chip_unknown",
+        "pins_unknown",
         "memory_range",
         "board_leased",
         "board_gone",

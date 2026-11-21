@@ -6,6 +6,7 @@ use crate::shape::{self, plain, Limits, Shaped};
 use espx_core::board::BoardId;
 use espx_core::boot::BootReason;
 use espx_core::cargo::{self, Diagnostic, Project};
+use espx_core::chips::Chip;
 use espx_core::config::{self, Action, AgentPolicy, BoardTarget, Names, ProjectConfig, Selection};
 use espx_core::error::Error;
 use espx_core::espflash::FlashOutput;
@@ -17,6 +18,7 @@ use espx_core::hub::{
 };
 use espx_core::memory::RegionKind;
 use espx_core::paths::{self, resolve_dir};
+use espx_core::peek::{self, ValueKind};
 use espx_core::plot::{Plot, Summary};
 use espx_core::recover::{self, Flashed};
 use espx_core::scaffold::{self, NewProject};
@@ -24,7 +26,7 @@ use espx_core::setup::{self, Progress};
 use espx_core::size::Size;
 use espx_core::tools::{self as toolset, Tool};
 use espx_core::watch::Watch as Script;
-use espx_core::{boards, chips, context, deps, doctor, espflash, footprint, image};
+use espx_core::{boards, chips, context, deps, doctor, espflash, footprint, image, probe};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -710,6 +712,175 @@ pub fn memory_map(call: &Call, args: &params::MemoryMap) -> Result<Reply, Error>
         let _ = write!(summary, " Biggest symbols: {}.", symbols.join(", "));
     }
     Ok(Reply::ok(summary, json!({ "footprint": map })))
+}
+
+fn probed(
+    call: &mut Call,
+    dir: Option<&str>,
+    port: Option<&str>,
+    chip: Option<&str>,
+) -> Result<(BoardTarget, &'static Chip), Error> {
+    let path = call.dir(dir);
+    let project = call.optional_project(dir)?;
+    let target = call.target(Some(&path), port)?;
+    let attached = peek::port_of(&target);
+    let chip = peek::chip_of(chip, project.as_ref(), attached.as_ref(), &target.port)?;
+    probe::chip(chip.id)?;
+    Ok((target, chip))
+}
+
+pub fn memory_read(call: &mut Call, args: &params::MemoryRead) -> Result<Reply, Error> {
+    let what = match (
+        &args.symbol,
+        args.address.as_ref().map(params::Number::value),
+    ) {
+        (Some(symbol), None) => symbol.clone(),
+        (None, Some(Some(address))) => format!("{address:#x}"),
+        (None, Some(None)) => {
+            return Ok(Reply::invalid(
+                "memory_read",
+                "address is a number, in decimal or as 0x hex",
+            ))
+        }
+        _ => {
+            return Ok(Reply::invalid(
+                "memory_read",
+                "give symbol or address, one of the two",
+            ))
+        }
+    };
+    let kind = match args.kind.as_deref().map(ValueKind::named) {
+        None => None,
+        Some(Some(kind)) => Some(kind),
+        Some(None) => {
+            return Ok(Reply::invalid(
+                "memory_read",
+                "as is one of u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool or hex",
+            ))
+        }
+    };
+    let length = match args.length.as_ref().map(params::Number::value) {
+        None => None,
+        Some(Some(length)) => Some(length),
+        Some(None) => {
+            return Ok(Reply::invalid(
+                "memory_read",
+                "length is a number, in decimal or as 0x hex",
+            ))
+        }
+    };
+    let (target, chip) = probed(
+        call,
+        args.dir.as_deref(),
+        args.port.as_deref(),
+        args.chip.as_deref(),
+    )?;
+    let dir = call.dir(args.dir.as_deref());
+    let mut wanted = peek::target(&what, length, kind, || {
+        footprint::of_project(&Project::open(&dir)?)
+    })?;
+    let kind = kind.unwrap_or_else(|| ValueKind::guess(wanted.size));
+    if let Some(width) = kind.width().filter(|width| *width > wanted.size) {
+        wanted.size = width;
+    }
+    let reading = peek::read(
+        &call.hub(&target.port),
+        &key(&target),
+        chip,
+        &wanted,
+        kind,
+        Some(&call.holder()),
+    )?;
+    let section = wanted
+        .section
+        .as_deref()
+        .map_or_else(String::new, |section| format!(" in {section}"));
+    let mut summary = format!(
+        "{} at {:#010x} ({}{section}) on {} reads {} as {}",
+        wanted.label(),
+        wanted.address,
+        plural(
+            usize::try_from(wanted.size).unwrap_or(usize::MAX),
+            "byte",
+            "bytes"
+        ),
+        target.port,
+        reading.value,
+        kind.name()
+    );
+    if reading.truncated {
+        summary.push_str("; only its first 1024 bytes were read");
+    }
+    summary.push('.');
+    if wanted.name.is_some() {
+        summary.push_str(" The address comes from the project's release build; if the board may run another build, flash it first (board_firmware tells).");
+    }
+    let bytes = espx_core::event::unhex(&reading.hex).unwrap_or_default();
+    let body = image::hex_lines(wanted.address, &bytes).join("\n");
+    Ok(Reply::ok(
+        summary,
+        json!({ "board": target, "chip": chip.id, "reading": reading }),
+    )
+    .with_body(body))
+}
+
+pub fn pins_read(call: &mut Call, args: &params::PinsRead) -> Result<Reply, Error> {
+    let (target, chip) = probed(
+        call,
+        args.dir.as_deref(),
+        args.port.as_deref(),
+        args.chip.as_deref(),
+    )?;
+    let mut pins = peek::read_pins(
+        &call.hub(&target.port),
+        &key(&target),
+        chip,
+        Some(&call.holder()),
+    )?;
+    if let Some(wanted) = &args.gpio {
+        pins.pins.retain(|pin| wanted.contains(&pin.gpio));
+    }
+    let level = |high: bool| if high { "high" } else { "low" };
+    let outputs: Vec<String> = pins
+        .pins
+        .iter()
+        .filter(|pin| pin.is_output() && pin.label.is_none())
+        .map(|pin| format!("GPIO{} {}", pin.gpio, level(pin.shown_level())))
+        .collect();
+    let functions: Vec<String> = pins
+        .pins
+        .iter()
+        .filter_map(|pin| {
+            let label = pin.label.as_ref()?;
+            Some(format!("GPIO{} {label}", pin.gpio))
+        })
+        .collect();
+    let inputs = pins
+        .pins
+        .iter()
+        .filter(|pin| !pin.is_output() && pin.label.is_none() && pin.pad.input_enabled)
+        .map(|pin| format!("GPIO{} {}", pin.gpio, level(pin.level)))
+        .collect::<Vec<_>>();
+    let mut summary = format!(
+        "Read {} of the {} on {}",
+        plural(pins.pins.len(), "GPIO", "GPIOs"),
+        chip.name,
+        target.port
+    );
+    for (title, list) in [
+        ("GPIO outputs", &outputs),
+        ("inputs", &inputs),
+        ("peripheral and fixed pins", &functions),
+    ] {
+        if !list.is_empty() {
+            let _ = write!(summary, ". {title}: {}", list.join(", "));
+        }
+    }
+    summary.push('.');
+    Ok(Reply::ok(
+        summary,
+        json!({ "board": target, "chip": chip.id, "pins": pins }),
+    ))
 }
 
 pub fn context(call: &Call, args: &params::Context) -> Result<Reply, Error> {

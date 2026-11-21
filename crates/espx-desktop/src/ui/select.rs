@@ -1,5 +1,6 @@
 use super::menu::{self, MenuEntry, MenuState};
 use super::{prelude::*, ButtonLike, ButtonStyle, Icon, IconName, IconSize, Label, LabelSize};
+use gpui::Pixels;
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -9,6 +10,7 @@ pub struct Select {
     options: Vec<MenuEntry>,
     disabled: bool,
     full_width: bool,
+    min_width: Pixels,
 }
 
 impl Select {
@@ -19,7 +21,14 @@ impl Select {
             options: Vec::new(),
             disabled: false,
             full_width: false,
+            min_width: px(140.),
         }
+    }
+
+    #[must_use]
+    pub fn min_width(mut self, width: Pixels) -> Select {
+        self.min_width = width;
+        self
     }
 
     #[must_use]
@@ -85,7 +94,7 @@ impl RenderOnce for Select {
             .id(self.id)
             .relative()
             .flex_none()
-            .min_w(px(140.))
+            .min_w(self.min_width)
             .when(self.full_width, Styled::w_full)
             .child(menu::on_open(div(), &state, current, !self.disabled).child(trigger))
             .when(open, |select| {

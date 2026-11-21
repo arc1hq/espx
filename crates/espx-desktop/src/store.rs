@@ -207,6 +207,7 @@ pub struct Store {
     inspected: HashMap<ProjectId, memory::Inspected>,
     firmware_work: HashMap<ProjectId, Task<gpui::Result<()>>>,
     watching: Option<ProjectId>,
+    watchers: HashMap<String, Entity<crate::watcher::Watcher>>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -268,6 +269,7 @@ impl Store {
             hub,
             sessions: HashMap::new(),
             monitors: HashMap::new(),
+            watchers: HashMap::new(),
             listed_all: None,
             next_project: 0,
             _poll: poll,

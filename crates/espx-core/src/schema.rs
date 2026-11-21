@@ -20,6 +20,8 @@ pub fn document() -> Value {
     generator.subschema_for::<Chip>();
     generator.subschema_for::<crate::boards::Board>();
     generator.subschema_for::<crate::probe::Span>();
+    generator.subschema_for::<crate::peek::Reading>();
+    generator.subschema_for::<crate::peek::Pins>();
     generator.subschema_for::<crate::deps::Dependency>();
     generator.subschema_for::<crate::context::Context>();
     generator.subschema_for::<crate::recover::NeedsHuman>();

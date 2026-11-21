@@ -28,6 +28,7 @@ pub mod manifest;
 pub mod memory;
 pub mod monitor;
 pub mod paths;
+pub mod peek;
 pub mod plot;
 pub mod probe;
 pub mod recording;

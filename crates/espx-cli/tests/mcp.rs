@@ -266,11 +266,44 @@ fn flash_reads_check_their_range_before_the_board() {
 }
 
 #[test]
+fn live_reads_check_their_arguments_before_the_board() {
+    let (mut server, _project) = Server::start("live-read");
+    let tools = server.request("tools/list", json!({})).result["tools"].clone();
+    let find = |name: &str| {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    for name in ["memory_read", "pins_read"] {
+        assert_eq!(find(name)["annotations"]["readOnlyHint"], true, "{name}");
+    }
+    assert!(find("memory_read")["inputSchema"]["properties"]["as"].is_object());
+    let neither = server.call("memory_read", json!({}));
+    assert_eq!(neither["isError"], true);
+    assert!(
+        text(&neither).contains("symbol or address"),
+        "{}",
+        text(&neither)
+    );
+    let both = server.call("memory_read", json!({"symbol": "COUNTER", "address": 4}));
+    assert_eq!(both["isError"], true);
+    let kind = server.call("memory_read", json!({"symbol": "COUNTER", "as": "u128"}));
+    assert_eq!(kind["isError"], true);
+    assert!(text(&kind).contains("f32"), "{}", text(&kind));
+    let unknown = server.call("pins_read", json!({"gpio": [1], "extra": true}));
+    assert_eq!(unknown["isError"], true);
+}
+
+#[test]
 fn tools_list_and_data_tools() {
     let (mut server, project) = Server::start("list");
     let tools = server.request("tools/list", json!({})).result["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 27);
     let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
     assert_eq!(find("flash")["annotations"]["destructiveHint"], true);
     assert_eq!(find("erase")["annotations"]["destructiveHint"], true);

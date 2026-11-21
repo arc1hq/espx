@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use espx_core::peek::ValueKind;
 
 #[derive(Parser)]
 #[command(
@@ -456,6 +457,63 @@ pub enum MemoryAction {
         #[arg(long)]
         port: Option<String>,
     },
+    /// Read a static or an address of the running board over its USB-JTAG, while it runs
+    Peek {
+        /// A static of the release build (COUNTER or memtest::COUNTER), or an address such as 0x40800fc0
+        what: String,
+        /// Show the bytes as u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool or hex (default: from the static's size)
+        #[arg(long = "as", value_name = "TYPE", value_parser = value_kind)]
+        kind: Option<ValueKind>,
+        /// How many bytes to read (default: the static's size, else the type's width, else 4)
+        #[arg(long, value_parser = number)]
+        length: Option<u64>,
+        /// Keep reading, one line each time the value changes, until Ctrl+C; a flash pauses it
+        #[arg(long)]
+        watch: bool,
+        /// Reads per second with --watch, 1 to 10
+        #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..=10), requires = "watch")]
+        rate: u32,
+        /// The board's chip, when neither the project nor the board's USB ids say it
+        #[arg(long)]
+        chip: Option<String>,
+        /// Project directory, whose release build names the statics and binds the board
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
+        #[arg(long)]
+        port: Option<String>,
+        /// JSON on stdout: one document, or one line per change with --watch
+        #[arg(long)]
+        json: bool,
+    },
+    /// Every GPIO of the running board: level, direction, function and pad, read over its USB-JTAG
+    Pins {
+        /// Keep reading, one line per pin that changes, until Ctrl+C; a flash pauses it
+        #[arg(long)]
+        watch: bool,
+        /// Reads per second with --watch, 1 to 10
+        #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..=10), requires = "watch")]
+        rate: u32,
+        /// The board's chip, when neither the project nor the board's USB ids say it
+        #[arg(long)]
+        chip: Option<String>,
+        /// Project directory, for its chip and its bound board
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
+        #[arg(long)]
+        port: Option<String>,
+        /// JSON on stdout: one document, or one line per change with --watch
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn value_kind(text: &str) -> Result<ValueKind, String> {
+    ValueKind::named(text).ok_or_else(|| {
+        let names: Vec<&str> = ValueKind::ALL.iter().map(|kind| kind.name()).collect();
+        format!("`{text}` is not a type; pick one of {}", names.join(", "))
+    })
 }
 
 fn number(text: &str) -> Result<u64, String> {
@@ -761,5 +819,19 @@ mod tests {
             cli.command,
             Command::Memory { action: MemoryAction::Firmware { port: Some(port), json: true, .. } } if port == "kitchen"
         ));
+        let cli = Cli::try_parse_from([
+            "espx", "memory", "peek", "COUNTER", "--as", "f32", "--watch", "--rate", "1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Memory { action: MemoryAction::Peek { what, kind: Some(ValueKind::F32), watch: true, rate: 1, .. } } if what == "COUNTER"
+        ));
+        assert!(Cli::try_parse_from(["espx", "memory", "peek", "X", "--as", "u128"]).is_err());
+        assert!(Cli::try_parse_from(["espx", "memory", "peek", "X", "--rate", "2"]).is_err());
+        assert!(
+            Cli::try_parse_from(["espx", "memory", "pins", "--watch", "--rate", "11"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["espx", "memory", "pins", "--watch", "--json"]).is_ok());
     }
 }

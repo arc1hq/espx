@@ -60,6 +60,10 @@ pub fn tools() -> Vec<Tool> {
             "Read the board's partition table and app descriptor from its flash and say whether it runs this project's current release build (the descriptor's ELF sha256 equals the build's), a different build of the same project, or another firmware. Also returns the partitions with offsets and sizes and the flash size. This resets the board; an open monitor session pauses and follows the new boot."),
         tool::<params::FlashRead>("flash_read", "Read the board's flash", Changes, false,
             "Read bytes from the board's flash: up to 4096 as hex (with the ASCII), or any length into a file with path. This resets the board; an open monitor session pauses and follows the new boot. A job."),
+        tool::<params::MemoryRead>("memory_read", "Read a static on the board", Reads, false,
+            "Read a static of the release build (by name) or an address from the running board's RAM over its built-in USB-JTAG, with probe-rs: the value as the type asked for (or guessed from its size) and the bytes as hex. The board keeps running; nothing is reset or flashed. The address comes from the local release build, so flash it first if the board may run another one. Waits up to a second while a flash, reset or flash read holds the board. Needs probe-rs (setup with probe) and a chip with a USB-JTAG (C3, C5, C6, C61, H2, S3)."),
+        tool::<params::PinsRead>("pins_read", "Read the GPIO pins", Reads, false,
+            "Read every GPIO of the running board over its USB-JTAG: level, input or output, the driven level, the IO_MUX function or routed peripheral signal (UART0 TX, LEDC ...), pull, input enable and drive, from one read of the IO_MUX and GPIO registers. The board keeps running. Known for the ESP32-C6 and ESP32-S3."),
         tool::<params::Context>("context", "Project context", Reads, false,
             "Everything an agent needs to write firmware for this project: chip, board pins, esp-hal version and features, the link to the esp-hal examples of that exact release, attached boards and open monitor sessions. The same text as AGENTS.md plus live state."),
         tool::<params::Build>("build", "Build", Changes, false,
@@ -96,7 +100,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_and_honest_hints() {
         let tools = tools();
-        assert_eq!(tools.len(), 25);
+        assert_eq!(tools.len(), 27);
         for tool in &tools {
             assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
             let hints = tool.annotations.as_ref().unwrap();

@@ -114,9 +114,11 @@ impl RenderOnce for WatchRow {
         let value = h_flex()
             .flex_none()
             .w(px(WatchRow::VALUE))
+            .overflow_hidden()
             .justify_end()
             .child(
                 div()
+                    .min_w_0()
                     .px(Spacing::Small.px())
                     .rounded(px(4.))
                     .when(self.changed, |pill| pill.bg(warning))

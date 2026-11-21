@@ -177,6 +177,16 @@ crates/espx-core/
                    and base64 (DAP framing, hand-rolled), message and error (a probe-rs failure
                    as ProbeNotFound, ProbeBusy, ProbeUnsupported or ProbeFailed), words (bytes
                    as words); parse_words (a CLI b32 read), parse_bytes (a CLI b8 read)
+    peek.rs        live reads over the hub's probe: ValueKind (u8 .. f64, bool, hex: name,
+                   width, guess from a size, decode to a Value), Target (a static by name or an
+                   address: target, again in a new build, PeekTarget), around (the bytes
+                   around a static, inside its window), plan and Plan (widened word spans,
+                   merged within MERGE_GAP, the GPIO spans added, inside MAX_READ; value and
+                   words slice a read back), chip_of (the flag, the project, the catalog),
+                   port_of, gpio_map, Reading (MemoryReading) and read, Pins (PinsReading)
+                   and read_pins, changed (the pins whose level, direction or function
+                   moved), follow and Tick (a read every so often, paused while another
+                   holder has the board)
     espflash.rs    Usb, Port, Device, board-info parser, FlashProgress (the flash output: the image size,
                    Written segments from the connection log, debug records hidden), monitor/erase/info calls,
                    read_flash (into a file), read_flash_bytes (through a temp file), check_range and
@@ -364,7 +374,8 @@ crates/espx-desktop/
                    ContextMenu (wraps any element, opens its entries at the pointer on a
                    right mouse down)
       select.rs    Select: a button showing the current value that opens a menu of options
-                   (anchored under the trigger, arrow keys, Enter, Escape), optionally full width
+                   (anchored under the trigger, arrow keys, Enter, Escape), optionally full
+                   width, its minimum width (140 px unless given)
       form.rs      FormField: a label (optionally marked Optional), the control, then an
                    inline error or a muted description
       list.rs      List, ListItem (start slot, description, title suffix, end slot, content
@@ -450,6 +461,14 @@ crates/espx-desktop/
     monitor.rs     BoardMonitor: one board's monitor without a project (Watching, its Console):
                    a worker thread holds a hub Attachment and follows it, resumes at its last
                    cursor on the same session, send writes a line plus \n through hub.write
+    watcher.rs     Watcher: one board's live reads for the Memory page (Rate Off, 1 Hz or 4 Hz;
+                   Watching Stopped, Live, Paused by a holder, Failed with its code): the Watch
+                   list (a Target, a ValueKind, its Placement, the last bytes, a history ring
+                   of HISTORY points, the bytes around it when expanded), the pins and which
+                   changed on the last read; replan turns them into one peek::Plan with the
+                   GPIO block, a worker thread reads it through hub.probe at the rate while
+                   the page shows Variables or Pins, stream::pump delivers each read; a new
+                   build waits as pending until the board is flashed (resolve, follow_build)
     replay.rs      Replay: one opened recording in its own unbounded Console (ReplayId,
                    Playback: Loading, Shown, Playing, Paused, Finished, Failed; SPEEDS): read
                    with recording::open on the background executor and shown whole, then
@@ -492,7 +511,8 @@ crates/espx-desktop/
                    changed), forget_firmware; BoardRead (a board's FlashRead, when it was
                    read, a generation), flash_of, read_board_flash, dump_board_flash,
                    pick_flash_file and save_board_flash (each a BoardTask::Flash), flashing
-                   (the project whose session is about to flash or flashes a board)
+                   (the project whose session is about to flash or flashes a board), the
+                   Watcher per board (watcher)
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward unless the
                    sidebar is open on the left, Stop, the
@@ -585,8 +605,10 @@ crates/espx-desktop/
                    the tab bar's end
       memory.rs    MemoryView (the one entity behind Page::Memory: the project and board it is
                    aimed at, aim and its defaults, the header of the Project and Board
-                   selects, MemoryTab and show, the Firmware and Flash tabs; the empty states
-                   for no project, not built and a failed read, and the failed build's banner)
+                   selects, MemoryTab and show, the four tabs; the empty states for no
+                   project, not built and a failed read, and the failed build's banner; the
+                   board's Watcher kept in step (sync, hide), the live tabs' gate (no board,
+                   no chip, no USB-JTAG, probe-rs missing) and status line with the rate)
       memory/
         firmware.rs Explorer (the Firmware tab's state: region, section, crate, symbol, the
                    rows shown, the symbol search, the narrowed footprint and the ranked
@@ -599,6 +621,12 @@ crates/espx-desktop/
                    generation) and the tab: the running firmware Callout with Read again, the
                    partition UsageBar over the whole flash, the HexView with the app
                    descriptor's or the table entries' marks, Read and Save to file…
+        variables.rs Variables (the static search and its ranking cached by build and text)
+                   and the tab: the WatchRow list (value, sparkline, type Select, remove, the
+                   HexView around the static when expanded), the statics of the build with
+                   Watch
+        pins.rs    the Pins tab: the catalog board's PinHeader, its LED and BOOT, every GPIO
+                   in a PinGrid, the selected pin's Popover (function, pad, signals, words)
   examples/
     gallery/
       main.rs      the component gallery, Zed's storybook: GalleryView (every ui component
@@ -617,7 +645,8 @@ crates/espx-cli/
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
       boards.rs (`boards name`) log.rs mcp.rs (`mcp install`, `context`)
       memory.rs (`memory size`: the release build's footprint, narrowed; `memory
-      partitions`, `memory firmware` and `memory dump`: the board's flash, borrowed)
+      partitions`, `memory firmware` and `memory dump`: the board's flash, borrowed;
+      `memory peek` and `memory pins`: live reads over the probe, `--watch` follows them)
       agent.rs (`agent`, `agent set`, `agent allow`: the `[agent]` policy)
   tests/
     e2e.rs         ignored-by-default hardware suite
@@ -686,11 +715,11 @@ One direction only:
 
 ```
 espx-cli:     main → ops → output              (and → espx-mcp for `espx mcp`)
-espx-desktop: main → settings_ui → views → (store, creation) → (session, monitor, live, state, connections) → (console, stream) → lib: ui → (fuzzy, theme) → settings   (gpui; over the core like the CLI)
+espx-desktop: main → settings_ui → views → (store, creation) → (session, monitor, watcher, live, state, connections) → (console, stream) → lib: ui → (fuzzy, theme) → settings   (gpui; over the core like the CLI)
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
-espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording, plot, footprint, image, gpio, probe) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch, peek) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording, plot, footprint, image, gpio, probe) → (env, fetch, exec)
                                                           ↓                                                   ↓
                                                  error, paths, manifest, shell, size, memory     decode → (defmt, backtrace, boot)
 ```
@@ -2067,8 +2096,7 @@ symbol, address, size, section, region, crate, kind) under the row. The
 narrowing is `Footprint::narrow`, cached in the `Explorer` by the ELF's
 sha256 and the query, and the search is `fuzzy::rank` over the narrowed
 symbols' names, cached by its text, so neither runs per frame. The list
-shows 25 rows and 100 more per Show more, never thousands. The other tabs
-(Variables, Pins) are added as their layers land.
+shows 25 rows and 100 more per Show more, never thousands.
 
 The Flash tab needs a board and no project (Inspect memory on a board page
 opens on it, on a project page on Firmware). Read the board is a
@@ -2101,6 +2129,113 @@ runs, Read the board, Read again, Read and Save to file… are disabled and a
 read the cache cannot answer says why under the inputs instead of reaching
 the board. The reverse is not guarded: starting a Run while a read is under
 way lets the flash fail on the busy port.
+
+**Live reads.** `core::peek` is what the CLI, the MCP server and the app share
+for reading a running board over the hub's probe session (see The probe
+session). A `Target` is a static of the release build, found by
+`Footprint::find` (its demangled name, the name after `::`, or its mangled
+symbol; `UnknownSymbol` otherwise), or an address (`image::parse_number`),
+whose size is the given length, else the type's width, else 4. A
+`ValueKind` is how its bytes read, little-endian: `u8` to `u64`, `i8` to
+`i64`, `f32`, `f64`, `bool` or `hex`, guessed from the size (1, 2, 4 or 8
+bytes unsigned, else hex), because the ELF's symbol table has no types; a
+type wider than the bytes read shows them as hex. `peek::plan` turns the
+wanted ranges into the spans one probe tick reads: each widened to whole
+words (at most `MAX_VALUE`, 1 KiB, of one static), merged with the span
+before it when the gap is at most `MERGE_GAP` (1 KiB) and the result stays
+inside one RAM window, then the chip's GPIO spans (5.5 KB on the C6) added
+whole; a range outside RAM and RTC memory, or one that would take the tick
+past `MAX_READ`, is left out (`Plan::placed`), so one bad watch never fails
+the others. `Plan::value` and `Plan::words` slice a read back. The chip is
+`chip_of`: the flag, else the project's, else the catalog board's from the
+USB ids, else `BoardChipUnknown`; board info would tell, but it resets the
+board. `gpio_map` is `PinsUnknown` for a chip without a pin table (the C3,
+H2, C5 and C61 read memory but not pins). `follow` reads every so often until
+cancelled and turns `BoardLeased` (`Error::leased_by`, which also reads the
+holder out of a lease error that crossed the socket) into one `Paused` and
+one `Resumed`, never an exit; any other error ends it.
+
+`espx memory peek <static|addr> [--as TYPE] [--length N] [--watch [--rate
+N]] [--chip] [--json]` and `espx memory pins` resolve the board like
+`flash`, connect to the hub and serve it when nobody does (a CLI watch at 1
+Hz never lets its session idle, so without serving it a flash from a second
+terminal would meet the probe lock file and fail instead of pausing the
+watch). One read prints the value, the type, address, size and section and
+the bytes (`--json`: a `MemoryReading`); `pins` prints a row per GPIO
+(`--json`: `PinsReading`). `--watch` prints a line per change, seconds since
+it started and the value or the pin's row, `warn: paused: <holder> has the
+board` once while another holder flashes or resets it, and `resumed`; when
+the release build changed during the pause, a static is found again in the
+new build (`Target::again`, by its mangled name). With `--json`, `--watch`
+prints one compact `MemoryReading` per change, or a `PinsReading` holding
+only the pins that changed (all of them first), one per line; these are
+not `Event`s. Ctrl+C ends it; the guard around probe-rs ends the session.
+
+The MCP tools are `memory_read` (`symbol` or `address`, `length`, `as`) and
+`pins_read` (`gpio` to narrow), both read-only and not jobs; they resolve
+the board with `Call::target`, read with `Call::holder()`, and are not
+policy-checked, like `monitor_read`, because a probe read takes no lease and
+changes nothing on the board. `memory_read`'s summary names the value, the
+address and the section and says the address comes from the release build;
+its body is the bytes as hex lines. `pins_read`'s summary lists the GPIO
+outputs with their levels, the enabled inputs and the peripheral and fixed
+pins.
+
+**The Variables and Pins tabs.** Both run on one `watcher::Watcher` per
+board, which the store keeps (`Store::watcher`, created with the chip and
+given another one when the page's chip changes) and `MemoryView::sync`
+keeps in step from aim, show, hide and every store notification: the
+board's chip is the live board's (a bound project's), else the catalog
+board's, else the page's project's. The watcher reads only while the page
+is shown, its tab is Variables or Pins and the rate is not Off (`Rate`, 1 Hz
+by default), so leaving the page or the tab stops the reads and the hub
+closes the probe session after its idle time; its one worker thread lives
+until the watcher drops or a read fails, sleeping while there is nothing to
+read, so two workers never take turns at the gate. Each change of watches,
+rate, tab or chip is a `replan`: one `peek::Plan` of the watches (and the
+bytes around each expanded one, `peek::around`) plus the GPIO block, under a
+generation number the worker reads with it, so a read for an older plan is
+dropped. Each read updates the watches (the bytes, `changed` against the
+read before, a history ring of 240 points for the sparkline of the last 60
+s) and the pins (`peek::changed` against the read before marks the ones that
+moved). A `BoardLeased` is `Watching::Paused` with the holder: "Paused while
+<project> is flashed to the board" when a desktop Run or Flash
+(`Store::flashing`) has it, "while espx in a terminal flashes the board" for
+the CLI's `espx flash`, "uses the board" for other holders, a board task of
+the app or an agent; any other error is `Watching::Failed`, a banner with
+Try again, and the worker stops rather than starting probe-rs again at 4 Hz.
+A timeout before the first answer is retried once, because probe-rs's very
+first start after it is installed can outlast `OPEN_DEADLINE` while macOS
+checks the new binary. `ProbeMissing` (or doctor's probe-rs row missing) is
+an empty state with Install probe-rs, and the watcher tries again once the
+toolchain has it.
+
+A new release build does not move the watches at once: the board keeps
+running the old firmware until it is flashed. `Watcher::resolve` keeps the
+new footprint pending (the Variables tab says the addresses switch once the
+build is flashed) and `follow_build` applies it when reading resumes after a
+pause (a flash through the hub pauses it) or starts again after being off
+(the board may have been flashed meanwhile): each watch is found again by
+its mangled name, its history dropped if its address or size changed, and
+`Placement::Missing` when the new build has no such static. Run, Build,
+Flash, Clean and Stop act on the Memory page's project as on its project
+page (`Workspace::current_project`), so the plan's check, watch at 4 Hz and
+Run, needs no page change.
+
+The Variables tab needs an open project with a release build (its statics
+are `Footprint::data_symbols`; with an empty search the project's own crate
+first, else the fuzzy ranking, 10 at a time) and lists the watches as
+`ui::WatchRow`s: the value (marked when it changed on the last read, dim
+while not reading or not placed), a sparkline for numeric types, a type
+`Select` of the types that fit, remove, and a click that expands the row
+into a `HexView` of the 64 bytes on each side with the static marked and the
+bytes changed since the last read highlighted. The Pins tab draws the
+catalog board's `PinHeader` (from the USB ids or a bound project's recorded
+board) with its LED and BOOT pins, else a `PinGrid` of every GPIO; a click
+on a pin opens its `Popover` beside it (the IO_MUX function, pull, drive,
+input enable, the output signal, the inputs routed from it and the raw
+words). On the S3 neither tab has been checked on hardware; whether a probe
+read halts its cores is not measured.
 
 **The desktop app.** It follows Zed's structure for gpui code. State lives
 in a model entity, `store::Store`, which calls the core the way an op does

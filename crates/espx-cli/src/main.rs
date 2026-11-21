@@ -173,6 +173,44 @@ fn memory(action: MemoryAction) -> Result<(), Error> {
             dir,
             port,
         } => ops::memory::dump(&dir, port.as_deref(), address, length, output.as_deref()),
+        MemoryAction::Peek {
+            what,
+            kind,
+            length,
+            watch,
+            rate,
+            chip,
+            dir,
+            port,
+            json,
+        } => ops::memory::peek(
+            &ops::memory::Live {
+                dir: &dir,
+                port: port.as_deref(),
+                chip: chip.as_deref(),
+                watch,
+                rate,
+                json,
+            },
+            &what,
+            kind,
+            length,
+        ),
+        MemoryAction::Pins {
+            watch,
+            rate,
+            chip,
+            dir,
+            port,
+            json,
+        } => ops::memory::pins(&ops::memory::Live {
+            dir: &dir,
+            port: port.as_deref(),
+            chip: chip.as_deref(),
+            watch,
+            rate,
+            json,
+        }),
     }
 }
 

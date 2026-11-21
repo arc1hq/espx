@@ -281,6 +281,8 @@ fn run_direct(
         "project_info" => with!(params::Dir, |a| tools::project_info(call, &a)),
         "deps" => with!(params::Dir, |a| tools::deps(call, &a)),
         "memory_map" => with!(params::MemoryMap, |a| tools::memory_map(call, &a)),
+        "memory_read" => with!(params::MemoryRead, |a| tools::memory_read(call, &a)),
+        "pins_read" => with!(params::PinsRead, |a| tools::pins_read(call, &a)),
         "context" => with!(params::Context, |a| tools::context(call, &a)),
         "reset" => with!(params::Board, |a| tools::reset(call, &a)),
         "monitor_start" => with!(params::MonitorStart, |a| tools::monitor_start(call, &a)),

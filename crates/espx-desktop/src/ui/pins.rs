@@ -408,7 +408,14 @@ impl RenderOnce for PinGrid {
                             .enumerate()
                             .map(|(column, pin)| cell(row * columns + column, pin)),
                     )
-                    .children((pins.len()..columns).map(|_| div().flex_1()))
+                    .children((pins.len()..columns).map(|_| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(Spacing::Medium.px())
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                    }))
             }))
     }
 }

@@ -12,6 +12,7 @@ mod store;
 mod stream;
 mod updater;
 mod views;
+mod watcher;
 mod wording;
 
 use espx_desktop::{settings, theme, ui};

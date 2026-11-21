@@ -457,7 +457,7 @@ fn series(points: impl Iterator<Item = f64>) -> Vec<(f64, f64)> {
 
 fn type_select(sample: &MemorySample, view: &WeakEntity<GalleryView>, row: usize) -> Select {
     TYPES.iter().enumerate().fold(
-        Select::new(("memory-type", row), TYPES[sample.kinds[row]]),
+        Select::new(("memory-type", row), TYPES[sample.kinds[row]]).min_width(px(88.)),
         |select, (index, kind)| {
             let weak = view.clone();
             select.option(*kind, sample.kinds[row] == index, move |_, cx| {

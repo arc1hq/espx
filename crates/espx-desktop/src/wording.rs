@@ -155,6 +155,18 @@ const PROBE_TIMEOUT: &str =
 const PROBE_FAILED: &str =
     "Could not read the board's memory. Try again; if it keeps failing, unplug the board and plug it back in.";
 const MEMORY_RANGE: &str = "That address is not memory the app reads from a running board.";
+const UNKNOWN_SYMBOL: &str =
+    "The firmware has no static by that name. Build the project again if you just added it.";
+const BOARD_CHIP_UNKNOWN: &str =
+    "Could not tell which chip this board has. Pick the board's project above.";
+const PINS_UNKNOWN: &str =
+    "The app does not know this chip's pin registers yet. Pins can be read on the ESP32-C6 and ESP32-S3.";
+const TOOL_MISSING: &str =
+    "A tool espx needs is not installed. Install the toolchain on the Toolchain page.";
+const BUNDLE_INVALID: &str =
+    "The downloaded update failed its integrity check, so nothing was replaced. Try again later.";
+const NOT_BUNDLED: &str =
+    "espx is running from a build folder, not as an installed app, so it cannot update itself.";
 const RUST_NOT_FOUND: &str =
     "rustup and cargo are not installed. Install them from rustup.rs, then check the toolchain again.";
 const XTENSA_TOOLCHAIN_MISSING: &str =
@@ -171,9 +183,7 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::UnknownBoard => "espx does not know this board.",
         ErrorCode::BoardChipMismatch => "The board does not use this chip. Choose the board's own chip.",
         ErrorCode::BadProjectName => "That cannot be a project name. Pick another name.",
-        ErrorCode::ToolMissing => {
-            "A tool espx needs is not installed. Install the toolchain on the Toolchain page."
-        }
+        ErrorCode::ToolMissing => TOOL_MISSING,
         ErrorCode::BoardUnreachable => BOARD_UNREACHABLE,
         ErrorCode::UnsupportedPlatform => "No espx release is published for this computer.",
         ErrorCode::SignatureMissing | ErrorCode::SignatureInvalid => {
@@ -182,12 +192,8 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::ManagedByApp | ErrorCode::ManagedByCargo => {
             "This copy of espx is updated another way."
         }
-        ErrorCode::BundleInvalid => {
-            "The downloaded update failed its integrity check, so nothing was replaced. Try again later."
-        }
-        ErrorCode::NotBundled => {
-            "espx is running from a build folder, not as an installed app, so it cannot update itself."
-        }
+        ErrorCode::BundleInvalid => BUNDLE_INVALID,
+        ErrorCode::NotBundled => NOT_BUNDLED,
         ErrorCode::InstallFailed => "Could not replace an installed file.",
         ErrorCode::DeleteFailed => "Could not delete the file.",
         ErrorCode::ShellUnsupported
@@ -245,6 +251,9 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::ProbeTimeout => PROBE_TIMEOUT,
         ErrorCode::ProbeFailed => PROBE_FAILED,
         ErrorCode::MemoryRange => MEMORY_RANGE,
+        ErrorCode::UnknownSymbol => UNKNOWN_SYMBOL,
+        ErrorCode::BoardChipUnknown => BOARD_CHIP_UNKNOWN,
+        ErrorCode::PinsUnknown => PINS_UNKNOWN,
         ErrorCode::ProjectExists
         | ErrorCode::NotADirectory
         | ErrorCode::Dependencies
