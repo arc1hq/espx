@@ -160,6 +160,19 @@ fn memory(action: MemoryAction) -> Result<(), Error> {
             },
             json,
         ),
+        MemoryAction::Partitions { dir, port, json } => {
+            ops::memory::partitions(&dir, port.as_deref(), json)
+        }
+        MemoryAction::Firmware { dir, port, json } => {
+            ops::memory::firmware(&dir, port.as_deref(), json)
+        }
+        MemoryAction::Dump {
+            address,
+            length,
+            output,
+            dir,
+            port,
+        } => ops::memory::dump(&dir, port.as_deref(), address, length, output.as_deref()),
     }
 }
 

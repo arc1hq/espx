@@ -203,6 +203,12 @@ pub struct ReadBoardInfo {
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = espx, no_json)]
+pub struct ReadBoardFlash {
+    pub board: String,
+}
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = espx, no_json)]
 pub struct RenameBoard {
     pub board: String,
 }
@@ -482,7 +488,17 @@ impl Workspace {
         cx: &mut Context<Workspace>,
     ) {
         let view = self.memory_view(cx);
-        view.update(cx, |view, cx| view.aim(project, board, cx));
+        let tab = match (project, &board) {
+            (None, Some(_)) => Some(memory::MemoryTab::Flash),
+            (Some(_), None) => Some(memory::MemoryTab::Firmware),
+            _ => None,
+        };
+        view.update(cx, |view, cx| {
+            view.aim(project, board, cx);
+            if let Some(tab) = tab {
+                view.show(tab, cx);
+            }
+        });
     }
 
     fn current_project(&self) -> Option<ProjectId> {
@@ -1235,6 +1251,14 @@ impl Workspace {
             workspace
                 .store
                 .update(cx, |store, cx| store.read_board_info(board, cx));
+            cx.notify();
+        }))
+        .on_action(cx.listener(|workspace, action: &ReadBoardFlash, _, cx| {
+            workspace.popover = None;
+            let board = action.board.clone();
+            workspace
+                .store
+                .update(cx, |store, cx| store.read_board_flash(board, cx));
             cx.notify();
         }))
         .on_action(cx.listener(|workspace, action: &ResetBoard, _, cx| {

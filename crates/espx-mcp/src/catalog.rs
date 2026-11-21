@@ -31,7 +31,7 @@ fn tool<T: JsonSchema + 'static>(
         .annotate(annotations)
 }
 
-pub const JOBS: &[&str] = &["setup", "build", "flash", "erase", "run"];
+pub const JOBS: &[&str] = &["setup", "build", "flash", "erase", "run", "flash_read"];
 
 pub fn tools() -> Vec<Tool> {
     use Effect::{Changes, Destroys, Reads};
@@ -56,6 +56,10 @@ pub fn tools() -> Vec<Tool> {
             "The esp-hal family crates (esp-hal, esp-println, esp-backtrace, esp-radio, embassy-executor, defmt, ...) and their exact versions from Cargo.lock."),
         tool::<params::MemoryMap>("memory_map", "Firmware memory map", Reads, false,
             "What the release build puts in flash and RAM: each region's use against the app partition or usable RAM (the rest of RAM is the stack), the sections, and the biggest crates and symbols (demangled, with address, size and section). Narrow with region, crate and top. Reads the ELF only; no board needed. Answers \"why is my image too big\" and \"where is this static\"."),
+        tool::<params::Board>("board_firmware", "Which firmware the board runs", Changes, false,
+            "Read the board's partition table and app descriptor from its flash and say whether it runs this project's current release build (the descriptor's ELF sha256 equals the build's), a different build of the same project, or another firmware. Also returns the partitions with offsets and sizes and the flash size. This resets the board; an open monitor session pauses and follows the new boot."),
+        tool::<params::FlashRead>("flash_read", "Read the board's flash", Changes, false,
+            "Read bytes from the board's flash: up to 4096 as hex (with the ASCII), or any length into a file with path. This resets the board; an open monitor session pauses and follows the new boot. A job."),
         tool::<params::Context>("context", "Project context", Reads, false,
             "Everything an agent needs to write firmware for this project: chip, board pins, esp-hal version and features, the link to the esp-hal examples of that exact release, attached boards and open monitor sessions. The same text as AGENTS.md plus live state."),
         tool::<params::Build>("build", "Build", Changes, false,
@@ -92,7 +96,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_and_honest_hints() {
         let tools = tools();
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 25);
         for tool in &tools {
             assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
             let hints = tool.annotations.as_ref().unwrap();

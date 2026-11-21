@@ -223,7 +223,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect the firmware's memory: what the release build puts in flash and RAM
+    /// Inspect the firmware's memory: the release build's flash and RAM, and the board's flash
     Memory {
         #[command(subcommand)]
         action: MemoryAction,
@@ -408,6 +408,53 @@ pub enum MemoryAction {
         #[arg(long)]
         json: bool,
     },
+    /// The board's partition table, read from its flash; reading resets the board
+    Partitions {
+        /// Project directory, for its bound board
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
+        #[arg(long)]
+        port: Option<String>,
+        /// One JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Which firmware the board runs: this project's current build, another build of it, or something else; reading resets the board
+    Firmware {
+        /// Project directory, whose release build the board's firmware is compared with
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
+        #[arg(long)]
+        port: Option<String>,
+        /// One JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read bytes from the board's flash, as hex or into a file; reading resets the board
+    Dump {
+        /// Where to start, such as 0x8000
+        #[arg(value_parser = number)]
+        address: u64,
+        /// How many bytes, such as 0xc00
+        #[arg(value_parser = number)]
+        length: u64,
+        /// Write the bytes to this file instead of printing them as hex
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<String>,
+        /// Project directory, for its bound board
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Board: a port, a board id or a name (default: [board] id in espx.toml, espflash_ports.toml, or the single connected board)
+        #[arg(long)]
+        port: Option<String>,
+    },
+}
+
+fn number(text: &str) -> Result<u64, String> {
+    espx_core::image::parse_number(text)
+        .ok_or_else(|| format!("`{text}` is not a number; write it in decimal or as 0x hex"))
 }
 
 #[derive(Subcommand)]
@@ -690,5 +737,23 @@ mod tests {
         assert!(fast && json);
         assert_eq!(until, None);
         assert!(Cli::try_parse_from(["espx", "replay"]).is_err());
+    }
+
+    #[test]
+    fn memory_reads_take_hex_or_decimal() {
+        let cli = Cli::try_parse_from(["espx", "memory", "dump", "0x8000", "3072", "-o", "t.bin"])
+            .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Memory { action: MemoryAction::Dump { address: 0x8000, length: 3072, output: Some(file), .. } } if file == "t.bin"
+        ));
+        assert!(Cli::try_parse_from(["espx", "memory", "dump", "0x8g", "1"]).is_err());
+        let cli =
+            Cli::try_parse_from(["espx", "memory", "firmware", "--port", "kitchen", "--json"])
+                .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Memory { action: MemoryAction::Firmware { port: Some(port), json: true, .. } } if port == "kitchen"
+        ));
     }
 }

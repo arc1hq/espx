@@ -66,6 +66,9 @@ picks another chip.
 | `espx chips` | the supported chips and their Rust targets |
 | `espx deps` | the esp-hal crate versions in `Cargo.lock` |
 | `espx memory size` | what the firmware puts in flash and RAM, by section, crate and symbol |
+| `espx memory firmware` | whether the board runs this project's current build, read from its flash |
+| `espx memory partitions` | the board's partition table, read from its flash |
+| `espx memory dump <addr> <len>` | bytes of the board's flash as hex, or into a file with `-o` |
 | `espx context` | what an agent needs to write firmware for this project |
 | `espx mcp` | the MCP server, and `mcp install --client <name>` to add it to a client |
 | `espx agent` | what agents may do to this project's boards, changed with `agent set` and `agent allow` |

@@ -1,7 +1,7 @@
 mod memory;
 mod recording;
 
-pub use memory::{Built, Firmware};
+pub use memory::{BoardRead, Built, Firmware};
 pub use recording::Recording;
 use recording::Summarized;
 
@@ -119,6 +119,7 @@ pub enum BoardTask {
     Reset,
     Erase,
     Info,
+    Flash,
 }
 
 impl BoardTask {
@@ -127,6 +128,7 @@ impl BoardTask {
             BoardTask::Reset => "this app, resetting it",
             BoardTask::Erase => "this app, erasing it",
             BoardTask::Info => "this app, reading board info",
+            BoardTask::Flash => "this app, reading its flash",
         }
     }
 
@@ -135,6 +137,7 @@ impl BoardTask {
             BoardTask::Reset => format!("Resetting {label}…"),
             BoardTask::Erase => format!("Erasing {label}…"),
             BoardTask::Info => format!("Reading board info from {label}…"),
+            BoardTask::Flash => format!("Reading the flash of {label}…"),
         }
     }
 }
@@ -160,6 +163,7 @@ pub struct Store {
     pub now: u64,
     pub board_tasks: HashMap<String, BoardTask>,
     pub board_info: HashMap<String, Result<BoardInfo, String>>,
+    pub board_flash: HashMap<String, Result<BoardRead, String>>,
     pub connections: Entity<Connections>,
     pub policy_edits: HashMap<PathBuf, PolicyEdit>,
     agent_needs: Vec<Need>,
@@ -246,6 +250,7 @@ impl Store {
             now: now_ms(),
             board_tasks: HashMap::new(),
             board_info: HashMap::new(),
+            board_flash: HashMap::new(),
             connections,
             policy_edits: HashMap::new(),
             agent_needs: Vec::new(),
@@ -878,6 +883,9 @@ impl Store {
         });
         let running = matches!(session.phase, Phase::Running { .. });
         let board = session.board.clone();
+        if let (Phase::Flashing, Some(board)) = (&session.phase, &board) {
+            self.board_flash.remove(&board.to_ascii_lowercase());
+        }
         self.announce(id, need.as_ref(), cx);
         if let (true, Some(board)) = (running, board) {
             let before = self.resolved.len();
@@ -1078,6 +1086,7 @@ impl Store {
                 .iter()
                 .filter(|board| !after.contains(board.id.as_str()))
             {
+                self.board_flash.remove(&board.id.to_ascii_lowercase());
                 cx.emit(StoreEvent::BoardDetached {
                     board: board.id.clone(),
                     label: board.label(),

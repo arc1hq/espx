@@ -243,11 +243,34 @@ fn text(result: &Value) -> String {
 }
 
 #[test]
+fn flash_reads_check_their_range_before_the_board() {
+    let (mut server, _project) = Server::start("flash-read");
+    let tools = server.request("tools/list", json!({})).result["tools"].clone();
+    let find = |name: &str| {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(find("board_firmware")["annotations"]["readOnlyHint"], false);
+    assert!(find("flash_read")["inputSchema"]["properties"]["address"].is_object());
+    let long = server.call("flash_read", json!({"address": "0x8000", "length": 8192}));
+    assert_eq!(long["isError"], true);
+    assert!(text(&long).contains("pass path"), "{}", text(&long));
+    let empty = server.call("flash_read", json!({"address": 0, "length": "0x0"}));
+    assert_eq!(empty["isError"], true);
+    assert_eq!(empty["structuredContent"]["error"]["code"], "flash_range");
+}
+
+#[test]
 fn tools_list_and_data_tools() {
     let (mut server, project) = Server::start("list");
     let tools = server.request("tools/list", json!({})).result["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 23);
+    assert_eq!(tools.len(), 25);
     let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
     assert_eq!(find("flash")["annotations"]["destructiveHint"], true);
     assert_eq!(find("erase")["annotations"]["destructiveHint"], true);

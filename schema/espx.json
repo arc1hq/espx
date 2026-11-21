@@ -1650,6 +1650,7 @@
         "unknown_project_chip",
         "unknown_region",
         "unknown_crate",
+        "flash_range",
         "board_leased",
         "board_gone",
         "not_attached",

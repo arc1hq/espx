@@ -1,6 +1,6 @@
 use super::{
-    CheckForUpdates, ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardInfo, ResetBoard,
-    RestartToUpdate, RunAgain, ShowRecording,
+    CheckForUpdates, ConfirmErase, Navigate, OpenMonitor, Page, ReadBoardFlash, ReadBoardInfo,
+    ResetBoard, RestartToUpdate, RunAgain, ShowRecording,
 };
 use crate::connections::{Outcome, Work};
 use crate::live::{Asker, Need};
@@ -41,6 +41,7 @@ fn retry(task: BoardTask, board: String) -> ToastAction {
         BoardTask::Reset => ToastAction::new("Retry", ResetBoard { board }),
         BoardTask::Erase => ToastAction::new("Retry", ConfirmErase { board }),
         BoardTask::Info => ToastAction::new("Retry", ReadBoardInfo { board }),
+        BoardTask::Flash => ToastAction::new("Retry", ReadBoardFlash { board }),
     }
 }
 

@@ -179,6 +179,16 @@ impl Espx {
                     wait,
                 )
             }
+            "flash_read" => {
+                let args: params::FlashRead = parse(name, args)?;
+                let wait = args.wait_s;
+                (
+                    self.start("flash_read", client, audit, move |call, _| {
+                        tools::flash_read(call, &args)
+                    }),
+                    wait,
+                )
+            }
             _ => {
                 let args: params::Run = parse(name, args)?;
                 let wait = args.wait_s;
@@ -266,6 +276,7 @@ fn run_direct(
         "board_catalog" => with!(params::BoardCatalog, |a| tools::board_catalog(&a)),
         "devices" => with!(params::Nothing, |_a| Ok(tools::devices(call))),
         "board_info" => with!(params::Board, |a| tools::board_info(call, &a)),
+        "board_firmware" => with!(params::Board, |a| tools::board_firmware(call, &a)),
         "project_new" => with!(params::New, |a| tools::project_new(call, &a)),
         "project_info" => with!(params::Dir, |a| tools::project_info(call, &a)),
         "deps" => with!(params::Dir, |a| tools::deps(call, &a)),

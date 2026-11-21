@@ -167,6 +167,13 @@ pub enum Error {
     #[error("no symbol of the firmware comes from a crate named '{name}'. Pick one of: {known}.")]
     UnknownCrate { name: String, known: String },
 
+    #[error("{}", flash_range(*address, *size, *flash))]
+    FlashRange {
+        address: u64,
+        size: u64,
+        flash: Option<u64>,
+    },
+
     #[error("{board} is leased by {holder}. Wait for it to be released, or pick another board from `espx devices`.")]
     BoardLeased { board: String, holder: String },
 
@@ -285,6 +292,7 @@ pub enum ErrorCode {
     UnknownProjectChip,
     UnknownRegion,
     UnknownCrate,
+    FlashRange,
     BoardLeased,
     BoardGone,
     NotAttached,
@@ -364,6 +372,7 @@ impl Error {
             Error::UnknownProjectChip(..) => ErrorCode::UnknownProjectChip,
             Error::UnknownRegion { .. } => ErrorCode::UnknownRegion,
             Error::UnknownCrate { .. } => ErrorCode::UnknownCrate,
+            Error::FlashRange { .. } => ErrorCode::FlashRange,
             Error::BoardLeased { .. } => ErrorCode::BoardLeased,
             Error::BoardGone { .. } => ErrorCode::BoardGone,
             Error::NotAttached(..) => ErrorCode::NotAttached,
@@ -410,6 +419,22 @@ impl Error {
 impl Serialize for Error {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.report().serialize(serializer)
+    }
+}
+
+fn flash_range(address: u64, size: u64, flash: Option<u64>) -> String {
+    if size == 0 {
+        return "a flash read needs a length above zero. Pass the number of bytes to read, such as 0x1000.".to_string();
+    }
+    let end = address.saturating_add(size);
+    match flash {
+        Some(flash) => format!(
+            "{address:#x} plus {size:#x} bytes ends at {end:#x}, past the end of the board's {} MB of flash at {flash:#x}. Read below {flash:#x}.",
+            flash / (1024 * 1024)
+        ),
+        None => format!(
+            "{address:#x} plus {size:#x} bytes ends at {end:#x}, past the 16 MB an ESP32's flash can hold. Read below 0x1000000."
+        ),
     }
 }
 

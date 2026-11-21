@@ -239,6 +239,68 @@ fn devices_probe_and_info_name_the_chip() {
     );
 }
 
+#[test]
+#[ignore = "needs a connected board and the tools from espx setup"]
+fn memory_firmware_names_this_build() {
+    let _board = BOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    let port = port();
+    let chip = chip();
+    let ws = workspace("firmware");
+    espx_ok(
+        &["new", "named", "--chip", &chip, "--dir", path_str(&ws)],
+        &ws,
+    );
+    let project = ws.join("named");
+    espx_ok(&["flash", "--port", &port], &project);
+
+    let read = espx_ok(&["memory", "firmware", "--port", &port, "--json"], &project);
+    let flash: Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(flash["identity"], "current_build", "{flash}");
+    assert_eq!(flash["image"]["descriptor"]["project"], "named", "{flash}");
+    assert!(
+        flash["flash_size"].as_u64().unwrap_or(0) >= 1024 * 1024,
+        "{flash}"
+    );
+    let app = flash["app_partition"]["offset"].as_u64().unwrap();
+
+    let elsewhere = espx_ok(&["memory", "firmware", "--port", &port, "--json"], &ws);
+    let other: Value = serde_json::from_slice(&elsewhere.stdout).unwrap();
+    assert_eq!(other["identity"], "other", "{other}");
+
+    let file = ws.join("table.bin");
+    espx_ok(
+        &[
+            "memory",
+            "dump",
+            "0x8000",
+            "0xc00",
+            "--port",
+            &port,
+            "-o",
+            path_str(&file),
+        ],
+        &ws,
+    );
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 0xc00);
+    let hex = espx_ok(
+        &[
+            "memory",
+            "dump",
+            &format!("{app:#x}"),
+            "16",
+            "--port",
+            &port,
+        ],
+        &ws,
+    );
+    assert!(
+        stdout(&hex).starts_with(&format!("{app:08x}  e9 ")),
+        "{}",
+        stdout(&hex)
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 fn monitor_json_says_hello(project: &Path, port: &str) {
     let output = monitor_json_until(project, port, HELLO);
     let lines: Vec<&str> = output.lines().collect();

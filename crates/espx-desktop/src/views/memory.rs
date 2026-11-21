@@ -1,4 +1,5 @@
 mod firmware;
+mod flash;
 
 use super::{dispatch, navigate, OpenFolder, Page};
 use crate::live::ProjectId;
@@ -10,13 +11,22 @@ use espx_desktop::ui::{
     Select, Tab, TabBar,
 };
 use firmware::Explorer;
+use flash::FlashTab;
 use gpui::{Entity, Subscription};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryTab {
+    Firmware,
+    Flash,
+}
 
 pub struct MemoryView {
     store: Entity<Store>,
     project: Option<ProjectId>,
     board: Option<String>,
+    tab: MemoryTab,
     explorer: Explorer,
+    flash: FlashTab,
     _store_changes: Subscription,
 }
 
@@ -27,7 +37,9 @@ impl MemoryView {
             store,
             project: None,
             board: None,
+            tab: MemoryTab::Firmware,
             explorer: Explorer::new(cx),
+            flash: FlashTab::new(cx),
             _store_changes: changes,
         }
     }
@@ -94,12 +106,20 @@ impl MemoryView {
         if project != self.project {
             self.explorer.reset(cx);
         }
+        if board != self.board {
+            self.flash.reset(cx);
+        }
         self.project = project;
         self.board = board;
         if let Some(project) = project {
             self.store
                 .update(cx, |store, cx| store.inspect(project, cx));
         }
+        cx.notify();
+    }
+
+    pub fn show(&mut self, tab: MemoryTab, cx: &mut Context<MemoryView>) {
+        self.tab = tab;
         cx.notify();
     }
 
@@ -265,20 +285,36 @@ fn blank(
 impl Render for MemoryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<MemoryView>) -> impl IntoElement {
         let header = self.header(cx);
-        let body = self.body(cx);
-        v_flex()
-            .size_full()
-            .child(header)
-            .child(
-                TabBar::new().child(Tab::new("memory-tab-firmware", "Firmware").toggle_state(true)),
-            )
-            .child(
-                div()
-                    .id("memory-firmware-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
+        let (scroll, body) = match self.tab {
+            MemoryTab::Firmware => ("memory-firmware-scroll", self.body(cx)),
+            MemoryTab::Flash => ("memory-flash-scroll", self.flash_tab(cx)),
+        };
+        let tab = |id: &'static str,
+                   label: &'static str,
+                   tab: MemoryTab,
+                   cx: &mut Context<MemoryView>| {
+            Tab::new(id, label)
+                .toggle_state(self.tab == tab)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.tab = tab;
+                    cx.notify();
+                }))
+        };
+        let tabs = TabBar::new()
+            .child(tab(
+                "memory-tab-firmware",
+                "Firmware",
+                MemoryTab::Firmware,
+                cx,
+            ))
+            .child(tab("memory-tab-flash", "Flash", MemoryTab::Flash, cx));
+        v_flex().size_full().child(header).child(tabs).child(
+            div()
+                .id(scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body),
+        )
     }
 }

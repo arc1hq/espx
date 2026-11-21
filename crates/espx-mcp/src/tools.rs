@@ -24,7 +24,7 @@ use espx_core::setup::{self, Progress};
 use espx_core::size::Size;
 use espx_core::tools::{self as toolset, Tool};
 use espx_core::watch::Watch as Script;
-use espx_core::{boards, chips, context, deps, doctor, espflash, footprint};
+use espx_core::{boards, chips, context, deps, doctor, espflash, footprint, image};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -428,6 +428,114 @@ pub fn board_info(call: &mut Call, args: &params::Board) -> Result<Reply, Error>
     }
     summary.push_str(". Reading it reset the board.");
     Ok(Reply::ok(summary, json!({ "board": target, "info": info })))
+}
+
+const FLASH_HEX_LIMIT: u64 = 4096;
+
+pub fn board_firmware(call: &mut Call, args: &params::Board) -> Result<Reply, Error> {
+    toolset::ensure(&[Tool::Espflash])?;
+    let dir = call.dir(args.dir.as_deref());
+    let project = call.optional_project(args.dir.as_deref())?;
+    let target = call.target(Some(&dir), args.port.as_deref())?;
+    let read = call
+        .hub(&target.port)
+        .borrow(&key(&target), Some(&call.holder()), |port| {
+            image::read_board(&port.path)
+        })?;
+    let build = project.as_ref().map(image::build_of);
+    let flash = read.flash(
+        build
+            .as_ref()
+            .map(|(name, sha256)| (name.as_str(), sha256.as_str())),
+    );
+    let mut summary = format!("The board on {} runs {}", target.port, flash.describe());
+    match (&project, &build) {
+        (Some(project), Some((_, sha256))) if sha256.is_empty() => {
+            let _ = write!(
+                summary,
+                "; {} has no release build to compare with, so build it first",
+                project.name
+            );
+        }
+        (None, _) => summary.push_str("; no project was given to compare with"),
+        _ => {}
+    }
+    summary.push('.');
+    let partitions: Vec<String> = flash
+        .partitions
+        .iter()
+        .map(|partition| {
+            let offset = partition
+                .offset
+                .map_or_else(String::new, |offset| format!(" at {offset:#x}"));
+            format!("{} {}{offset}", partition.name, kib(partition.size))
+        })
+        .collect();
+    if !partitions.is_empty() {
+        let _ = write!(summary, " Partitions: {}", partitions.join(", "));
+        if let Some(size) = flash.flash_size {
+            let _ = write!(summary, ", on {} of flash", kib(size));
+        }
+        summary.push('.');
+    }
+    summary.push_str(" Reading it reset the board.");
+    Ok(Reply::ok(
+        summary,
+        json!({ "board": target, "flash": flash }),
+    ))
+}
+
+pub fn flash_read(call: &mut Call, args: &params::FlashRead) -> Result<Reply, Error> {
+    let (Some(address), Some(length)) = (args.address.value(), args.length.value()) else {
+        return Ok(Reply::invalid(
+            "flash_read",
+            "address and length are numbers, in decimal or as 0x hex",
+        ));
+    };
+    espflash::check_range(address, length, None)?;
+    if args.path.is_none() && length > FLASH_HEX_LIMIT {
+        return Ok(Reply::invalid(
+            "flash_read",
+            format!("{length} bytes is more than the {FLASH_HEX_LIMIT} returned as hex; pass path to write them to a file"),
+        ));
+    }
+    toolset::ensure(&[Tool::Espflash])?;
+    let dir = call.dir(args.dir.as_deref());
+    let target = call.target(Some(&dir), args.port.as_deref())?;
+    let hub = call.hub(&target.port);
+    let holder = call.holder();
+    let board = key(&target);
+    if let Some(path) = &args.path {
+        let path = dir.join(path);
+        hub.borrow(&board, Some(&holder), |port| {
+            espflash::read_flash(&port.path, address, length, &path)
+        })?;
+        let sha256 = std::fs::read(&path)
+            .map(|bytes| espx_core::fetch::sha256_bytes(&bytes))
+            .unwrap_or_default();
+        return Ok(Reply::ok(
+            format!(
+                "Wrote {length} bytes of the board's flash from {address:#x} to {}. Reading it reset the board.",
+                path.display()
+            ),
+            json!({ "board": target, "address": address, "length": length, "path": path, "sha256": sha256 }),
+        ));
+    }
+    let (bytes, _) = hub.borrow(&board, Some(&holder), |port| {
+        espflash::read_flash_bytes(&port.path, address, length)
+    })?;
+    let erased = bytes.iter().all(|byte| *byte == 0xff);
+    let mut summary = format!("Read {length} bytes of the board's flash from {address:#x}");
+    if erased {
+        summary.push_str("; every byte is 0xff, so that part of the flash is erased");
+    }
+    summary.push_str(". Reading it reset the board.");
+    let body = image::hex_lines(address, &bytes).join("\n");
+    Ok(Reply::ok(
+        summary,
+        json!({ "board": target, "address": address, "length": length, "hex": espx_core::event::hex(&bytes) }),
+    )
+    .with_body(body))
 }
 
 pub fn project_new(call: &Call, args: &params::New) -> Result<Reply, Error> {

@@ -43,6 +43,45 @@ pub struct Board {
     pub dir: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Number {
+    Value(u64),
+    Text(String),
+}
+
+impl Number {
+    pub fn value(&self) -> Option<u64> {
+        match self {
+            Number::Value(value) => Some(*value),
+            Number::Text(text) => espx_core::image::parse_number(text),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlashRead {
+    #[schemars(
+        description = "Where to start in the board's flash: a number, or a string in decimal or 0x hex, such as \"0x8000\" for the partition table or \"0x10000\" for the usual app."
+    )]
+    pub address: Number,
+    #[schemars(
+        description = "How many bytes: a number or a 0x hex string. At most 4096 without path; with path, up to the end of the flash."
+    )]
+    pub length: Number,
+    #[schemars(
+        description = "Write the bytes to this file (absolute, or relative to dir) instead of returning them as hex."
+    )]
+    pub path: Option<String>,
+    #[schemars(description = PORT)]
+    pub port: Option<String>,
+    #[schemars(description = DIR)]
+    pub dir: Option<String>,
+    #[schemars(description = WAIT)]
+    pub wait_s: Option<u64>,
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Erase {

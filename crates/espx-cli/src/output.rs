@@ -678,6 +678,79 @@ pub fn print_footprint(project: &Project, footprint: &Footprint, query: &Query) 
     }
 }
 
+pub fn print_partitions(port: &str, partitions: &[espx_core::size::Partition]) {
+    println!("{} {}", "Partitions on".bold(), port.bold());
+    if partitions.is_empty() {
+        println!("  no partition table at 0x8000; the flash may be erased");
+        return;
+    }
+    let width = partitions
+        .iter()
+        .map(|partition| partition.name.len())
+        .max()
+        .unwrap_or(0);
+    for partition in partitions {
+        let offset = partition
+            .offset
+            .map_or_else(|| "?".to_string(), |offset| format!("{offset:#x}"));
+        println!(
+            "  {:<width$}  {:<4} {:<9} {:>9}  {:>8}{}",
+            partition.name,
+            partition.kind,
+            partition.subtype,
+            offset,
+            bytes(partition.size),
+            if partition.encrypted {
+                "  encrypted"
+            } else {
+                ""
+            }
+        );
+    }
+}
+
+pub fn print_board_flash(
+    port: &str,
+    project: Option<&Project>,
+    flash: &espx_core::image::BoardFlash,
+) {
+    println!("{} {}", "Board on".bold(), port.bold());
+    let row = |label: &str, value: &str| println!("  {label:<10} {value}");
+    row("runs:", &flash.describe());
+    if let Some(project) = project {
+        row("compared:", &format!("with {}", project.describe()));
+    }
+    if let Some(descriptor) = flash.descriptor() {
+        row("ELF:", &format!("sha256 {}", descriptor.elf_sha256));
+    }
+    if let Some(app) = &flash.app_partition {
+        let offset = app
+            .offset
+            .map_or_else(String::new, |offset| format!(" at {offset:#x}"));
+        row(
+            "app:",
+            &format!("{}{offset}, {}", app.name, bytes(app.size)),
+        );
+    }
+    if let Some(size) = flash.flash_size {
+        row("flash:", &bytes(size));
+    }
+    if !flash.partitions.is_empty() {
+        let names: Vec<String> = flash
+            .partitions
+            .iter()
+            .map(|partition| partition.name.clone())
+            .collect();
+        row("table:", &names.join(", "));
+    }
+}
+
+pub fn print_hex(address: u64, data: &[u8]) {
+    for line in espx_core::image::hex_lines(address, data) {
+        println!("{line}");
+    }
+}
+
 pub fn print_deps(deps: &[espx_core::deps::Dependency]) {
     for dep in deps {
         println!("{} {}", dep.name, dep.version);

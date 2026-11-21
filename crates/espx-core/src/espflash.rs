@@ -292,7 +292,7 @@ pub fn parse_error(text: &str) -> Option<String> {
     let coded = lines
         .iter()
         .find_map(|line| line.strip_prefix("Error:"))
-        .map(str::trim);
+        .map(|rest| rest.trim().trim_start_matches('\u{d7}').trim());
     described
         .or(coded)
         .filter(|s| !s.is_empty())
@@ -342,6 +342,94 @@ pub fn board_info(port: Option<&str>) -> Result<BoardInfo, Error> {
         String::from_utf8_lossy(&output.stderr)
     );
     parse_board_info(&text).ok_or_else(|| board_error(port, &output))
+}
+
+pub const FLASH_LIMIT: u64 = 0x100_0000;
+
+pub fn check_range(address: u64, size: u64, flash: Option<u64>) -> Result<(), Error> {
+    let end = address.checked_add(size);
+    let limit = flash.unwrap_or(FLASH_LIMIT);
+    if size == 0 || end.is_none_or(|end| end > limit) {
+        return Err(Error::FlashRange {
+            address,
+            size,
+            flash,
+        });
+    }
+    Ok(())
+}
+
+pub fn flash_bytes(text: &str) -> Option<u64> {
+    let size = parse_board_info(text)?.flash_size?;
+    let digits: String = size.chars().take_while(char::is_ascii_digit).collect();
+    let number: u64 = digits.parse().ok()?;
+    let unit = size[digits.len()..].trim().to_ascii_uppercase();
+    match unit.as_str() {
+        "MB" => Some(number * 1024 * 1024),
+        "KB" => Some(number * 1024),
+        _ => None,
+    }
+}
+
+pub fn read_flash(port: &str, address: u64, size: u64, file: &Path) -> Result<Option<u64>, Error> {
+    check_range(address, size, None)?;
+    let address_arg = format!("{address:#x}");
+    let size_arg = format!("{size:#x}");
+    let file_arg = file.display().to_string();
+    let args = [
+        "read-flash",
+        "--non-interactive",
+        "--port",
+        port,
+        &address_arg,
+        &size_arg,
+        &file_arg,
+    ];
+    let output = exec::capture(Tool::Espflash.path(), &args, None, None)?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let flash = flash_bytes(&text);
+    if output.status.success() {
+        return Ok(flash);
+    }
+    if output.status.code().is_none() {
+        return Err(Error::Interrupted);
+    }
+    if flash.is_some() {
+        check_range(address, size, flash)?;
+    }
+    Err(board_error(Some(port), &output))
+}
+
+static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn read_flash_bytes(
+    port: &str,
+    address: u64,
+    size: u64,
+) -> Result<(Vec<u8>, Option<u64>), Error> {
+    let number = READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let file = std::env::temp_dir().join(format!(
+        "espx-read-flash-{}-{number}.bin",
+        std::process::id()
+    ));
+    let read =
+        read_flash(port, address, size, &file).and_then(|flash| Ok((std::fs::read(&file)?, flash)));
+    let _ = std::fs::remove_file(&file);
+    let (bytes, flash) = read?;
+    if u64::try_from(bytes.len()).ok() != Some(size) {
+        return Err(Error::BoardUnreachable {
+            port: Some(port.to_string()),
+            detail: format!(
+                "espflash read {} of the {size} bytes asked for",
+                bytes.len()
+            ),
+        });
+    }
+    Ok((bytes, flash))
 }
 
 pub fn erase_flash(port: Option<&str>, sink: Sink) -> Result<(), Error> {
@@ -674,5 +762,27 @@ mod tests {
         assert_eq!(bare.chip, "esp32c3");
         assert_eq!(bare.revision, None);
         assert_eq!(bare.mac, None);
+    }
+
+    #[test]
+    fn a_flash_read_names_the_flash_size_and_stays_inside_it() {
+        let read = include_str!("../../../tests/fixtures/read-flash-c6.txt");
+        assert_eq!(flash_bytes(read), Some(8 * 1024 * 1024));
+        let past = include_str!("../../../tests/fixtures/read-flash-past-end-c6.txt");
+        assert_eq!(flash_bytes(past), Some(8 * 1024 * 1024));
+        assert_eq!(
+            parse_error(past).as_deref(),
+            Some("Error while connecting to device")
+        );
+        assert!(check_range(0x8000, 0x9000, Some(8 * 1024 * 1024)).is_ok());
+        let past_end = check_range(0x7f_f000, 0x2000, flash_bytes(past)).unwrap_err();
+        assert!(matches!(past_end, Error::FlashRange { .. }));
+        assert!(past_end.to_string().contains("8 MB"), "{past_end}");
+        assert!(check_range(0x8000, 0, None)
+            .unwrap_err()
+            .to_string()
+            .contains("above zero"));
+        assert!(check_range(u64::MAX, 2, None).is_err());
+        assert!(check_range(0xff_f000, 0x2000, None).is_err());
     }
 }

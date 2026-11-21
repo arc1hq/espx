@@ -87,6 +87,11 @@ pub fn error(error: &Error) -> String {
         }
         Error::ClientCommandFailed { detail, .. } => format!("The command failed: {detail}."),
         Error::UploadCorrupted { .. } => UPLOAD_CORRUPTED.to_string(),
+        Error::FlashRange {
+            address,
+            size,
+            flash,
+        } => flash_range(*address, *size, *flash),
         Error::Remote(report) => said(report),
         _ => worded(error.code(), &error.to_string()),
     }
@@ -112,6 +117,23 @@ fn policy_denied(action: &str) -> String {
     format!(
         "The project's espx.toml does not let agents {action} this board. Allow it on the AI agents page."
     )
+}
+
+fn flash_range(address: u64, size: u64, flash: Option<u64>) -> String {
+    if size == 0 {
+        return "Enter how many bytes to read.".to_string();
+    }
+    match flash {
+        Some(flash) => format!(
+            "{address:#x} and {} after it run past the end of the board's {} of flash. Read below {flash:#x}.",
+            bytes_text(size),
+            bytes_text(flash)
+        ),
+        None => format!(
+            "{address:#x} and {} after it run past the end of any ESP32's flash. Read below 0x1000000.",
+            bytes_text(size)
+        ),
+    }
 }
 
 fn worded(code: ErrorCode, message: &str) -> String {
@@ -166,6 +188,7 @@ fn worded(code: ErrorCode, message: &str) -> String {
         }
         ErrorCode::UnknownRegion => "The firmware has no memory region by that name.",
         ErrorCode::UnknownCrate => "No part of the firmware comes from a crate by that name.",
+        ErrorCode::FlashRange => "That part of the flash is past its end.",
         ErrorCode::BoardLeased => "The board is in use. Try again once it is done.",
         ErrorCode::BoardGone => {
             "The board did not come back. Press its reset button or plug it in again."

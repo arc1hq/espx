@@ -156,8 +156,11 @@ crates/espx-core/
     image.rs       the app image on flash: AppImage (header: chip, segments, entry, flash size,
                    hash_appended) and AppDescriptor (project, version, time, date, idf_version,
                    elf_sha256), parse_app, parse_descriptor, app_partition, Identity
-                   (CurrentBuild, OtherBuild, Other, NoDescriptor) and identify, BoardFlash and
-                   board_flash (the partition table and the app head read from a board)
+                   (CurrentBuild, OtherBuild, Other, NoDescriptor) and identify, BoardFlash
+                   (describe) and board_flash (the partition table and the app head read from a
+                   board), FlashRead (the chunks read, slice, table, app, flash) and read_board
+                   (one read from 0x8000 to the app head), read_table, build_of (a project's
+                   name and ELF sha256), parse_number (decimal or 0x hex), hex_lines
     gpio.rs        GpioMap per chip (the IO_MUX and GPIO register blocks, one span to read, the
                    IO_MUX functions and signal names, transcribed from esp-hal's metadata), pins and
                    pin (PinState: level, PinDirection, the driven level, the IO_MUX function, a
@@ -165,7 +168,9 @@ crates/espx-core/
                    signal, the input signals routed from the pin, the raw words), friendly
     probe.rs       probe-rs's output: parse_words (a b32 read), parse_bytes (a b8 read)
     espflash.rs    Usb, Port, Device, board-info parser, FlashProgress (the flash output: the image size,
-                   Written segments from the connection log, debug records hidden), monitor/erase/info calls
+                   Written segments from the connection log, debug records hidden), monitor/erase/info calls,
+                   read_flash (into a file), read_flash_bytes (through a temp file), check_range and
+                   FLASH_LIMIT, flash_bytes (the flash size espflash reports)
     board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      Product (cli, desktop), the update check for either (latest.txt), download
@@ -471,7 +476,10 @@ crates/espx-desktop/
                    ELF's modification time, the esp-hal version), inspect (watch the one
                    project the page shows), stop_inspecting, firmware, check_firmware (the
                    poll: the watched ELF's modification time, read again only when it
-                   changed), forget_firmware
+                   changed), forget_firmware; BoardRead (a board's FlashRead, when it was
+                   read, a generation), flash_of, read_board_flash, dump_board_flash,
+                   pick_flash_file and save_board_flash (each a BoardTask::Flash), flashing
+                   (the project whose session is about to flash or flashes a board)
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward unless the
                    sidebar is open on the left, Stop, the
@@ -563,8 +571,8 @@ crates/espx-desktop/
                    the tab bar's end
       memory.rs    MemoryView (the one entity behind Page::Memory: the project and board it is
                    aimed at, aim and its defaults, the header of the Project and Board
-                   selects, the tabs; the empty states for no project, not built and a failed
-                   read, and the failed build's banner)
+                   selects, MemoryTab and show, the Firmware and Flash tabs; the empty states
+                   for no project, not built and a failed read, and the failed build's banner)
       memory/
         firmware.rs Explorer (the Firmware tab's state: region, section, crate, symbol, the
                    rows shown, the symbol search, the narrowed footprint and the ranked
@@ -572,6 +580,11 @@ crates/espx-desktop/
                    used region split by section, What takes the space (the region switch, the
                    search, the drill-down crumb, the crate Treemap, the SizeRow symbol list
                    with a symbol's Details inline under its row, Show more)
+        flash.rs   FlashTab (the Flash tab's state: the address and length inputs, the range
+                   shown, an input problem, the bytes shown cached by board, range and
+                   generation) and the tab: the running firmware Callout with Read again, the
+                   partition UsageBar over the whole flash, the HexView with the app
+                   descriptor's or the table entries' marks, Read and Save to file…
   examples/
     gallery/
       main.rs      the component gallery, Zed's storybook: GalleryView (every ui component
@@ -589,7 +602,8 @@ crates/espx-cli/
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
       boards.rs (`boards name`) log.rs mcp.rs (`mcp install`, `context`)
-      memory.rs (`memory size`: the release build's footprint, narrowed)
+      memory.rs (`memory size`: the release build's footprint, narrowed; `memory
+      partitions`, `memory firmware` and `memory dump`: the board's flash, borrowed)
       agent.rs (`agent`, `agent set`, `agent allow`: the `[agent]` policy)
   tests/
     e2e.rs         ignored-by-default hardware suite
@@ -626,6 +640,8 @@ tests/
                    partitions-c6.csv beside it) and flash-c6-app-head.bin (`read-flash
                    0x10000 0x1000`, the descriptor's app_elf_sha256 is the ELF's sha256)
                    were read, read-flash-c6.txt being espflash's output;
+                   read-flash-past-end-c6.txt is read-flash asked for 0x2000 bytes at
+                   0x7ff000 on that 8 MB flash;
                    probe-*.txt are probe-rs 0.32.0 on that C6 over its USB-JTAG: list,
                    info, b32 and b8 reads, the IO_MUX and GPIO blocks while GPIO15 drove
                    and GPIO9 was pulled up, and its errors (no probe, the probe busy,
@@ -1821,6 +1837,50 @@ esp-bootloader-esp-idf was compiled, not the app, so they are shown only as
 the descriptor's. Header byte 3 holds the flash size, which espflash sets for
 the board it flashes, so two images of one ELF differ there.
 
+Reading the board's flash is `espflash::read_flash` (`espflash read-flash
+--non-interactive --port <p> <address> <size> <file>`), which needs a file,
+so `read_flash_bytes` reads into a temp file named for the process and a
+counter and removes it on every path. read-flash connects, prints board-info
+(whose `Flash size:` line `flash_bytes` turns into bytes) and resets the board
+when it is done, about 1.2 to 1.7 s, mostly connecting. A read past the end of
+the flash fails after about 4 s with espflash's misleading `Error while
+connecting to device` (`read-flash-past-end-c6.txt`); `check_range` refuses a
+zero length or one past 16 MB before espflash runs, and a failed read whose
+output names a flash size it runs past is `Error::FlashRange` instead of
+`BoardUnreachable`. `image::read_board` reads 0x8000 to the end of the app
+head at 0x10000 in one call (the table and the usual app's first 4 KB), and
+the app head again from the table's app partition only when that is
+elsewhere; it returns a `FlashRead` of raw chunks, and `FlashRead::flash`
+identifies it against a project's `build_of` (its name and the sha256 of its
+release ELF, empty when it is not built, which makes the best answer
+`OtherBuild`). Interfaces wrap these reads in `hub.borrow`, one borrow per
+inspection, so an open monitor pauses once and picks up the new boot.
+`Project.name` is the first `[[bin]] name` and the descriptor's project is
+the package name; esp-generate makes them the same, and a project where they
+differ gets `Other` where `OtherBuild` would be right.
+
+`espx memory partitions` reads only the table (0xC00 bytes), `espx memory
+firmware [--dir]` does `read_board` and identifies it against the directory's
+project when it is one (`--json`: the `BoardFlash`), and `espx memory dump
+<address> <length> [-o file]` prints `image::hex_lines` or reads straight
+into the file. Each resolves its board through `config::resolve_board` and
+borrows it through `Handle::connect`, so a running app or monitor serves the
+read. The MCP server's `board_firmware` (direct, `Changes`, no policy check,
+like `board_info`) returns the `BoardFlash` with a summary of the identity
+and the partitions; `flash_read` is a job (a long read into a file can take
+a while) that returns at most 4096 bytes as hex, with the hex dump as its
+body, or writes any length to `path`, with its sha256. Both say the read
+reset the board. Address and length are numbers or strings in decimal or
+`0x` hex (`params::Number`, `image::parse_number`), as on the command line.
+
+`size::app_partition` assumes a 4 MB flash when no espflash.toml says
+otherwise, but espflash 4.5 writes a default table sized for the flash it
+detects: the C6 here has an 8 MB flash and a 7.9 MB factory partition, and
+espflash itself reports `App/part. size: 98,256/8,323,072`. The Firmware tab
+and `ImageTooLarge` still measure against the 4 MB assumption, which is
+smaller, so they never pass an image espflash would refuse; the Flash tab
+shows the board's real table.
+
 `core::gpio` decodes one read of the IO_MUX and GPIO blocks
 (`GpioMap::span`, `0x60090000` for 1396 words on the C6; one b32 read over
 the reserved hole between them works) into a `PinState` per GPIO. A pin's
@@ -1880,7 +1940,39 @@ narrowing is `Footprint::narrow`, cached in the `Explorer` by the ELF's
 sha256 and the query, and the search is `fuzzy::rank` over the narrowed
 symbols' names, cached by its text, so neither runs per frame. The list
 shows 25 rows and 100 more per Show more, never thousands. The other tabs
-(Flash, Variables, Pins) are added as their layers land.
+(Variables, Pins) are added as their layers land.
+
+The Flash tab needs a board and no project (Inspect memory on a board page
+opens on it, on a project page on Firmware). Read the board is a
+`BoardTask::Flash` (`Store::read_board_flash`: `image::read_board` inside
+`hub.borrow` under `espx desktop`), so it shows in the board's users, toasts
+with Retry (`ReadBoardFlash`) and disables the other board tasks' buttons.
+The store keeps a `BoardRead` per board for the session: the `FlashRead`,
+when it was read and a generation; a later read of other bytes
+(`dump_board_flash`) adds its chunk to it, and it is dropped when the board
+is unplugged or a desktop Run or Flash flashes it (an agent's or a
+terminal's flash is not seen, which is why the card says when it was read).
+The identity is never stored: each render runs `FlashRead::flash` against
+the project shown and the sha256 of its footprint, so a Build or another
+project changes the answer at once. The card is a `Callout` in the
+outcome's tone (this project's current build, a build of it while it is not
+built, a different build, other firmware, no descriptor, no app) with Read
+again. The partition `UsageBar` covers the whole flash (bootloader, table,
+each partition by offset, unused gaps, free space); a click shows that
+part's first 4 KB in the `HexView`, from the cache when the first read
+covered it, otherwise as a new read. The view starts at the app's head with
+the image header and descriptor fields marked, and the table at 0x8000
+marks each entry in its partition's colour and the MD5 row. The address and
+length inputs show up to 64 KB (Read, or Enter), checked against the flash
+size already read before anything touches the board; Save to file… asks
+for a path (`prompt_for_new_path`, in Downloads) and reads any length into
+it with `read_flash`. A desktop Run or Flash and these reads share the holder
+`espx desktop`, so the lease does not keep them apart: while a session builds
+to flash or flashes that board (`Store::flashing`) or another board task
+runs, Read the board, Read again, Read and Save to file… are disabled and a
+read the cache cannot answer says why under the inputs instead of reaching
+the board. The reverse is not guarded: starting a Run while a read is under
+way lets the flash fail on the busy port.
 
 **The desktop app.** It follows Zed's structure for gpui code. State lives
 in a model entity, `store::Store`, which calls the core the way an op does
