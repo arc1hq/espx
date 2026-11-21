@@ -869,8 +869,8 @@ pub fn pins_read(call: &mut Call, args: &params::PinsRead) -> Result<Reply, Erro
     );
     for (title, list) in [
         ("GPIO outputs", &outputs),
-        ("inputs", &inputs),
-        ("peripheral and fixed pins", &functions),
+        ("Inputs", &inputs),
+        ("Peripheral and fixed pins", &functions),
     ] {
         if !list.is_empty() {
             let _ = write!(summary, ". {title}: {}", list.join(", "));
