@@ -147,7 +147,12 @@ impl ValueKind {
             ValueKind::F64 => array::<8>(bytes).map(|b| f64::from_le_bytes(b).to_string()),
             ValueKind::Bool => bytes.first().map(|byte| (*byte != 0).to_string()),
             ValueKind::Hex => None,
-            _ => number.map(|number| number.to_string()),
+            ValueKind::U8
+            | ValueKind::U16
+            | ValueKind::U32
+            | ValueKind::I8
+            | ValueKind::I16
+            | ValueKind::I32 => number.map(|number| number.to_string()),
         };
         match text {
             Some(text) => Value { text, number },

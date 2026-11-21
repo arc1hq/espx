@@ -164,7 +164,29 @@ impl GpioMap {
             .map(|(_, _, name)| *name)
     }
 
+    fn routed(&self, words: &BTreeMap<u64, u32>) -> BTreeMap<u8, Vec<String>> {
+        let mut routed: BTreeMap<u8, Vec<String>> = BTreeMap::new();
+        for signal in 0..self.in_signals {
+            let config = word(words, self.gpio + self.in_sel + 4 * u64::from(signal));
+            if config & self.in_bits.routed == 0 {
+                continue;
+            }
+            let Ok(gpio) = u8::try_from(config & self.in_bits.pin_bits) else {
+                continue;
+            };
+            if let Some((_, name)) = self.inputs.iter().find(|(index, _)| *index == signal) {
+                routed.entry(gpio).or_default().push((*name).to_string());
+            }
+        }
+        routed
+    }
+
     pub fn pin(&self, words: &BTreeMap<u64, u32>, gpio: u8) -> PinState {
+        let inputs = self.routed(words).remove(&gpio).unwrap_or_default();
+        self.pin_with(words, gpio, inputs)
+    }
+
+    fn pin_with(&self, words: &BTreeMap<u64, u32>, gpio: u8, inputs: Vec<String>) -> PinState {
         let io_mux_word = word(words, self.io_mux + 4 + 4 * u64::from(gpio));
         let out_sel_word = word(words, self.gpio + self.out_sel + 4 * u64::from(gpio));
         let function = io_mux_word >> MCU_SEL_SHIFT & MCU_SEL_MASK;
@@ -179,19 +201,6 @@ impl GpioMap {
             .flatten()
             .map(str::to_string);
         let enabled = self.bit(words, self.enable, gpio);
-        let inputs: Vec<String> = (0..self.in_signals)
-            .filter(|signal| {
-                let config = word(words, self.gpio + self.in_sel + 4 * u64::from(*signal));
-                config & self.in_bits.routed != 0
-                    && config & self.in_bits.pin_bits == u32::from(gpio)
-            })
-            .filter_map(|signal| {
-                self.inputs
-                    .iter()
-                    .find(|(index, _)| *index == signal)
-                    .map(|(_, name)| (*name).to_string())
-            })
-            .collect();
         let fixed = self
             .fixed
             .iter()
@@ -226,9 +235,10 @@ impl GpioMap {
     }
 
     pub fn pins(&self, words: &BTreeMap<u64, u32>) -> Vec<PinState> {
+        let mut routed = self.routed(words);
         (0..self.pins)
             .filter(|gpio| self.exists(*gpio))
-            .map(|gpio| self.pin(words, gpio))
+            .map(|gpio| self.pin_with(words, gpio, routed.remove(&gpio).unwrap_or_default()))
             .collect()
     }
 }

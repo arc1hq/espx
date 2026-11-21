@@ -190,7 +190,7 @@ impl MemoryView {
         if self.project == Some(project) {
             self.project = None;
             self.board = None;
-            self.aim(None, None, cx);
+            self.target(None, None, self.visible, cx);
         }
     }
 
@@ -198,6 +198,16 @@ impl MemoryView {
         &mut self,
         project: Option<ProjectId>,
         board: Option<String>,
+        cx: &mut Context<MemoryView>,
+    ) {
+        self.target(project, board, true, cx);
+    }
+
+    fn target(
+        &mut self,
+        project: Option<ProjectId>,
+        board: Option<String>,
+        visible: bool,
         cx: &mut Context<MemoryView>,
     ) {
         let store = self.store.read(cx);
@@ -233,8 +243,8 @@ impl MemoryView {
         }
         self.project = project;
         self.board = board;
-        self.visible = true;
-        if let Some(project) = project {
+        self.visible = visible;
+        if let Some(project) = project.filter(|_| visible) {
             self.store
                 .update(cx, |store, cx| store.inspect(project, cx));
         }
