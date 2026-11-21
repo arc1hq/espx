@@ -6,7 +6,8 @@ use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::{Error, ErrorCode, ErrorReport};
 use crate::espflash::{FlashOutput, Port};
-use crate::event::hex;
+use crate::event::{hex, unhex};
+use crate::probe::Span;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -301,6 +302,30 @@ impl Remote {
         };
         let response = self.control(&request)?;
         self.done(response)
+    }
+
+    pub fn probe(
+        &self,
+        board: &BoardId,
+        chip: &str,
+        spans: &[Span],
+        holder: Option<&str>,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        let request = Request::Probe {
+            board: board.clone(),
+            chip: chip.to_string(),
+            spans: spans.to_vec(),
+            holder: self.holder_or_client(holder),
+        };
+        match self.request(&request).map_err(|e| for_board(e, board))? {
+            Response::Memory { hex } => hex
+                .iter()
+                .map(|text| {
+                    unhex(text).ok_or_else(|| gone(&self.path, "it sent memory that is not hex"))
+                })
+                .collect(),
+            other => Err(unexpected(&self.path, &other)),
+        }
     }
 
     pub fn holder(&self, board: &BoardId) -> Result<Option<String>, Error> {

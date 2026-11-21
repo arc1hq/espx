@@ -1,10 +1,10 @@
 use super::{
     BuildProject, CheckForUpdates, CheckToolchain, CleanProject, ConfirmErase, ConnectClient,
-    FlashProject, GoBack, GoForward, InspectMemory, InstallCommandLineTool, InstallToolchain,
-    InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor, OpenRecording, OpenSettings,
-    Page, Quit, ReadBoardInfo, ResetBoard, RestartToUpdate, RunAndRecord, RunProject, SelectTheme,
-    ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar, ToggleTheme,
-    Travel,
+    FlashProject, GoBack, GoForward, InspectMemory, InstallCommandLineTool, InstallProbe,
+    InstallToolchain, InstallXtensa, Navigate, NewProject, OpenFolder, OpenMonitor, OpenRecording,
+    OpenSettings, Page, Quit, ReadBoardInfo, ResetBoard, RestartToUpdate, RunAndRecord, RunProject,
+    SelectTheme, ShowKeyBindings, StartRecording, StopProject, ToggleRecording, ToggleSidebar,
+    ToggleTheme, Travel,
 };
 use crate::live::Setup;
 use crate::session::Phase;
@@ -121,6 +121,9 @@ pub fn commands(store: &Store, page: &Page, travel: Travel, cx: &App) -> Vec<Com
             }
             if toolchain.has_rustup() && toolchain.xtensa_missing() {
                 commands.push(Command::new("Install Xtensa toolchain", InstallXtensa));
+            }
+            if toolchain.has_rustup() && toolchain.probe_missing() {
+                commands.push(Command::new("Install probe-rs", InstallProbe));
             }
         }
         (Setup::Running(_), _) | (Setup::Idle | Setup::Failed(_), None) => {}

@@ -14,6 +14,7 @@ pub enum Tool {
     CargoEspflash,
     EspGenerate,
     Espup,
+    ProbeRs,
 }
 
 impl Tool {
@@ -25,6 +26,7 @@ impl Tool {
             Tool::CargoEspflash => "cargo-espflash",
             Tool::EspGenerate => "esp-generate",
             Tool::Espup => "espup",
+            Tool::ProbeRs => "probe-rs",
         }
     }
 
@@ -107,6 +109,7 @@ pub fn espup_uninstall() -> Result<(), Error> {
 
 pub fn ensure(tools: &[Tool]) -> Result<(), Error> {
     match tools.iter().find(|tool| !tool.is_installed()) {
+        Some(Tool::ProbeRs) => Err(Error::ProbeMissing),
         Some(missing) => Err(Error::ToolMissing(missing.name())),
         None => Ok(()),
     }
@@ -164,7 +167,7 @@ mod tests {
             .collect();
         assert_eq!(
             parsed,
-            ["4.5.0", "4.5.0", "1.3.0", "0.17.1", "1.29.0", "1.98.1"]
+            ["4.5.0", "4.5.0", "1.3.0", "0.17.1", "0.32.0", "1.29.0", "1.98.1"]
         );
         assert_eq!(
             parse_version_line("\nesp-generate 0.6.0").as_deref(),
@@ -182,6 +185,8 @@ mod tests {
             Tool::CORE.map(Tool::name),
             ["espflash", "cargo-espflash", "esp-generate"]
         );
+        assert_eq!(Tool::ProbeRs.path(), paths::bin_dir().join("probe-rs"));
+        assert!(!Tool::CORE.contains(&Tool::ProbeRs));
     }
 
     #[test]

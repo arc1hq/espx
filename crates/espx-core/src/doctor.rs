@@ -101,6 +101,11 @@ pub fn checks() -> Vec<Check> {
         optional: true,
         fix: "espx setup --chip esp32s3".to_string(),
     });
+    checks.push(tool_check(
+        Tool::ProbeRs,
+        latest.get("probe-rs").map(String::as_str),
+        true,
+    ));
     checks
 }
 
@@ -126,10 +131,10 @@ fn tool_check(tool: Tool, latest: Option<&str>, optional: bool) -> Check {
         name: tool.name().to_string(),
         status,
         optional,
-        fix: if optional {
-            "espx setup --chip esp32s3".to_string()
-        } else {
-            "espx setup".to_string()
+        fix: match (tool, optional) {
+            (Tool::ProbeRs, _) => "espx setup --probe".to_string(),
+            (_, true) => "espx setup --chip esp32s3".to_string(),
+            (_, false) => "espx setup".to_string(),
         },
     }
 }
@@ -179,5 +184,8 @@ mod tests {
         assert_eq!(check.fix, "espx setup --chip esp32s3");
         assert!(!matches!(check.status, Status::Outdated { .. }));
         assert_eq!(program_check("rustup", None).status, Status::Missing);
+        let probe = tool_check(Tool::ProbeRs, None, true);
+        assert_eq!((probe.name.as_str(), probe.optional), ("probe-rs", true));
+        assert_eq!(probe.fix, "espx setup --probe");
     }
 }

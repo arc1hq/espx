@@ -245,17 +245,18 @@ fn run_tooling(command: Command) -> Result<(), Error> {
             force,
             quiet,
         } => ops::update::run(check, force, quiet),
-        Command::Setup { chip, shell } => ops::setup::run(chip.as_deref(), shell),
+        Command::Setup { chip, shell, probe } => ops::setup::run(chip.as_deref(), shell, probe),
         Command::Uninstall {
             home,
             xtensa,
             targets,
+            probe,
             shell,
             binary,
             all,
             interactive,
         } => {
-            let selected = uninstall::select(all, [xtensa, targets, shell, home, binary]);
+            let selected = uninstall::select(all, [xtensa, targets, probe, shell, home, binary]);
             ops::uninstall::run(&selected, interactive)
         }
         Command::Env => ops::env::run(),

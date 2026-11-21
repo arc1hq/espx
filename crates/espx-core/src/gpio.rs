@@ -18,6 +18,7 @@ pub struct InSel {
 pub struct GpioMap {
     pub chip: &'static str,
     pub pins: u8,
+    pub absent: &'static [u8],
     pub io_mux: u64,
     pub gpio: u64,
     pub out: [u64; 2],
@@ -117,6 +118,7 @@ fn word(words: &BTreeMap<u64, u32>, address: u64) -> u32 {
     words.get(&address).copied().unwrap_or_default()
 }
 
+const IO_MUX_PAGE: u64 = 0x1000;
 const MCU_SEL_SHIFT: u32 = 12;
 const MCU_SEL_MASK: u32 = 0x7;
 const FUN_WPD: u32 = 1 << 7;
@@ -125,9 +127,18 @@ const FUN_IE: u32 = 1 << 9;
 const FUN_DRV_SHIFT: u32 = 10;
 
 impl GpioMap {
-    pub fn span(&self) -> (u64, u64) {
-        let end = self.gpio + self.out_sel + 4 * u64::from(self.pins);
-        (self.io_mux, (end - self.io_mux) / 4)
+    pub fn spans(&self) -> Vec<(u64, u64)> {
+        let io_mux = (self.io_mux, 1 + u64::from(self.pins));
+        let gpio = (self.gpio, (self.out_sel + 4 * u64::from(self.pins)) / 4);
+        if self.gpio == self.io_mux + IO_MUX_PAGE {
+            vec![(self.io_mux, (self.gpio - self.io_mux) / 4 + gpio.1)]
+        } else {
+            vec![io_mux, gpio]
+        }
+    }
+
+    pub fn exists(&self, gpio: u8) -> bool {
+        gpio < self.pins && !self.absent.contains(&gpio)
     }
 
     fn bit(&self, words: &BTreeMap<u64, u32>, registers: [u64; 2], gpio: u8) -> bool {
@@ -215,7 +226,10 @@ impl GpioMap {
     }
 
     pub fn pins(&self, words: &BTreeMap<u64, u32>) -> Vec<PinState> {
-        (0..self.pins).map(|gpio| self.pin(words, gpio)).collect()
+        (0..self.pins)
+            .filter(|gpio| self.exists(*gpio))
+            .map(|gpio| self.pin(words, gpio))
+            .collect()
     }
 }
 
@@ -264,6 +278,7 @@ pub fn friendly(name: &str) -> String {
 pub fn map(chip: &str) -> Option<&'static GpioMap> {
     match chip {
         "esp32c6" => Some(&ESP32C6),
+        "esp32s3" => Some(&ESP32S3),
         _ => None,
     }
 }
@@ -271,6 +286,7 @@ pub fn map(chip: &str) -> Option<&'static GpioMap> {
 static ESP32C6: GpioMap = GpioMap {
     chip: "esp32c6",
     pins: 31,
+    absent: &[],
     io_mux: 0x6009_0000,
     gpio: 0x6009_1000,
     out: [0x04, 0x10],
@@ -294,6 +310,152 @@ static ESP32C6: GpioMap = GpioMap {
     inputs: C6_INPUTS,
     outputs: C6_OUTPUTS,
 };
+
+static ESP32S3: GpioMap = GpioMap {
+    chip: "esp32s3",
+    pins: 49,
+    absent: &[22, 23, 24, 25],
+    io_mux: 0x6000_9000,
+    gpio: 0x6000_4000,
+    out: [0x04, 0x10],
+    enable: [0x20, 0x2c],
+    input: [0x3c, 0x40],
+    in_sel: 0x154,
+    out_sel: 0x554,
+    in_signals: 256,
+    gpio_signal: 256,
+    gpio_function: 1,
+    out_bits: OutSel {
+        signal_bits: 0x1ff,
+        enable_from_register: 1 << 10,
+    },
+    in_bits: InSel {
+        pin_bits: 0x3f,
+        routed: 1 << 7,
+    },
+    functions: S3_FUNCTIONS,
+    fixed: S3_FIXED,
+    inputs: S3_INPUTS,
+    outputs: S3_OUTPUTS,
+};
+
+#[rustfmt::skip]
+const S3_FUNCTIONS: &[(u8, u32, &str)] = &[
+    (8, 3, "SUBSPICS1"), (9, 3, "SUBSPIHD"), (9, 4, "FSPIHD"), (10, 2, "FSPIIO4"),
+    (10, 3, "SUBSPICS0"), (10, 4, "FSPICS0"), (11, 2, "FSPIIO5"), (11, 3, "SUBSPID"),
+    (11, 4, "FSPID"), (12, 2, "FSPIIO6"), (12, 3, "SUBSPICLK"), (12, 4, "FSPICLK"),
+    (13, 2, "FSPIIO7"), (13, 3, "SUBSPIQ"), (13, 4, "FSPIQ"), (14, 2, "FSPIDQS"),
+    (14, 3, "SUBSPIWP"), (14, 4, "FSPIWP"), (15, 2, "U0RTS"), (16, 2, "U0CTS"), (17, 2, "U1TXD"),
+    (18, 2, "U1RXD"), (18, 3, "CLK_OUT3"), (19, 2, "U1RTS"), (19, 3, "CLK_OUT2"),
+    (20, 2, "U1CTS"), (20, 3, "CLK_OUT1"), (33, 2, "FSPIHD"), (33, 3, "SUBSPIHD"),
+    (33, 4, "SPIIO4"), (34, 2, "FSPICS0"), (34, 3, "SUBSPICS0"), (34, 4, "SPIIO5"),
+    (35, 2, "FSPID"), (35, 3, "SUBSPID"), (35, 4, "SPIIO6"), (36, 2, "FSPICLK"),
+    (36, 3, "SUBSPICLK"), (36, 4, "SPIIO7"), (37, 2, "FSPIQ"), (37, 3, "SUBSPIQ"),
+    (37, 4, "SPIDQS"), (38, 2, "FSPIWP"), (38, 3, "SUBSPIWP"), (39, 2, "CLK_OUT3"),
+    (39, 3, "SUBSPICS1"), (40, 2, "CLK_OUT2"), (41, 2, "CLK_OUT1"), (43, 0, "U0TXD"),
+    (43, 2, "CLK_OUT1"), (44, 0, "U0RXD"), (44, 2, "CLK_OUT2"), (47, 2, "SUBSPICLK_P_DIFF"),
+    (48, 2, "SUBSPICLK_N_DIFF"),
+];
+
+#[rustfmt::skip]
+const S3_FIXED: &[(u8, &str)] = &[
+    (19, "USB D-"), (20, "USB D+"), (26, "PSRAM CS"), (27, "Flash HD"), (28, "Flash WP"),
+    (29, "Flash CS"), (30, "Flash CLK"), (31, "Flash Q"), (32, "Flash D"),
+];
+
+#[rustfmt::skip]
+const S3_INPUTS: &[(u16, &str)] = &[
+    (0, "SPIQ"), (1, "SPID"), (2, "SPIHD"), (3, "SPIWP"), (7, "SPID4"), (8, "SPID5"),
+    (9, "SPID6"), (10, "SPID7"), (11, "SPIDQS"), (12, "U0RXD"), (13, "U0CTS"), (14, "U0DSR"),
+    (15, "U1RXD"), (16, "U1CTS"), (17, "U1DSR"), (18, "U2RXD"), (19, "U2CTS"), (20, "U2DSR"),
+    (21, "I2S1_MCLK"), (22, "I2S0O_BCK"), (23, "I2S0_MCLK"), (24, "I2S0O_WS"), (25, "I2S0I_SD"),
+    (26, "I2S0I_BCK"), (27, "I2S0I_WS"), (28, "I2S1O_BCK"), (29, "I2S1O_WS"), (30, "I2S1I_SD"),
+    (31, "I2S1I_BCK"), (32, "I2S1I_WS"), (33, "PCNT0_SIG_CH0"), (34, "PCNT0_SIG_CH1"),
+    (35, "PCNT0_CTRL_CH0"), (36, "PCNT0_CTRL_CH1"), (37, "PCNT1_SIG_CH0"), (38, "PCNT1_SIG_CH1"),
+    (39, "PCNT1_CTRL_CH0"), (40, "PCNT1_CTRL_CH1"), (41, "PCNT2_SIG_CH0"), (42, "PCNT2_SIG_CH1"),
+    (43, "PCNT2_CTRL_CH0"), (44, "PCNT2_CTRL_CH1"), (45, "PCNT3_SIG_CH0"), (46, "PCNT3_SIG_CH1"),
+    (47, "PCNT3_CTRL_CH0"), (48, "PCNT3_CTRL_CH1"), (51, "I2S0I_SD1"), (52, "I2S0I_SD2"),
+    (53, "I2S0I_SD3"), (54, "CORE1_GPIO7"), (55, "USB_EXTPHY_VP"), (56, "USB_EXTPHY_VM"),
+    (57, "USB_EXTPHY_RCV"), (58, "USB_OTG_IDDIG"), (59, "USB_OTG_AVALID"), (60, "USB_SRP_BVALID"),
+    (61, "USB_OTG_VBUSVALID"), (62, "USB_SRP_SESSEND"), (66, "SPI3_CLK"), (67, "SPI3_Q"),
+    (68, "SPI3_D"), (69, "SPI3_HD"), (70, "SPI3_WP"), (71, "SPI3_CS0"), (81, "RMT_SIG_0"),
+    (82, "RMT_SIG_1"), (83, "RMT_SIG_2"), (84, "RMT_SIG_3"), (89, "I2CEXT0_SCL"),
+    (90, "I2CEXT0_SDA"), (91, "I2CEXT1_SCL"), (92, "I2CEXT1_SDA"), (101, "FSPICLK"),
+    (102, "FSPIQ"), (103, "FSPID"), (104, "FSPIHD"), (105, "FSPIWP"), (106, "FSPIIO4"),
+    (107, "FSPIIO5"), (108, "FSPIIO6"), (109, "FSPIIO7"), (110, "FSPICS0"), (116, "TWAI_RX"),
+    (120, "SUBSPIQ"), (121, "SUBSPID"), (122, "SUBSPIHD"), (123, "SUBSPIWP"),
+    (129, "CORE1_GPIO0"), (130, "CORE1_GPIO1"), (131, "CORE1_GPIO2"), (133, "CAM_DATA_0"),
+    (134, "CAM_DATA_1"), (135, "CAM_DATA_2"), (136, "CAM_DATA_3"), (137, "CAM_DATA_4"),
+    (138, "CAM_DATA_5"), (139, "CAM_DATA_6"), (140, "CAM_DATA_7"), (141, "CAM_DATA_8"),
+    (142, "CAM_DATA_9"), (143, "CAM_DATA_10"), (144, "CAM_DATA_11"), (145, "CAM_DATA_12"),
+    (146, "CAM_DATA_13"), (147, "CAM_DATA_14"), (148, "CAM_DATA_15"), (149, "CAM_PCLK"),
+    (150, "CAM_H_ENABLE"), (151, "CAM_H_SYNC"), (152, "CAM_V_SYNC"), (155, "SUBSPID4"),
+    (156, "SUBSPID5"), (157, "SUBSPID6"), (158, "SUBSPID7"), (159, "SUBSPIDQS"),
+    (160, "PWM0_SYNC0"), (161, "PWM0_SYNC1"), (162, "PWM0_SYNC2"), (163, "PWM0_F0"),
+    (164, "PWM0_F1"), (165, "PWM0_F2"), (166, "PWM0_CAP0"), (167, "PWM0_CAP1"),
+    (168, "PWM0_CAP2"), (169, "PWM1_SYNC0"), (170, "PWM1_SYNC1"), (171, "PWM1_SYNC2"),
+    (172, "PWM1_F0"), (173, "PWM1_F1"), (174, "PWM1_F2"), (175, "PWM1_CAP0"), (176, "PWM1_CAP1"),
+    (177, "PWM1_CAP2"), (178, "SDHOST_CCMD_IN_1"), (179, "SDHOST_CCMD_IN_2"),
+    (180, "SDHOST_CDATA_IN_10"), (181, "SDHOST_CDATA_IN_11"), (182, "SDHOST_CDATA_IN_12"),
+    (183, "SDHOST_CDATA_IN_13"), (184, "SDHOST_CDATA_IN_14"), (185, "SDHOST_CDATA_IN_15"),
+    (186, "SDHOST_CDATA_IN_16"), (187, "SDHOST_CDATA_IN_17"), (192, "SDHOST_DATA_STROBE_1"),
+    (193, "SDHOST_DATA_STROBE_2"), (194, "SDHOST_CARD_DETECT_N_1"),
+    (195, "SDHOST_CARD_DETECT_N_2"), (196, "SDHOST_CARD_WRITE_PRT_1"),
+    (197, "SDHOST_CARD_WRITE_PRT_2"), (198, "SDHOST_CARD_INT_N_1"), (199, "SDHOST_CARD_INT_N_2"),
+    (213, "SDHOST_CDATA_IN_20"), (214, "SDHOST_CDATA_IN_21"), (215, "SDHOST_CDATA_IN_22"),
+    (216, "SDHOST_CDATA_IN_23"), (217, "SDHOST_CDATA_IN_24"), (218, "SDHOST_CDATA_IN_25"),
+    (219, "SDHOST_CDATA_IN_26"), (220, "SDHOST_CDATA_IN_27"), (221, "PRO_ALONEGPIO0"),
+    (222, "PRO_ALONEGPIO1"), (223, "PRO_ALONEGPIO2"), (224, "PRO_ALONEGPIO3"),
+    (225, "PRO_ALONEGPIO4"), (226, "PRO_ALONEGPIO5"), (227, "PRO_ALONEGPIO6"),
+    (228, "PRO_ALONEGPIO7"), (251, "USB_JTAG_TDO_BRIDGE"), (252, "CORE1_GPIO3"),
+    (253, "CORE1_GPIO4"), (254, "CORE1_GPIO5"), (255, "CORE1_GPIO6"),
+];
+
+#[rustfmt::skip]
+const S3_OUTPUTS: &[(u16, &str)] = &[
+    (0, "SPIQ"), (1, "SPID"), (2, "SPIHD"), (3, "SPIWP"), (4, "SPICLK"), (5, "SPICS0"),
+    (6, "SPICS1"), (7, "SPID4"), (8, "SPID5"), (9, "SPID6"), (10, "SPID7"), (11, "SPIDQS"),
+    (12, "U0TXD"), (13, "U0RTS"), (14, "U0DTR"), (15, "U1TXD"), (16, "U1RTS"), (17, "U1DTR"),
+    (18, "U2TXD"), (19, "U2RTS"), (20, "U2DTR"), (21, "I2S1_MCLK"), (22, "I2S0O_BCK"),
+    (23, "I2S0_MCLK"), (24, "I2S0O_WS"), (25, "I2S0O_SD"), (26, "I2S0I_BCK"), (27, "I2S0I_WS"),
+    (28, "I2S1O_BCK"), (29, "I2S1O_WS"), (30, "I2S1O_SD"), (31, "I2S1I_BCK"), (32, "I2S1I_WS"),
+    (54, "CORE1_GPIO7"), (55, "USB_EXTPHY_OEN"), (57, "USB_EXTPHY_VPO"), (58, "USB_EXTPHY_VMO"),
+    (66, "SPI3_CLK"), (67, "SPI3_Q"), (68, "SPI3_D"), (69, "SPI3_HD"), (70, "SPI3_WP"),
+    (71, "SPI3_CS0"), (72, "SPI3_CS1"), (73, "LEDC_LS_SIG0"), (74, "LEDC_LS_SIG1"),
+    (75, "LEDC_LS_SIG2"), (76, "LEDC_LS_SIG3"), (77, "LEDC_LS_SIG4"), (78, "LEDC_LS_SIG5"),
+    (79, "LEDC_LS_SIG6"), (80, "LEDC_LS_SIG7"), (81, "RMT_SIG_0"), (82, "RMT_SIG_1"),
+    (83, "RMT_SIG_2"), (84, "RMT_SIG_3"), (89, "I2CEXT0_SCL"), (90, "I2CEXT0_SDA"),
+    (91, "I2CEXT1_SCL"), (92, "I2CEXT1_SDA"), (93, "GPIO_SD0"), (94, "GPIO_SD1"),
+    (95, "GPIO_SD2"), (96, "GPIO_SD3"), (97, "GPIO_SD4"), (98, "GPIO_SD5"), (99, "GPIO_SD6"),
+    (100, "GPIO_SD7"), (101, "FSPICLK"), (102, "FSPIQ"), (103, "FSPID"), (104, "FSPIHD"),
+    (105, "FSPIWP"), (106, "FSPIIO4"), (107, "FSPIIO5"), (108, "FSPIIO6"), (109, "FSPIIO7"),
+    (110, "FSPICS0"), (111, "FSPICS1"), (112, "FSPICS2"), (113, "FSPICS3"), (114, "FSPICS4"),
+    (115, "FSPICS5"), (116, "TWAI_TX"), (119, "SUBSPICLK"), (120, "SUBSPIQ"), (121, "SUBSPID"),
+    (122, "SUBSPIHD"), (123, "SUBSPIWP"), (124, "SUBSPICS0"), (125, "SUBSPICS1"),
+    (126, "FSPIDQS"), (127, "SPI3_CS2"), (128, "I2S0O_SD1"), (129, "CORE1_GPIO0"),
+    (130, "CORE1_GPIO1"), (131, "CORE1_GPIO2"), (132, "LCD_CS"), (133, "LCD_DATA_0"),
+    (134, "LCD_DATA_1"), (135, "LCD_DATA_2"), (136, "LCD_DATA_3"), (137, "LCD_DATA_4"),
+    (138, "LCD_DATA_5"), (139, "LCD_DATA_6"), (140, "LCD_DATA_7"), (141, "LCD_DATA_8"),
+    (142, "LCD_DATA_9"), (143, "LCD_DATA_10"), (144, "LCD_DATA_11"), (145, "LCD_DATA_12"),
+    (146, "LCD_DATA_13"), (147, "LCD_DATA_14"), (148, "LCD_DATA_15"), (149, "CAM_CLK"),
+    (150, "LCD_H_ENABLE"), (151, "LCD_H_SYNC"), (152, "LCD_V_SYNC"), (153, "LCD_DC"),
+    (154, "LCD_PCLK"), (155, "SUBSPID4"), (156, "SUBSPID5"), (157, "SUBSPID6"), (158, "SUBSPID7"),
+    (159, "SUBSPIDQS"), (160, "PWM0_0A"), (161, "PWM0_0B"), (162, "PWM0_1A"), (163, "PWM0_1B"),
+    (164, "PWM0_2A"), (165, "PWM0_2B"), (166, "PWM1_0A"), (167, "PWM1_0B"), (168, "PWM1_1A"),
+    (169, "PWM1_1B"), (170, "PWM1_2A"), (171, "PWM1_2B"), (172, "SDHOST_CCLK_OUT_1"),
+    (173, "SDHOST_CCLK_OUT_2"), (174, "SDHOST_RST_N_1"), (175, "SDHOST_RST_N_2"),
+    (176, "SDHOST_CCMD_OD_PULLUP_EN_N"), (177, "SDIO_TOHOST_INT"), (178, "SDHOST_CCMD_OUT_1"),
+    (179, "SDHOST_CCMD_OUT_2"), (180, "SDHOST_CDATA_OUT_10"), (181, "SDHOST_CDATA_OUT_11"),
+    (182, "SDHOST_CDATA_OUT_12"), (183, "SDHOST_CDATA_OUT_13"), (184, "SDHOST_CDATA_OUT_14"),
+    (185, "SDHOST_CDATA_OUT_15"), (186, "SDHOST_CDATA_OUT_16"), (187, "SDHOST_CDATA_OUT_17"),
+    (213, "SDHOST_CDATA_OUT_20"), (214, "SDHOST_CDATA_OUT_21"), (215, "SDHOST_CDATA_OUT_22"),
+    (216, "SDHOST_CDATA_OUT_23"), (217, "SDHOST_CDATA_OUT_24"), (218, "SDHOST_CDATA_OUT_25"),
+    (219, "SDHOST_CDATA_OUT_26"), (220, "SDHOST_CDATA_OUT_27"), (221, "PRO_ALONEGPIO0"),
+    (222, "PRO_ALONEGPIO1"), (223, "PRO_ALONEGPIO2"), (224, "PRO_ALONEGPIO3"),
+    (225, "PRO_ALONEGPIO4"), (226, "PRO_ALONEGPIO5"), (227, "PRO_ALONEGPIO6"),
+    (228, "PRO_ALONEGPIO7"), (251, "USB_JTAG_TRST"), (252, "CORE1_GPIO3"), (253, "CORE1_GPIO4"),
+    (254, "CORE1_GPIO5"), (255, "CORE1_GPIO6"), (256, "GPIO"),
+];
 
 #[rustfmt::skip]
 const C6_FUNCTIONS: &[(u8, u32, &str)] = &[
@@ -382,7 +544,7 @@ mod tests {
     #[test]
     fn the_c6_pins_decode_from_its_registers() {
         let map = map("esp32c6").unwrap();
-        assert_eq!(map.span(), (0x6009_0000, 1396));
+        assert_eq!(map.spans(), [(0x6009_0000, 1396)]);
         let pins = map.pins(&words());
         assert_eq!(pins.len(), 31);
         let led = &pins[15];
@@ -427,5 +589,40 @@ mod tests {
         assert_eq!(friendly("FSPICLK"), "SPI2 CLK");
         assert_eq!(friendly("PCNT0_SIG_CH0"), "PCNT0 SIG CH0");
         assert!(map("esp32").is_none());
+    }
+
+    #[test]
+    fn the_s3_reads_its_two_blocks_apart() {
+        let map = map("esp32s3").unwrap();
+        assert_eq!(map.spans(), [(0x6000_9000, 50), (0x6000_4000, 390)]);
+        assert_eq!(map.spans()[1].0 + 4 * map.spans()[1].1, 0x6000_4618);
+        let mut words = BTreeMap::new();
+        let io_mux = |gpio: u64| map.io_mux + 4 + 4 * gpio;
+        let out_sel = |gpio: u64| map.gpio + map.out_sel + 4 * gpio;
+        for gpio in 0..49 {
+            words.insert(io_mux(gpio), 0x1a00);
+            words.insert(out_sel(gpio), 0x100);
+        }
+        words.insert(io_mux(43), 0x0800);
+        words.insert(out_sel(43), 12);
+        words.insert(io_mux(44), 0x0a00);
+        words.insert(map.gpio + map.in_sel + 4 * 12, 0x80 | 0x2c);
+        words.insert(map.gpio + 0x2c, 1 << (48 - 32));
+        words.insert(map.gpio + 0x10, 1 << (48 - 32));
+        words.insert(map.gpio + 0x3c, 1 << 0);
+        words.insert(io_mux(48), 0x1000);
+        words.insert(out_sel(48), 0x100);
+        let pins = map.pins(&words);
+        assert_eq!(pins.len(), 45);
+        assert!(pins.iter().all(|pin| !(22..=25).contains(&pin.gpio)));
+        let pin = |gpio: u8| pins.iter().find(|pin| pin.gpio == gpio).unwrap();
+        assert_eq!(pin(43).label.as_deref(), Some("UART0 TX"));
+        assert_eq!(pin(44).label.as_deref(), Some("UART0 RX"));
+        assert_eq!(pin(44).inputs, ["U0RXD"]);
+        assert_eq!(pin(19).label.as_deref(), Some("USB D-"));
+        assert!(pin(0).level && !pin(0).is_output());
+        let led = pin(48);
+        assert!(led.is_output() && led.driven && led.label.is_none());
+        assert_eq!(pin(39).label, None);
     }
 }

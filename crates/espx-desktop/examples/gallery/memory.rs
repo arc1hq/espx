@@ -1,4 +1,5 @@
 use super::GalleryView;
+use espx_core::boards::{self, PinRole};
 use espx_core::chips;
 use espx_core::footprint::{self, Footprint};
 use espx_core::gpio::{self, PinState};
@@ -629,34 +630,32 @@ fn details(pin: &PinState) -> Popover {
 }
 
 fn pins(sample: &MemorySample, view: &WeakEntity<GalleryView>) -> Div {
-    let left = [
-        ("D0", 0),
-        ("D1", 1),
-        ("D2", 2),
-        ("D3", 21),
-        ("D4", 22),
-        ("D5", 23),
-        ("D6", 16),
-    ];
-    let right: Vec<PinView> = vec![
-        PinView::fixed("5V", PinKind::Power),
-        PinView::fixed("GND", PinKind::Ground),
-        PinView::fixed("3V3", PinKind::Power),
-        header_pin(sample, "D10", 18),
-        header_pin(sample, "D9", 20),
-        header_pin(sample, "D8", 19),
-        header_pin(sample, "D7", 17),
-    ];
+    let xiao = boards::find("xiao-esp32c6").ok();
+    let column = |index: usize| -> Vec<PinView> {
+        xiao.and_then(|board| board.headers.get(index))
+            .map(|header| {
+                header
+                    .pins
+                    .iter()
+                    .map(|pin| match pin.role {
+                        PinRole::Gpio(gpio) => header_pin(sample, pin.label, gpio),
+                        PinRole::Power => PinView::fixed(pin.label, PinKind::Power),
+                        PinRole::Ground => PinView::fixed(pin.label, PinKind::Ground),
+                        PinRole::Other => PinView::fixed(pin.label, PinKind::Other),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let left = column(0);
+    let right = column(1);
     let select = |gpio: u8, _: &mut Window, cx: &mut App, weak: &WeakEntity<GalleryView>| {
         update(weak, cx, |sample| sample.pin = Some(gpio));
     };
     let header = {
         let weak = view.clone();
         PinHeader::new("memory-header", "Seeed Studio XIAO ESP32C6")
-            .left(
-                left.iter()
-                    .map(|(label, gpio)| header_pin(sample, label, *gpio)),
-            )
+            .left(left)
             .right(right)
             .selected(sample.pin)
             .on_pin(move |gpio, window, cx| select(gpio, window, cx, &weak))

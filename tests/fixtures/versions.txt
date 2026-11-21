@@ -2,5 +2,6 @@ espflash 4.5.0
 cargo-espflash 4.5.0
 esp-generate 1.3.0
 espup 0.17.1
+probe-rs 0.32.0 (git commit: 48f5e4d)
 rustup 1.29.0 (28d1352db 2026-03-05)
 cargo 1.98.1 (797e8a9bc 2026-08-05)

@@ -6,13 +6,14 @@ use crate::board::BoardId;
 use crate::error::{Error, ErrorReport};
 use crate::espflash::{Port, Written};
 use crate::event::Level;
+use crate::probe::Span;
 use regex_lite::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const MAX_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -76,6 +77,12 @@ pub enum Request {
     Holder {
         board: BoardId,
     },
+    Probe {
+        board: BoardId,
+        chip: String,
+        spans: Vec<Span>,
+        holder: String,
+    },
     LastBoot {
         board: BoardId,
     },
@@ -96,6 +103,7 @@ pub enum Response {
     Borrowed { port: Port },
     Holder { holder: Option<String> },
     Boot { boot: Option<Sequenced> },
+    Memory { hex: Vec<String> },
     Error { error: ErrorReport },
 }
 

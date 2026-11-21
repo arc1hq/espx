@@ -1,9 +1,11 @@
+use espx_core::board::BoardId;
 use espx_core::cargo::Project;
 use espx_core::error::Error;
 use espx_core::espflash::Port;
 use espx_core::event::{unhex, Event, Stamped};
 use espx_core::hub::{Backend, FlashOptions, System};
 use espx_core::monitor::{self, Link};
+use espx_core::probe::Probe;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -84,6 +86,16 @@ impl Backend for Recordings {
             )));
         }
         System.flash(path, project, options, line)
+    }
+
+    fn probe(&self, port: &Port, board: &BoardId, chip: &str) -> Result<Box<dyn Probe>, Error> {
+        if is_replay(&port.path) {
+            return Err(Error::CommandFailed(format!(
+                "{} is a recording; it has no memory to read",
+                port.path
+            )));
+        }
+        System.probe(port, board, chip)
     }
 }
 

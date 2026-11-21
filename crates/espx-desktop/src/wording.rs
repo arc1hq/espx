@@ -92,6 +92,12 @@ pub fn error(error: &Error) -> String {
             size,
             flash,
         } => flash_range(*address, *size, *flash),
+        Error::ProbeUnsupported { chip } => format!(
+            "The {chip} has no built-in debug port, so its memory and pins cannot be read while it runs. That needs an external JTAG probe."
+        ),
+        Error::ProbeFailed { detail } => format!(
+            "Could not read the board's memory: {detail}. Try again; if it keeps failing, unplug the board and plug it back in."
+        ),
         Error::Remote(report) => said(report),
         _ => worded(error.code(), &error.to_string()),
     }
@@ -136,15 +142,31 @@ fn flash_range(address: u64, size: u64, flash: Option<u64>) -> String {
     }
 }
 
+const PROBE_MISSING: &str =
+    "Reading a running board's memory and pins needs probe-rs. Install it on the Toolchain page.";
+const PROBE_NOT_FOUND: &str =
+    "The board's debug port did not answer. Plug the board in by the chip's own USB port, not by a USB-to-UART bridge.";
+const PROBE_UNSUPPORTED: &str =
+    "This chip has no built-in debug port, so its memory and pins cannot be read while it runs.";
+const PROBE_BUSY: &str =
+    "Another app has the board's debug port open, such as OpenOCD or a debugger. Close it and try again.";
+const PROBE_TIMEOUT: &str =
+    "Reading the board's memory stopped answering. Try again; if it keeps happening, unplug the board and plug it back in.";
+const PROBE_FAILED: &str =
+    "Could not read the board's memory. Try again; if it keeps failing, unplug the board and plug it back in.";
+const MEMORY_RANGE: &str = "That address is not memory the app reads from a running board.";
+const RUST_NOT_FOUND: &str =
+    "rustup and cargo are not installed. Install them from rustup.rs, then check the toolchain again.";
+const XTENSA_TOOLCHAIN_MISSING: &str =
+    "This chip needs Espressif's Rust fork for Xtensa chips. Install it with Install Xtensa toolchain on the Toolchain page.";
+const BOARD_UNREACHABLE: &str =
+    "Could not talk to the board. Check the cable, and make sure no other app has the port open.";
+
 fn worded(code: ErrorCode, message: &str) -> String {
     let fixed = match code {
         ErrorCode::NotProject => "The folder has no Cargo.toml, so it is not a Rust project.",
-        ErrorCode::RustNotFound => {
-            "rustup and cargo are not installed. Install them from rustup.rs, then check the toolchain again."
-        }
-        ErrorCode::XtensaToolchainMissing => {
-            "This chip needs Espressif's Rust fork for Xtensa chips. Install it with Install Xtensa toolchain on the Toolchain page."
-        }
+        ErrorCode::RustNotFound => RUST_NOT_FOUND,
+        ErrorCode::XtensaToolchainMissing => XTENSA_TOOLCHAIN_MISSING,
         ErrorCode::UnknownChip => "espx does not know this chip.",
         ErrorCode::UnknownBoard => "espx does not know this board.",
         ErrorCode::BoardChipMismatch => "The board does not use this chip. Choose the board's own chip.",
@@ -152,9 +174,7 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::ToolMissing => {
             "A tool espx needs is not installed. Install the toolchain on the Toolchain page."
         }
-        ErrorCode::BoardUnreachable => {
-            "Could not talk to the board. Check the cable, and make sure no other app has the port open."
-        }
+        ErrorCode::BoardUnreachable => BOARD_UNREACHABLE,
         ErrorCode::UnsupportedPlatform => "No espx release is published for this computer.",
         ErrorCode::SignatureMissing | ErrorCode::SignatureInvalid => {
             "The update did not carry a valid espx signature, so it was not installed. Try again later."
@@ -218,6 +238,13 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::HubServed => "Another espx app or terminal already has the boards open.",
         ErrorCode::Interrupted => "Stopped.",
         ErrorCode::UploadCorrupted => UPLOAD_CORRUPTED,
+        ErrorCode::ProbeMissing => PROBE_MISSING,
+        ErrorCode::ProbeNotFound => PROBE_NOT_FOUND,
+        ErrorCode::ProbeUnsupported => PROBE_UNSUPPORTED,
+        ErrorCode::ProbeBusy => PROBE_BUSY,
+        ErrorCode::ProbeTimeout => PROBE_TIMEOUT,
+        ErrorCode::ProbeFailed => PROBE_FAILED,
+        ErrorCode::MemoryRange => MEMORY_RANGE,
         ErrorCode::ProjectExists
         | ErrorCode::NotADirectory
         | ErrorCode::Dependencies

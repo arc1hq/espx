@@ -20,6 +20,9 @@
         },
         "stable": {
           "type": "boolean"
+        },
+        "usb_jtag": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -27,7 +30,8 @@
         "name",
         "arch",
         "rust_target",
-        "stable"
+        "stable",
+        "usb_jtag"
       ]
     },
     "Arch": {
@@ -87,6 +91,12 @@
         },
         "link": {
           "type": "string"
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Header"
+          }
         }
       },
       "required": [
@@ -98,7 +108,8 @@
         "button",
         "uart_tx",
         "uart_rx",
-        "link"
+        "link",
+        "headers"
       ]
     },
     "Usb": {
@@ -138,6 +149,85 @@
       "required": [
         "vid",
         "pid"
+      ]
+    },
+    "Header": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeaderPin"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "pins"
+      ]
+    },
+    "HeaderPin": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/PinRole"
+        }
+      },
+      "required": [
+        "label",
+        "role"
+      ]
+    },
+    "PinRole": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "power",
+            "ground",
+            "other"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "gpio": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            }
+          },
+          "required": [
+            "gpio"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "MemorySpan": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "address",
+        "length"
       ]
     },
     "Dependency": {
@@ -1651,6 +1741,13 @@
         "unknown_region",
         "unknown_crate",
         "flash_range",
+        "probe_missing",
+        "probe_not_found",
+        "probe_unsupported",
+        "probe_busy",
+        "probe_timeout",
+        "probe_failed",
+        "memory_range",
         "board_leased",
         "board_gone",
         "not_attached",
@@ -2495,6 +2592,37 @@
             "board": {
               "type": "string"
             },
+            "chip": {
+              "type": "string"
+            },
+            "spans": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/MemorySpan"
+              }
+            },
+            "holder": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "probe"
+            }
+          },
+          "required": [
+            "request",
+            "board",
+            "chip",
+            "spans",
+            "holder"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "board": {
+              "type": "string"
+            },
             "request": {
               "type": "string",
               "const": "last_boot"
@@ -2816,6 +2944,25 @@
           },
           "required": [
             "response"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hex": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "response": {
+              "type": "string",
+              "const": "memory"
+            }
+          },
+          "required": [
+            "response",
+            "hex"
           ]
         },
         {

@@ -26,19 +26,20 @@ pub struct Chip {
     pub arch: Arch,
     pub rust_target: &'static str,
     pub stable: bool,
+    pub usb_jtag: bool,
 }
 
 #[rustfmt::skip]
 pub const CHIPS: [Chip; 9] = [
-    Chip { id: "esp32",    name: "ESP32",     arch: Arch::Xtensa, rust_target: "xtensa-esp32-none-elf",        stable: true },
-    Chip { id: "esp32c2",  name: "ESP32-C2",  arch: Arch::RiscV,  rust_target: "riscv32imc-unknown-none-elf",  stable: true },
-    Chip { id: "esp32c3",  name: "ESP32-C3",  arch: Arch::RiscV,  rust_target: "riscv32imc-unknown-none-elf",  stable: true },
-    Chip { id: "esp32c5",  name: "ESP32-C5",  arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: false },
-    Chip { id: "esp32c6",  name: "ESP32-C6",  arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: true },
-    Chip { id: "esp32c61", name: "ESP32-C61", arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: false },
-    Chip { id: "esp32h2",  name: "ESP32-H2",  arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: true },
-    Chip { id: "esp32s2",  name: "ESP32-S2",  arch: Arch::Xtensa, rust_target: "xtensa-esp32s2-none-elf",      stable: true },
-    Chip { id: "esp32s3",  name: "ESP32-S3",  arch: Arch::Xtensa, rust_target: "xtensa-esp32s3-none-elf",      stable: true },
+    Chip { id: "esp32",    name: "ESP32",     arch: Arch::Xtensa, rust_target: "xtensa-esp32-none-elf",        stable: true,  usb_jtag: false },
+    Chip { id: "esp32c2",  name: "ESP32-C2",  arch: Arch::RiscV,  rust_target: "riscv32imc-unknown-none-elf",  stable: true,  usb_jtag: false },
+    Chip { id: "esp32c3",  name: "ESP32-C3",  arch: Arch::RiscV,  rust_target: "riscv32imc-unknown-none-elf",  stable: true,  usb_jtag: true  },
+    Chip { id: "esp32c5",  name: "ESP32-C5",  arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: false, usb_jtag: true  },
+    Chip { id: "esp32c6",  name: "ESP32-C6",  arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: true,  usb_jtag: true  },
+    Chip { id: "esp32c61", name: "ESP32-C61", arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: false, usb_jtag: true  },
+    Chip { id: "esp32h2",  name: "ESP32-H2",  arch: Arch::RiscV,  rust_target: "riscv32imac-unknown-none-elf", stable: true,  usb_jtag: true  },
+    Chip { id: "esp32s2",  name: "ESP32-S2",  arch: Arch::Xtensa, rust_target: "xtensa-esp32s2-none-elf",      stable: true,  usb_jtag: false },
+    Chip { id: "esp32s3",  name: "ESP32-S3",  arch: Arch::Xtensa, rust_target: "xtensa-esp32s3-none-elf",      stable: true,  usb_jtag: true  },
 ];
 
 pub const DEFAULT: &str = "esp32c6";
@@ -92,6 +93,19 @@ mod tests {
         assert_eq!(find(" esp32s3 ").map(|c| c.arch), Some(Arch::Xtensa));
         assert!(find("esp32p4").is_none());
         assert!(find("").is_none());
+    }
+
+    #[test]
+    fn only_chips_with_a_usb_serial_jtag_are_probed() {
+        let probed: Vec<&str> = CHIPS
+            .iter()
+            .filter(|chip| chip.usb_jtag)
+            .map(|chip| chip.id)
+            .collect();
+        assert_eq!(
+            probed,
+            ["esp32c3", "esp32c5", "esp32c6", "esp32c61", "esp32h2", "esp32s3"]
+        );
     }
 
     #[test]

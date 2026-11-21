@@ -50,7 +50,7 @@ picks another chip.
 
 | Command | What it does |
 | --- | --- |
-| `espx setup` | install the tools and Rust targets, `--chip esp32s3` for an Xtensa chip |
+| `espx setup` | install the tools and Rust targets, `--chip esp32s3` for an Xtensa chip, `--probe` for probe-rs |
 | `espx new <name>` | create a project with esp-generate, plus an `AGENTS.md` for coding agents |
 | `espx build` | release build, with compiler errors and the image size against the app partition |
 | `espx flash` | flash the board, and say when it needs BOOT held or a replug |
@@ -134,6 +134,11 @@ espx supports every chip esp-generate can scaffold. The ESP32-C2, C3, C5,
 C6, C61 and H2 are RISC-V and build on stable Rust. The ESP32, S2 and S3 are
 Xtensa and need Espressif's Rust fork, about 1 GB, which `espx setup --chip`
 installs through espup.
+
+The ESP32-C3, C5, C6, C61, H2 and S3 have a built-in USB-JTAG on the chip's
+own USB port. On those, espx can read a running board's memory and pins
+through probe-rs, which `espx setup --probe` installs. The ESP32, S2 and C2
+have none.
 
 ## Development
 

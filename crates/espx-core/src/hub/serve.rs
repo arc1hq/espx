@@ -4,7 +4,7 @@ use crate::board::BoardId;
 use crate::cargo::Project;
 use crate::error::Error;
 use crate::espflash::FlashOutput;
-use crate::event::unhex;
+use crate::event::{hex, unhex};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Write};
@@ -310,11 +310,30 @@ impl Peer {
             Request::Holder { board } => Response::Holder {
                 holder: hub.holder(&board),
             },
+            Request::Probe {
+                board,
+                chip,
+                spans,
+                holder,
+            } => memory(hub, &board, &chip, &spans, &holder)?,
             Request::LastBoot { board } => Response::Boot {
                 boot: hub.last_boot(&board),
             },
         })
     }
+}
+
+fn memory(
+    hub: &Hub,
+    board: &BoardId,
+    chip: &str,
+    spans: &[crate::probe::Span],
+    holder: &str,
+) -> Result<Response, Error> {
+    let read = hub.probe(board, chip, spans, Some(holder))?;
+    Ok(Response::Memory {
+        hex: read.iter().map(|bytes| hex(bytes)).collect(),
+    })
 }
 
 fn bytes(hex: &str) -> Result<Vec<u8>, Error> {

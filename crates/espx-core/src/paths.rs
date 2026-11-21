@@ -60,6 +60,10 @@ pub fn sessions() -> PathBuf {
     home().join("sessions")
 }
 
+pub fn probe_locks() -> PathBuf {
+    home().join("probe")
+}
+
 pub fn hub_socket() -> PathBuf {
     home().join("hub.sock")
 }

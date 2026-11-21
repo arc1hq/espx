@@ -3,8 +3,8 @@ use espx_core::error::Error;
 use espx_core::setup::{self, Progress};
 use espx_core::shell::SHELL_LINE;
 
-pub fn run(chip: Option<&str>, shell: bool) -> Result<(), Error> {
-    setup::run(chip, shell, &mut print)
+pub fn run(chip: Option<&str>, shell: bool, probe: bool) -> Result<(), Error> {
+    setup::run(chip, shell, probe, &mut print)
 }
 
 fn print(progress: Progress) {

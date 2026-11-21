@@ -1,6 +1,6 @@
 use super::on_store;
-use crate::live::Setup;
-use crate::store::Store;
+use crate::live::{self, Setup};
+use crate::store::{SetupFor, Store};
 use espx_core::doctor::{Check, Status};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
@@ -115,7 +115,7 @@ impl RenderOnce for ToolchainPage {
             Setup::Idle | Setup::Failed(_) => None,
         };
         let action = match &store.setup {
-            Setup::Running(_) if store.setup_xtensa => div().into_any_element(),
+            Setup::Running(_) if store.setup_for != SetupFor::Tools => div().into_any_element(),
             Setup::Running(step) => progress("Installing", step).into_any_element(),
             Setup::Failed(_) | Setup::Idle if !toolchain.ready() && toolchain.has_rustup() => {
                 Button::new("install-missing", "Install missing tools")
@@ -134,6 +134,9 @@ impl RenderOnce for ToolchainPage {
             .iter()
             .enumerate()
             .partition(|(_, check)| check.optional);
+        let (probe, xtensa): (Indexed, Indexed) = optional
+            .into_iter()
+            .partition(|(_, check)| live::is_probe(check));
         page.when_some(
             match &store.setup {
                 Setup::Failed(error) => Some(error.clone()),
@@ -155,7 +158,7 @@ impl RenderOnce for ToolchainPage {
                     "Only for ESP32, ESP32-S2 and ESP32-S3: espup installs Espressif's Rust fork, a large download.",
                 )
                 .map(|section| match running {
-                    Some(step) if store.setup_xtensa => {
+                    Some(step) if store.setup_for == SetupFor::Xtensa => {
                         section.end_slot(progress("Installing Xtensa toolchain", step))
                     }
                     None if toolchain.xtensa_missing() && toolchain.has_rustup() => section
@@ -169,10 +172,41 @@ impl RenderOnce for ToolchainPage {
         )
         .child(
             List::new().children(
-                optional
+                xtensa
                     .into_iter()
                     .map(|(index, check)| check_item(index, check)),
             ),
         )
+        .children(probe_section(&handle, store, toolchain, running, probe))
     }
+}
+
+fn probe_section(
+    handle: &Entity<Store>,
+    store: &Store,
+    toolchain: &live::Toolchain,
+    running: Option<&str>,
+    probe: Indexed,
+) -> [AnyElement; 2] {
+    let section = Section::new("Memory and pins")
+        .description(
+            "probe-rs reads a running board's memory and pins over the chip's own USB port.",
+        )
+        .map(|section| match running {
+            Some(step) if store.setup_for == SetupFor::Probe => {
+                section.end_slot(progress("Installing probe-rs", step))
+            }
+            None if toolchain.probe_missing() && toolchain.has_rustup() => section.end_slot(
+                Button::new("install-probe", "Install probe-rs")
+                    .size(ButtonSize::Compact)
+                    .on_click(on_store(handle, Store::install_probe)),
+            ),
+            Some(_) | None => section,
+        });
+    let rows = List::new().children(
+        probe
+            .into_iter()
+            .map(|(index, check)| check_item(index, check)),
+    );
+    [section.into_any_element(), rows.into_any_element()]
 }

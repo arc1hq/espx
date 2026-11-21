@@ -30,6 +30,8 @@ fn print(progress: Progress) {
         }
         Progress::TargetsRemoved(targets) => ok(&format!("{} removed", targets.join(", "))),
         Progress::TargetsAbsent => ok("no RISC-V targets installed"),
+        Progress::ProbeRemoved { path } => ok(&format!("removed {}", path.display())),
+        Progress::ProbeAbsent => ok("probe-rs not installed"),
         Progress::ShellLineRemoved { rc } => {
             ok(&format!("removed `{SHELL_LINE}` from {}", rc.display()));
         }
@@ -52,6 +54,10 @@ fn ask(found: &Inventory, preselected: &[Item]) -> Vec<Item> {
                 "remove the RISC-V Rust targets ({})?",
                 found.targets.join(", ")
             ),
+            Item::Probe => match &found.probe {
+                Some(path) => format!("remove probe-rs ({})?", path.display()),
+                None => continue,
+            },
             Item::Shell => match &found.shell {
                 Some(rc) => format!("remove `{SHELL_LINE}` from {}?", rc.display()),
                 None => continue,

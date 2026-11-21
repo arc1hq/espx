@@ -482,6 +482,10 @@ pub struct Toolchain {
     pub checks: Vec<Check>,
 }
 
+pub fn is_probe(check: &Check) -> bool {
+    check.name == espx_core::tools::Tool::ProbeRs.name()
+}
+
 impl Toolchain {
     pub fn missing(&self) -> Vec<&Check> {
         self.checks
@@ -510,7 +514,13 @@ impl Toolchain {
     pub fn xtensa_missing(&self) -> bool {
         self.checks
             .iter()
-            .any(|check| check.optional && check.status == Status::Missing)
+            .any(|check| check.optional && !is_probe(check) && check.status == Status::Missing)
+    }
+
+    pub fn probe_missing(&self) -> bool {
+        self.checks
+            .iter()
+            .any(|check| is_probe(check) && check.status == Status::Missing)
     }
 
     pub fn has_rustup(&self) -> bool {

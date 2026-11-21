@@ -62,6 +62,7 @@ pub struct Reader {
     pub recording: Recording,
     pub commands: Receiver<Command>,
     pub stop: Arc<AtomicBool>,
+    pub started: Option<std::sync::mpsc::Sender<()>>,
 }
 
 struct Live {
@@ -87,6 +88,9 @@ impl Reader {
             self.reset(&mut live, true);
         }
         self.publish(&mut live.out);
+        if let Some(started) = self.started.take() {
+            let _ = started.send(());
+        }
         let mut buf = [0u8; 4096];
         while !self.stop.load(Ordering::SeqCst) {
             while let Ok(command) = self.commands.try_recv() {

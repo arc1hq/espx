@@ -153,11 +153,18 @@ struct Monitoring {
     _changes: Subscription,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupFor {
+    Tools,
+    Xtensa,
+    Probe,
+}
+
 pub struct Store {
     pub live: Live,
     pub toolchain: Option<Toolchain>,
     pub setup: Setup,
-    pub setup_xtensa: bool,
+    pub setup_for: SetupFor,
     pub projects: Vec<Opened>,
     pub notice: Option<String>,
     pub now: u64,
@@ -244,7 +251,7 @@ impl Store {
             live: Live::default(),
             toolchain: None,
             setup: Setup::Idle,
-            setup_xtensa: false,
+            setup_for: SetupFor::Tools,
             projects: Vec::new(),
             notice: None,
             now: now_ms(),
@@ -395,7 +402,11 @@ impl Store {
     }
 
     pub fn install(&mut self, cx: &mut Context<Store>) {
-        self.set_up(None, cx);
+        self.set_up(None, SetupFor::Tools, cx);
+    }
+
+    pub fn install_probe(&mut self, cx: &mut Context<Store>) {
+        self.set_up(None, SetupFor::Probe, cx);
     }
 
     pub fn install_xtensa(&mut self, cx: &mut Context<Store>) {
@@ -404,19 +415,20 @@ impl Store {
             .filter(|chip| chip.arch == Arch::Xtensa)
             .map(|chip| chip.id)
             .collect();
-        self.set_up(Some(xtensa.join(",")), cx);
+        self.set_up(Some(xtensa.join(",")), SetupFor::Xtensa, cx);
     }
 
-    fn set_up(&mut self, chips: Option<String>, cx: &mut Context<Store>) {
+    fn set_up(&mut self, chips: Option<String>, setup_for: SetupFor, cx: &mut Context<Store>) {
         if matches!(self.setup, Setup::Running(_)) {
             return;
         }
         self.setup = Setup::Running("Starting".to_string());
-        self.setup_xtensa = chips.is_some();
+        self.setup_for = setup_for;
+        let probe = setup_for == SetupFor::Probe;
         cx.notify();
         let (steps, received) = mpsc::channel::<String>();
         let work = cx.background_executor().spawn(async move {
-            setup::run(chips.as_deref(), false, &mut |progress| {
+            setup::run(chips.as_deref(), false, probe, &mut |progress| {
                 steps.send(live::step(&progress)).ok();
             })
             .map_err(|error| wording::error(&error))

@@ -11,22 +11,24 @@ use std::path::PathBuf;
 pub enum Item {
     Xtensa,
     Targets,
+    Probe,
     Shell,
     Home,
     Binary,
 }
 
 impl Item {
-    pub const ALL: [Item; 5] = [
+    pub const ALL: [Item; 6] = [
         Item::Xtensa,
         Item::Targets,
+        Item::Probe,
         Item::Shell,
         Item::Home,
         Item::Binary,
     ];
 }
 
-pub fn select(all: bool, flags: [bool; 5]) -> Vec<Item> {
+pub fn select(all: bool, flags: [bool; 6]) -> Vec<Item> {
     if all {
         return Item::ALL.to_vec();
     }
@@ -42,6 +44,7 @@ pub struct Inventory {
     pub home: Option<PathBuf>,
     pub xtensa: bool,
     pub targets: Vec<String>,
+    pub probe: Option<PathBuf>,
     pub shell: Option<PathBuf>,
     pub binary: Option<PathBuf>,
 }
@@ -57,6 +60,7 @@ pub fn inventory(binary: Option<PathBuf>) -> Inventory {
             .into_iter()
             .filter(|target| riscv.contains(&target.as_str()))
             .collect(),
+        probe: Some(Tool::ProbeRs.path()).filter(|path| path.is_file()),
         shell: shell::rc_file().ok().filter(|rc| shell::has_line(rc)),
         binary,
     }
@@ -70,6 +74,8 @@ pub enum Progress {
     TargetsRemoving(Vec<String>),
     TargetsRemoved(Vec<String>),
     TargetsAbsent,
+    ProbeRemoved { path: PathBuf },
+    ProbeAbsent,
     ShellLineRemoved { rc: PathBuf },
     ShellLineAbsent,
     HomeRemoved { path: PathBuf },
@@ -97,6 +103,18 @@ pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Res
             progress(Progress::TargetsRemoving(found.targets.clone()));
             rustup::remove_targets(&targets)?;
             progress(Progress::TargetsRemoved(found.targets.clone()));
+        }
+    }
+    if chosen.contains(&Item::Probe) {
+        match &found.probe {
+            Some(path) => {
+                std::fs::remove_file(path).map_err(|source| Error::InstallFailed {
+                    path: path.display().to_string(),
+                    source,
+                })?;
+                progress(Progress::ProbeRemoved { path: path.clone() });
+            }
+            None => progress(Progress::ProbeAbsent),
         }
     }
     if chosen.contains(&Item::Shell) {
@@ -171,11 +189,11 @@ mod tests {
 
     #[test]
     fn flags_select_items_in_a_fixed_order() {
-        assert_eq!(select(true, [false; 5]), Item::ALL.to_vec());
+        assert_eq!(select(true, [false; 6]), Item::ALL.to_vec());
         assert_eq!(
-            select(false, [false, true, false, true, false]),
-            vec![Item::Targets, Item::Home]
+            select(false, [false, true, true, false, true, false]),
+            vec![Item::Targets, Item::Probe, Item::Home]
         );
-        assert!(select(false, [false; 5]).is_empty());
+        assert!(select(false, [false; 6]).is_empty());
     }
 }

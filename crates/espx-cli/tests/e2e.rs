@@ -301,6 +301,63 @@ fn memory_firmware_names_this_build() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+#[test]
+#[ignore = "needs a connected board with a USB-JTAG and probe-rs from espx setup --probe"]
+fn probe_reads_memory_and_pins_through_the_hub() {
+    use espx_core::board::{self, BoardId};
+    use espx_core::hub::{Hub, IDLE};
+    use espx_core::probe::Span;
+    let _board = BOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    let port = port();
+    let chip = chip();
+    let ports = board::ports(false).unwrap();
+    let found = board::find(&ports, &port).expect("the board is plugged in");
+    let id = BoardId::of(found);
+    let hub = Hub::new();
+    let map = espx_core::gpio::map(&chip).expect("a GPIO map for the chip");
+    let ram = espx_core::memory::regions(&chip)
+        .unwrap()
+        .iter()
+        .find(|region| region.kind == espx_core::memory::RegionKind::Ram)
+        .unwrap()
+        .windows[0]
+        .0;
+    let mut spans = vec![Span {
+        address: ram,
+        length: 64,
+    }];
+    spans.extend(map.spans().into_iter().map(|(address, words)| Span {
+        address,
+        length: 4 * words,
+    }));
+    let started = std::time::Instant::now();
+    let first = hub.probe(&id, &chip, &spans, None).unwrap();
+    let opened = started.elapsed();
+    let tick = std::time::Instant::now();
+    let second = hub.probe(&id, &chip, &spans, None).unwrap();
+    let ticked = tick.elapsed();
+    eprintln!("probe: open and first read {opened:?}, next read {ticked:?}");
+    assert_eq!(first.len(), spans.len());
+    for (read, span) in second.iter().zip(&spans) {
+        assert_eq!(u64::try_from(read.len()).unwrap(), span.length);
+    }
+    assert!(ticked < std::time::Duration::from_secs(1), "{ticked:?}");
+    let mut words = std::collections::BTreeMap::new();
+    for (read, span) in second.iter().zip(&spans).skip(1) {
+        words.extend(espx_core::probe::words(span.address, read));
+    }
+    let pins = map.pins(&words);
+    assert!(pins.iter().any(|pin| pin.pad.input_enabled), "{pins:?}");
+    assert!(hub.probing(&id));
+
+    hub.reset(&id, None).unwrap();
+    assert!(!hub.probing(&id), "a reset closes the probe session first");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    hub.probe(&id, &chip, &spans, None).unwrap();
+    std::thread::sleep(IDLE + std::time::Duration::from_secs(2));
+    assert!(!hub.probing(&id), "an idle session closes");
+}
+
 fn monitor_json_says_hello(project: &Path, port: &str) {
     let output = monitor_json_until(project, port, HELLO);
     let lines: Vec<&str> = output.lines().collect();

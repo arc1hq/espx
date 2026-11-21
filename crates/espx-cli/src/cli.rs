@@ -243,6 +243,9 @@ pub enum Command {
         /// Append `eval "$(espx env)"` to your shell config so plain cargo finds the tools
         #[arg(long)]
         shell: bool,
+        /// Also install probe-rs, which reads a running board's memory and pins over its USB-JTAG
+        #[arg(long)]
+        probe: bool,
     },
     /// Remove what espx setup installed; say what with flags, or choose with -i
     Uninstall {
@@ -255,6 +258,9 @@ pub enum Command {
         /// Remove the RISC-V Rust targets from rustup
         #[arg(long)]
         targets: bool,
+        /// Remove probe-rs from ~/.espx/bin
+        #[arg(long)]
+        probe: bool,
         /// Remove the `eval "$(espx env)"` line from your shell config
         #[arg(long)]
         shell: bool,

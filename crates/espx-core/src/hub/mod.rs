@@ -1,4 +1,5 @@
 mod handle;
+mod probing;
 mod reader;
 mod remote;
 mod ring;
@@ -10,6 +11,7 @@ pub mod wire;
 mod tests;
 
 pub use handle::Handle;
+pub use probing::{EXCLUSIVE_WAIT, IDLE, PROBE_WAIT};
 pub use reader::{Decoding, RECONNECT};
 pub use remote::Remote;
 pub use ring::{Batch, Cursor, Filter, Limits, Ring, Sequenced, SessionId, LIMITS};
@@ -24,6 +26,8 @@ use crate::espflash::{self, FlashLine, FlashOutput, Port};
 use crate::event::Event;
 use crate::lease::Leases;
 use crate::monitor::{self, Link, Recorder, Session};
+use crate::probe::{self, Probe, Span};
+use probing::{Gate, Turn};
 use reader::{Command, Current, Reader, Recording};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -47,6 +51,7 @@ pub trait Backend: Send + Sync {
         options: &FlashOptions,
         line: &mut dyn FnMut(String),
     ) -> Result<(), Error>;
+    fn probe(&self, port: &Port, board: &BoardId, chip: &str) -> Result<Box<dyn Probe>, Error>;
 }
 
 pub struct System;
@@ -68,6 +73,10 @@ impl Backend for System {
         line: &mut dyn FnMut(String),
     ) -> Result<(), Error> {
         cargo::flash_logged(project, path, options.baud, &options.extra, line)
+    }
+
+    fn probe(&self, port: &Port, board: &BoardId, chip: &str) -> Result<Box<dyn Probe>, Error> {
+        Ok(Box::new(probe::Session::open(port, board.as_str(), chip)?))
     }
 }
 
@@ -156,6 +165,7 @@ pub struct Hub {
     attaching: Mutex<()>,
     shares: Mutex<HashMap<SessionId, usize>>,
     leases: Leases,
+    gate: Gate,
     next: AtomicU64,
 }
 
@@ -170,6 +180,7 @@ struct Held<'a> {
     board: BoardId,
     holder: String,
     acquired: bool,
+    _turn: Turn<'a>,
 }
 
 impl Drop for Held<'_> {
@@ -182,7 +193,7 @@ impl Drop for Held<'_> {
 
 impl Hub {
     pub fn new() -> Hub {
-        Hub::with_backend(Arc::new(System), LIMITS)
+        Hub::with_backend(Arc::new(System), LIMITS).probe_locks(crate::paths::probe_locks())
     }
 
     pub fn with_backend(backend: Arc<dyn Backend>, limits: Limits) -> Hub {
@@ -193,8 +204,15 @@ impl Hub {
             attaching: Mutex::new(()),
             shares: Mutex::new(HashMap::new()),
             leases: Leases::default(),
+            gate: Gate::new(None),
             next: AtomicU64::new(1),
         }
+    }
+
+    #[must_use]
+    pub fn probe_locks(mut self, dir: PathBuf) -> Hub {
+        self.gate = Gate::new(Some(dir));
+        self
     }
 
     #[must_use]
@@ -250,12 +268,67 @@ impl Hub {
     fn exclusive(&self, id: &BoardId, holder: Option<&str>) -> Result<Held<'_>, Error> {
         let holder = holder.unwrap_or(HOLDER);
         let acquired = self.leases.acquire(id, holder)?;
+        let turn = match self.gate.exclusive(id, holder) {
+            Ok(turn) => turn,
+            Err(e) => {
+                if acquired {
+                    let _ = self.leases.release(id, holder);
+                }
+                return Err(e);
+            }
+        };
         Ok(Held {
             leases: &self.leases,
             board: id.clone(),
             holder: holder.to_string(),
             acquired,
+            _turn: turn,
         })
+    }
+
+    pub fn probe(
+        &self,
+        board: &BoardId,
+        chip: &str,
+        spans: &[Span],
+        holder: Option<&str>,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        probe::check(chip, spans)?;
+        let (id, port) = self.resolve(board)?;
+        let holder = holder.unwrap_or(HOLDER);
+        let _turn = self.gate.probe(&id, holder, || self.leases.holder(&id))?;
+        let slot = self.gate.session(&id);
+        let mut session = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if session.open.as_ref().is_some_and(|open| open.chip != chip) {
+            session.close();
+        }
+        if session.open.is_none() {
+            let file = self.gate.session_lock(&id)?;
+            let probe = self.backend.probe(&port, &id, chip)?;
+            Gate::opened(Gate::open(chip, probe, file), &slot, &mut session);
+        }
+        let Some(open) = session.open.as_mut() else {
+            return Err(Error::ProbeFailed {
+                detail: "the probe session closed".to_string(),
+            });
+        };
+        match open.probe.read(spans) {
+            Ok(data) => {
+                open.last = Instant::now();
+                Ok(data)
+            }
+            Err(e) => {
+                session.close();
+                Err(e)
+            }
+        }
+    }
+
+    pub fn probing(&self, board: &BoardId) -> bool {
+        let id = self
+            .known(board)
+            .map_or_else(|| board.clone(), |(id, _)| id);
+        self.gate.is_open(&id)
     }
 
     pub fn boards(&self) -> Vec<BoardState> {
@@ -311,6 +384,11 @@ impl Hub {
                 decoding: adopt(&commands, &current, options.decoding),
             });
         }
+        let _turn = if options.reset {
+            Some(self.gate.exclusive(&id, HOLDER)?)
+        } else {
+            None
+        };
         let baud = monitor::baud_or_default(options.baud);
         let link = self.backend.open(&port.path, baud)?;
         let recorder = options
@@ -326,6 +404,7 @@ impl Hub {
         ring.open(session);
         let (commands, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let (started, ready) = mpsc::channel();
         let reader = Reader {
             board: id.clone(),
             path: port.path.clone(),
@@ -337,9 +416,11 @@ impl Hub {
             recording: Arc::clone(&recording),
             commands: receiver,
             stop: Arc::clone(&stop),
+            started: Some(started),
         };
         let reset = options.reset;
         let thread = std::thread::spawn(move || reader.run(link, reset));
+        let _ = ready.recv_timeout(RECONNECT);
         if let Some(slot) = self.slots().get_mut(&id) {
             slot.open = Some(Open {
                 session,
@@ -569,6 +650,7 @@ impl Hub {
 
     pub fn lease(&self, board: &BoardId, holder: &str) -> Result<(), Error> {
         let (id, _) = self.resolve(board)?;
+        let _turn = self.gate.exclusive(&id, holder)?;
         self.leases.acquire(&id, holder).map(|_| ())
     }
 
@@ -582,6 +664,7 @@ impl Hub {
 
 impl Drop for Hub {
     fn drop(&mut self) {
+        self.gate.close_all();
         let open: Vec<Open> = self
             .slots()
             .values_mut()

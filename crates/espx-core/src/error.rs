@@ -174,6 +174,31 @@ pub enum Error {
         flash: Option<u64>,
     },
 
+    #[error("probe-rs is not installed; espx uses it to read a running board's memory and pins. Run `espx setup --probe`.")]
+    ProbeMissing,
+
+    #[error("no debug probe answered for {board}. Its built-in USB-JTAG is reached over the chip's own USB port: plug the board in by that port, not by a USB-to-UART bridge, and try again.")]
+    ProbeNotFound { board: String },
+
+    #[error("the {chip} has no built-in USB-JTAG, so espx cannot read its memory or pins while it runs. Only the ESP32-C3, C5, C6, C61, H2 and S3 have one.")]
+    ProbeUnsupported { chip: String },
+
+    #[error("another program has the debug port of {board} open (OpenOCD, probe-rs or a debugger). Close it and try again.")]
+    ProbeBusy { board: String },
+
+    #[error("probe-rs stopped answering and was stopped. Try again; if it keeps happening, unplug the board and plug it back in.")]
+    ProbeTimeout,
+
+    #[error("probe-rs could not read the board: {detail}. Try again; if it keeps failing, unplug the board and plug it back in.")]
+    ProbeFailed { detail: String },
+
+    #[error("{}", memory_range(chip, *address, *length))]
+    MemoryRange {
+        chip: String,
+        address: u64,
+        length: u64,
+    },
+
     #[error("{board} is leased by {holder}. Wait for it to be released, or pick another board from `espx devices`.")]
     BoardLeased { board: String, holder: String },
 
@@ -293,6 +318,13 @@ pub enum ErrorCode {
     UnknownRegion,
     UnknownCrate,
     FlashRange,
+    ProbeMissing,
+    ProbeNotFound,
+    ProbeUnsupported,
+    ProbeBusy,
+    ProbeTimeout,
+    ProbeFailed,
+    MemoryRange,
     BoardLeased,
     BoardGone,
     NotAttached,
@@ -373,6 +405,13 @@ impl Error {
             Error::UnknownRegion { .. } => ErrorCode::UnknownRegion,
             Error::UnknownCrate { .. } => ErrorCode::UnknownCrate,
             Error::FlashRange { .. } => ErrorCode::FlashRange,
+            Error::ProbeMissing => ErrorCode::ProbeMissing,
+            Error::ProbeNotFound { .. } => ErrorCode::ProbeNotFound,
+            Error::ProbeUnsupported { .. } => ErrorCode::ProbeUnsupported,
+            Error::ProbeBusy { .. } => ErrorCode::ProbeBusy,
+            Error::ProbeTimeout => ErrorCode::ProbeTimeout,
+            Error::ProbeFailed { .. } => ErrorCode::ProbeFailed,
+            Error::MemoryRange { .. } => ErrorCode::MemoryRange,
             Error::BoardLeased { .. } => ErrorCode::BoardLeased,
             Error::BoardGone { .. } => ErrorCode::BoardGone,
             Error::NotAttached(..) => ErrorCode::NotAttached,
@@ -404,6 +443,8 @@ impl Error {
             ErrorCode::NothingSelected => Error::NothingSelected,
             ErrorCode::MonitorExtraArgs => Error::MonitorExtraArgs,
             ErrorCode::RustNotFound => Error::RustNotFound,
+            ErrorCode::ProbeMissing => Error::ProbeMissing,
+            ErrorCode::ProbeTimeout => Error::ProbeTimeout,
             _ => Error::Remote(report),
         }
     }
@@ -420,6 +461,16 @@ impl Serialize for Error {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.report().serialize(serializer)
     }
+}
+
+fn memory_range(chip: &str, address: u64, length: u64) -> String {
+    if length > crate::probe::MAX_READ {
+        return format!(
+            "a live read takes at most {} bytes at a time, and {length} were asked for. Read less, or read the parts one after another.",
+            crate::probe::MAX_READ
+        );
+    }
+    format!("{address:#x} plus {length} bytes is not word-aligned RAM or a register block espx reads on the {chip}, so it is not read. Pick a static from the firmware or an address in RAM.")
 }
 
 fn flash_range(address: u64, size: u64, flash: Option<u64>) -> String {

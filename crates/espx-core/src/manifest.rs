@@ -195,7 +195,13 @@ mod tests {
         let tools = parse_tools(TOOLS).unwrap();
         assert_eq!(
             tools.keys().cloned().collect::<Vec<_>>(),
-            ["cargo-espflash", "esp-generate", "espflash", "espup"]
+            [
+                "cargo-espflash",
+                "esp-generate",
+                "espflash",
+                "espup",
+                "probe-rs"
+            ]
         );
         let espflash = &tools["espflash"];
         assert_eq!(espflash.version, "4.5.0");
@@ -208,6 +214,7 @@ mod tests {
             "https://esparc.arc1.io/v1/download/tools/espflash/4.5.0/espflash-4.5.0-aarch64-apple-darwin.tar.gz"
         );
         assert_eq!(tools["espup"].version, "0.17.1");
+        assert_eq!(tools["probe-rs"].version, "0.32.0");
         assert_eq!(tools["esp-generate"].artifact.size, Some(2_345_678));
     }
 

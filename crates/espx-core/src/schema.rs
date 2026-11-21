@@ -19,6 +19,7 @@ pub fn document() -> Value {
     let mut generator = SchemaSettings::draft2020_12().into_generator();
     generator.subschema_for::<Chip>();
     generator.subschema_for::<crate::boards::Board>();
+    generator.subschema_for::<crate::probe::Span>();
     generator.subschema_for::<crate::deps::Dependency>();
     generator.subschema_for::<crate::context::Context>();
     generator.subschema_for::<crate::recover::NeedsHuman>();

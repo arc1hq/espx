@@ -233,6 +233,128 @@ pub fn spawn_detached(program: impl AsRef<OsStr>, args: &[&str]) {
         .spawn();
 }
 
+const GUARD: &str = r#"parent=$0
+exec 3<&0
+"$@" <&3 3<&- &
+child=$!
+exec 3<&-
+(while kill -0 "$parent" 2>/dev/null; do sleep 1; done; kill -9 "$child" 2>/dev/null) </dev/null >/dev/null 2>&1 &
+watcher=$!
+wait "$child"
+status=$?
+kill "$watcher" 2>/dev/null
+exit $status"#;
+
+const STDERR_TAIL: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Group(u32);
+
+impl Group {
+    pub fn kill(self) {
+        let group = format!("-{}", self.0);
+        let _ = Command::new("kill")
+            .args(["-s", "KILL", "--", &group])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+pub struct Piped {
+    child: Child,
+    group: Group,
+    stdin: Option<std::process::ChildStdin>,
+    stdout: Option<std::process::ChildStdout>,
+    stderr: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+pub fn spawn_guarded(program: impl AsRef<OsStr>, args: &[&str]) -> Result<Piped, Error> {
+    let parent = std::process::id().to_string();
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(GUARD)
+        .arg(&parent)
+        .arg(program.as_ref())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    own_process_group(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| spawn_error(program.as_ref(), e))?;
+    let stderr = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    if let Some(pipe) = child.stderr.take() {
+        let tail = std::sync::Arc::clone(&stderr);
+        std::thread::spawn(move || {
+            each_line(pipe, |line| {
+                let mut lines = tail
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if lines.len() == STDERR_TAIL {
+                    lines.remove(0);
+                }
+                lines.push(line);
+                true
+            });
+        });
+    }
+    Ok(Piped {
+        group: Group(child.id()),
+        stdin: child.stdin.take(),
+        stdout: child.stdout.take(),
+        stderr,
+        child,
+    })
+}
+
+impl Piped {
+    pub fn group(&self) -> Group {
+        self.group
+    }
+
+    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.stdin.take()
+    }
+
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.stdout.take()
+    }
+
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn finish(&mut self, grace: Duration) -> bool {
+        self.stdin.take();
+        let deadline = Instant::now() + grace;
+        loop {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                self.group.kill();
+                return true;
+            }
+            if Instant::now() >= deadline {
+                self.group.kill();
+                let _ = self.child.wait();
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Piped {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.group.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 pub fn check_status(status: ExitStatus, what: &str) -> Result<(), Error> {
     if status.success() {
         return Ok(());
@@ -328,6 +450,64 @@ mod tests {
         );
         assert!(matches!(result, Err(Error::Interrupted)));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_guarded_child_talks_through_its_pipes() {
+        use std::io::Write;
+        let mut piped = spawn_guarded(
+            "sh",
+            &["-c", "read line; echo \"got $line\"; echo oops >&2"],
+        )
+        .unwrap();
+        let mut stdin = piped.take_stdin().unwrap();
+        stdin.write_all(b"hello\n").unwrap();
+        drop(stdin);
+        let mut out = String::new();
+        piped
+            .take_stdout()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert_eq!(out, "got hello\n");
+        assert!(piped.finish(Duration::from_secs(5)));
+        let started = Instant::now();
+        while piped.stderr_tail().is_empty() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(piped.stderr_tail(), ["oops"]);
+    }
+
+    #[test]
+    fn a_guarded_child_dies_with_its_parent() {
+        let mut parent = Command::new("sleep").arg("30").spawn().unwrap();
+        let mut guard = Command::new("sh")
+            .arg("-c")
+            .arg(GUARD)
+            .arg(parent.id().to_string())
+            .args(["sleep", "30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(guard.try_wait().unwrap().is_none());
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        let started = Instant::now();
+        while guard.try_wait().unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_hung_guarded_child_is_killed_with_its_group() {
+        let mut piped = spawn_guarded("sh", &["-c", "trap '' TERM; sleep 30"]).unwrap();
+        let started = Instant::now();
+        assert!(!piped.finish(Duration::from_millis(200)));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

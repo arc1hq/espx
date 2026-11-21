@@ -1,0 +1,13 @@
+Content-Length: 196
+
+{"body":{"category":"console","group":"probe-rs-debug","output":"probe-rs-debug: Log output for \"probe_rs=warn\" will be written to the Debug Console.\n"},"event":"output","seq":1,"type":"event"}Content-Length: 168
+
+{"body":{"category":"console","group":"probe-rs-debug","output":"probe-rs-debug: Starting probe-rs as a DAP Protocol server\n"},"event":"output","seq":2,"type":"event"}Content-Length: 152
+
+{"body":{"category":"console","group":"probe-rs-debug","output":"probe-rs-debug: Starting stdio DAP session\n"},"event":"output","seq":3,"type":"event"}Content-Length: 529
+
+{"body":{"supportSuspendDebuggee":true,"supportTerminateDebuggee":true,"supportsClipboardContext":true,"supportsCompletionsRequest":true,"supportsConfigurationDoneRequest":true,"supportsDelayedStackTraceLoading":true,"supportsDisassembleRequest":true,"supportsInstructionBreakpoints":true,"supportsReadMemoryRequest":true,"supportsRestartRequest":true,"supportsSetVariable":true,"supportsSteppingGranularity":true,"supportsWriteMemoryRequest":true},"command":"initialize","request_seq":1,"seq":4,"success":true,"type":"response"}Content-Length: 293
+
+{"body":{"category":"console","group":"probe-rs-debug","output":"Failed to open the debug probe.\n\t\"The debug probe could not be created.\"\n\t\t\"A USB error occurred.\"\n\t\t\t\"could not open interface for exclusive access (error 0xe00002c5)\"\n"},"event":"output","seq":5,"type":"event"}Content-Length: 486
+
+{"body":{"error":{"format":"{response_message}","id":0,"sendTelemetry":false,"showUser":true,"url":"https://probe.rs/docs/tools/debugger/","urlLabel":"Documentation","variables":{"response_message":"Failed to open the debug probe.\n\t\"The debug probe could not be created.\"\n\t\t\"A USB error occurred.\"\n\t\t\t\"could not open interface for exclusive access (error 0xe00002c5)\""}}},"command":"attach","message":"cancelled","request_seq":2,"seq":6,"success":false,"type":"response"}

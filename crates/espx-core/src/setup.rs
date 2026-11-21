@@ -50,7 +50,12 @@ pub enum Progress {
 
 pub type ProgressSink<'a> = &'a mut dyn FnMut(Progress);
 
-pub fn run(chip: Option<&str>, shell_line: bool, progress: ProgressSink) -> Result<(), Error> {
+pub fn run(
+    chip: Option<&str>,
+    shell_line: bool,
+    probe: bool,
+    progress: ProgressSink,
+) -> Result<(), Error> {
     let target = fetch::target_triple()
         .ok_or_else(|| Error::UnsupportedPlatform(fetch::platform_description()))?;
     let selected = match chip {
@@ -69,6 +74,10 @@ pub fn run(chip: Option<&str>, shell_line: bool, progress: ProgressSink) -> Resu
     }
     if xtensa {
         sync_tool(Tool::Espup, &available, progress)?;
+    }
+    let mirrored = available.contains_key(Tool::ProbeRs.name());
+    if probe || (mirrored && Tool::ProbeRs.is_installed()) {
+        sync_tool(Tool::ProbeRs, &available, progress)?;
     }
 
     sync_rustup(&selected, progress)?;

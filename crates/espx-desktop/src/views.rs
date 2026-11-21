@@ -99,6 +99,7 @@ actions!(
         CheckToolchain,
         InstallToolchain,
         InstallXtensa,
+        InstallProbe,
         RunProject,
         BuildProject,
         FlashProject,
@@ -1522,6 +1523,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &InstallXtensa, _, cx| {
                 workspace.store.update(cx, Store::install_xtensa);
+            }))
+            .on_action(cx.listener(|workspace, _: &InstallProbe, _, cx| {
+                workspace.store.update(cx, Store::install_probe);
             }))
     }
 }

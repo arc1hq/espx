@@ -47,12 +47,71 @@ struct Board {
     opens: usize,
 }
 
+#[derive(Default)]
+struct Probes {
+    log: Vec<&'static str>,
+    open: bool,
+    reading: bool,
+    opens: usize,
+    reads: u32,
+    read_delay: Duration,
+    flash_delay: Duration,
+}
+
+impl Probes {
+    fn touch(&mut self, what: &'static str) {
+        if self.open || self.reading {
+            self.log.push("overlap");
+        }
+        self.log.push(what);
+    }
+}
+
 struct Fake {
     board: Arc<Mutex<Board>>,
     boot: Vec<Vec<u8>>,
     resets: Arc<AtomicUsize>,
     gone_after_flash: Duration,
     flash_fails: bool,
+    probes: Arc<Mutex<Probes>>,
+}
+
+struct FakeProbe {
+    probes: Arc<Mutex<Probes>>,
+}
+
+impl Probe for FakeProbe {
+    fn read(&mut self, spans: &[Span]) -> Result<Vec<Vec<u8>>, Error> {
+        let delay = {
+            let mut probes = self.probes.lock().unwrap();
+            if probes.reading {
+                probes.log.push("overlap");
+            }
+            probes.reading = true;
+            probes.log.push("read");
+            probes.read_delay
+        };
+        std::thread::sleep(delay);
+        let mut probes = self.probes.lock().unwrap();
+        probes.reading = false;
+        probes.log.push("read done");
+        probes.reads += 1;
+        let count = probes.reads;
+        Ok(spans
+            .iter()
+            .map(|span| {
+                let mut bytes = vec![0; usize::try_from(span.length).unwrap()];
+                bytes[..4].copy_from_slice(&count.to_le_bytes());
+                bytes
+            })
+            .collect())
+    }
+
+    fn close(&mut self) {
+        let mut probes = self.probes.lock().unwrap();
+        probes.open = false;
+        probes.log.push("close");
+    }
 }
 
 impl Fake {
@@ -66,7 +125,12 @@ impl Fake {
             resets: Arc::new(AtomicUsize::new(0)),
             gone_after_flash: Duration::from_millis(300),
             flash_fails: false,
+            probes: Arc::new(Mutex::new(Probes::default())),
         })
+    }
+
+    fn probes(&self) -> MutexGuard<'_, Probes> {
+        self.probes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Board> {
@@ -100,6 +164,7 @@ struct FakeLink {
     pending: VecDeque<Vec<u8>>,
     boot: Vec<Vec<u8>>,
     resets: Arc<AtomicUsize>,
+    probes: Arc<Mutex<Probes>>,
 }
 
 impl FakeLink {
@@ -138,6 +203,10 @@ impl Link for FakeLink {
     }
 
     fn reset(&mut self) -> io::Result<()> {
+        self.probes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .touch("reset");
         self.resets.fetch_add(1, Ordering::SeqCst);
         self.pending = self.boot.iter().cloned().collect();
         Ok(())
@@ -174,6 +243,21 @@ impl Backend for Fake {
             pending: self.boot.iter().cloned().collect(),
             boot: self.boot.clone(),
             resets: Arc::clone(&self.resets),
+            probes: Arc::clone(&self.probes),
+        }))
+    }
+
+    fn probe(&self, port: &Port, board: &BoardId, chip: &str) -> Result<Box<dyn Probe>, Error> {
+        assert_eq!(
+            (port.path.as_str(), board.as_str(), chip),
+            (PATH, C6, "esp32c6")
+        );
+        let mut probes = self.probes();
+        probes.touch("open");
+        probes.open = true;
+        probes.opens += 1;
+        Ok(Box::new(FakeProbe {
+            probes: Arc::clone(&self.probes),
         }))
     }
 
@@ -188,6 +272,12 @@ impl Backend for Fake {
             self.lock().opens > 0 || self.lock().present.is_some(),
             "flashing a missing board"
         );
+        let delay = {
+            let mut probes = self.probes();
+            probes.touch("flash");
+            probes.flash_delay
+        };
+        std::thread::sleep(delay);
         line("App/part. size:    41,232/4,128,768 bytes, 1.00%".to_string());
         line(format!("{COMMAND} FlashDeflBegin {{ size: a110, blocks: 02, block_size: 4000, offset: 10000, supports_encryption: false }}"));
         for sequence in 0..2 {
@@ -1277,4 +1367,287 @@ fn a_flash_to_a_board_that_is_gone_asks_for_a_cable() {
         Some(crate::recover::HumanAction::Replug)
     );
     std::fs::remove_dir_all(dir).ok();
+}
+
+const COUNTER: Span = Span {
+    address: 0x4080_0fc0,
+    length: 4,
+};
+
+fn counter(read: &[Vec<u8>]) -> u32 {
+    u32::from_le_bytes(read[0][..4].try_into().unwrap())
+}
+
+#[test]
+fn a_probe_keeps_one_session_and_closes_it_when_idle() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let gpio = Span {
+        address: 0x6009_0000,
+        length: 0x15d0,
+    };
+    let first = hub
+        .probe(&board, "esp32c6", &[COUNTER, gpio], None)
+        .unwrap();
+    assert_eq!((first.len(), first[1].len()), (2, 0x15d0));
+    let second = hub.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    assert!(counter(&second) > counter(&first));
+    assert!(hub.probing(&board));
+    assert_eq!(fake.probes().opens, 1);
+    assert!(matches!(
+        hub.probe(
+            &board,
+            "esp32c6",
+            &[Span {
+                address: 0x10,
+                length: 4
+            }],
+            None
+        ),
+        Err(Error::MemoryRange { .. })
+    ));
+    assert!(matches!(
+        hub.probe(
+            &board,
+            "esp32c6",
+            &[Span {
+                address: 0x4080_0fc1,
+                length: 4
+            }],
+            None
+        ),
+        Err(Error::MemoryRange { .. })
+    ));
+    assert!(matches!(
+        hub.probe(&board, "esp32", &[COUNTER], None),
+        Err(Error::ProbeUnsupported { .. })
+    ));
+    eventually("the idle session to close", || !hub.probing(&board));
+    assert_eq!(
+        fake.probes().log,
+        ["open", "read", "read done", "read", "read done", "close"]
+    );
+}
+
+#[test]
+fn a_flash_waits_for_the_probe_in_flight_and_closes_its_session_first() {
+    let fake = Fake::new();
+    fake.probes().read_delay = Duration::from_millis(400);
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let reader = {
+        let hub = Arc::clone(&hub);
+        let board = board.clone();
+        std::thread::spawn(move || hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop")))
+    };
+    eventually("the read to start", || fake.probes().reading);
+    hub.flash(&board, &project(), FlashOptions::default(), &mut |_| {})
+        .unwrap();
+    assert!(reader.join().unwrap().is_ok());
+    let log = fake.probes().log.clone();
+    assert_eq!(log[..5], ["open", "read", "read done", "close", "flash"]);
+    assert!(!log.contains(&"overlap"), "{log:?}");
+    assert!(!hub.probing(&board));
+    hub.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    assert_eq!(fake.probes().opens, 2);
+}
+
+#[test]
+fn a_probe_during_a_flash_waits_then_names_who_flashes() {
+    let fake = Fake::new();
+    fake.probes().flash_delay = Duration::from_secs(3);
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let flasher = {
+        let hub = Arc::clone(&hub);
+        let board = board.clone();
+        std::thread::spawn(move || {
+            let options = FlashOptions {
+                holder: Some("espx flash".to_string()),
+                ..FlashOptions::default()
+            };
+            hub.flash(&board, &project(), options, &mut |_| {})
+        })
+    };
+    eventually("the flash to start", || {
+        fake.probes().log.contains(&"flash")
+    });
+    let started = Instant::now();
+    let refused = hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop"));
+    assert!(
+        matches!(&refused, Err(Error::BoardLeased { holder, .. }) if holder == "espx flash"),
+        "{refused:?}"
+    );
+    assert!(started.elapsed() >= PROBE_WAIT);
+    flasher.join().unwrap().unwrap();
+    hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop"))
+        .unwrap();
+    assert!(!fake.probes().log.contains(&"overlap"));
+}
+
+#[test]
+fn a_lease_holder_may_probe_and_everyone_else_waits() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop"))
+        .unwrap();
+    hub.lease(&board, "espx mcp (claude-code)").unwrap();
+    assert!(!hub.probing(&board));
+    hub.probe(
+        &board,
+        "esp32c6",
+        &[COUNTER],
+        Some("espx mcp (claude-code)"),
+    )
+    .unwrap();
+    assert!(matches!(
+        hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop")),
+        Err(Error::BoardLeased { holder, .. }) if holder == "espx mcp (claude-code)"
+    ));
+    hub.release(&board, "espx mcp (claude-code)").unwrap();
+    hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop"))
+        .unwrap();
+}
+
+#[test]
+fn two_probes_take_turns() {
+    let fake = Fake::new();
+    fake.probes().read_delay = Duration::from_millis(20);
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let threads: Vec<_> = ["espx desktop", "espx memory peek"]
+        .into_iter()
+        .map(|holder| {
+            let hub = Arc::clone(&hub);
+            let board = board.clone();
+            std::thread::spawn(move || {
+                for _ in 0..5 {
+                    hub.probe(&board, "esp32c6", &[COUNTER], Some(holder))
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let probes = fake.probes();
+    assert_eq!((probes.reads, probes.opens), (10, 1));
+    assert!(!probes.log.contains(&"overlap"));
+}
+
+#[test]
+fn a_hung_probe_fails_the_flash_instead_of_overlapping_it() {
+    let fake = Fake::new();
+    fake.probes().read_delay = EXCLUSIVE_WAIT + Duration::from_secs(1);
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    let reader = {
+        let hub = Arc::clone(&hub);
+        let board = board.clone();
+        std::thread::spawn(move || hub.probe(&board, "esp32c6", &[COUNTER], Some("espx desktop")))
+    };
+    eventually("the read to start", || fake.probes().reading);
+    let started = Instant::now();
+    let refused = hub.flash(&board, &project(), FlashOptions::default(), &mut |_| {});
+    assert!(
+        matches!(&refused, Err(Error::BoardLeased { holder, .. }) if holder == "espx desktop"),
+        "{refused:?}"
+    );
+    assert!(started.elapsed() < EXCLUSIVE_WAIT + Duration::from_millis(500));
+    assert!(hub.holder(&board).is_none());
+    reader.join().unwrap().unwrap();
+    assert!(!fake.probes().log.contains(&"flash"));
+}
+
+#[test]
+fn an_attach_that_resets_closes_the_probe_session_first() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let board = BoardId::from(C6);
+    hub.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    let quiet = hub
+        .attach(
+            &board,
+            MonitorOptions {
+                reset: false,
+                ..MonitorOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(hub.probing(&board));
+    hub.detach(quiet);
+    hub.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    let session = hub.attach(&board, options(None)).unwrap();
+    let mut cursor = Cursor::START;
+    until(&hub, session, &mut cursor, |seen| {
+        seen.iter().any(|event| matches!(event, Event::Reset))
+    });
+    hub.reset(&board, None).unwrap();
+    let log = fake.probes().log.clone();
+    assert!(!log.contains(&"overlap"), "{log:?}");
+    assert_eq!(log.iter().filter(|what| **what == "close").count(), 1);
+    assert_eq!(log.iter().filter(|what| **what == "reset").count(), 2);
+}
+
+#[test]
+fn a_probe_session_in_another_process_holds_off_its_flashes() {
+    let fake = Fake::new();
+    let locks = std::env::temp_dir().join(format!("espx-probe-locks-{}", std::process::id()));
+    let ours =
+        Hub::with_backend(Arc::clone(&fake) as Arc<dyn Backend>, LIMITS).probe_locks(locks.clone());
+    let theirs =
+        Hub::with_backend(Arc::clone(&fake) as Arc<dyn Backend>, LIMITS).probe_locks(locks.clone());
+    let board = BoardId::from(C6);
+    ours.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    assert!(matches!(
+        theirs.probe(&board, "esp32c6", &[COUNTER], None),
+        Err(Error::BoardLeased { holder, .. }) if holder == "another espx process"
+    ));
+    let refused = theirs.flash(&board, &project(), FlashOptions::default(), &mut |_| {});
+    assert!(
+        matches!(&refused, Err(Error::BoardLeased { holder, .. }) if holder == "another espx process"),
+        "{refused:?}"
+    );
+    drop(ours);
+    theirs
+        .flash(&board, &project(), FlashOptions::default(), &mut |_| {})
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&locks);
+}
+
+#[test]
+fn a_client_reads_memory_through_the_served_hub() {
+    let fake = Fake::new();
+    let hub = hub(&fake, LIMITS);
+    let path = socket("probe");
+    let _server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
+    let board = BoardId::from(C6);
+    let remote = Handle::connect_at(&path, "espx memory peek", no_hub);
+    let first = remote.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    let second = remote.probe(&board, "esp32c6", &[COUNTER], None).unwrap();
+    assert_eq!(first[0].len(), 4);
+    assert!(counter(&second) > counter(&first));
+    let refused = remote.probe(
+        &board,
+        "esp32c6",
+        &[Span {
+            address: 0,
+            length: 4,
+        }],
+        None,
+    );
+    assert!(
+        matches!(&refused, Err(Error::Remote(report)) if report.code == crate::error::ErrorCode::MemoryRange),
+        "{refused:?}"
+    );
+    hub.lease(&board, "espx flash").unwrap();
+    let leased = remote.probe(&board, "esp32c6", &[COUNTER], None);
+    assert!(
+        matches!(&leased, Err(Error::Remote(report)) if report.code == crate::error::ErrorCode::BoardLeased),
+        "{leased:?}"
+    );
+    assert_eq!(fake.probes().opens, 1);
 }

@@ -105,11 +105,12 @@ crates/espx-core/
     event.rs       the Event enum every streaming command and the hub emit
     doctor.rs      Check and Status, plus checks() that fills them in
     schema.rs      document(): every wire type as one JSON Schema
-    chips.rs       Chip table and lookups (id, name, arch, rust_target, stable)
-    boards.rs      board table, pin facts, USB identification
+    chips.rs       Chip table and lookups (id, name, arch, rust_target, stable, usb_jtag)
+    boards.rs      board table, pin facts, USB identification, the headers (Header: HeaderPin
+                   label and PinRole Gpio, Power, Ground or Other, in physical order)
     deps.rs        Cargo.lock reader for the esp-hal crate family
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
-                   hub.sock, cargo_bin and fallback_bins (the bin folders an app launch lacks),
+                   hub.sock, probe_locks (probe/, a lock file per board), cargo_bin and fallback_bins (the bin folders an app launch lacks),
                    resolve_dir
     plot.rs        lines of numbers as data: parse (Sample: a name, a value and a unit, from
                    Arduino's value and label:value lines, name=value pairs and units, after
@@ -129,10 +130,12 @@ crates/espx-core/
     recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD,
                    flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose)
     env.rs         the process environment every cargo/rustup call gets
-    exec.rs        capture / run (with a Sink) / spawn_detached / check_status
+    exec.rs        capture / run (with a Sink) / spawn_detached / check_status / spawn_guarded
+                   (Piped: a long-lived child with its pipes in its own process group, under a
+                   sh watchdog that kills it when this process dies; Group kill; finish)
     fetch.rs       curl + sha256 + tar + rename, shared by update and tools; sha256_bytes, hex
     lease.rs       Lease (wire) and Leases, the hub's table of board leases
-    tools.rs       Tool enum, versions, install, esp-generate and espup calls
+    tools.rs       Tool enum (ProbeRs on demand), versions, install, esp-generate and espup calls
     rustup.rs      toolchain/target/component lists (targets and components of
                    RISCV_TOOLCHAIN, `stable`), add, version parsers
     cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash,
@@ -161,12 +164,19 @@ crates/espx-core/
                    board), FlashRead (the chunks read, slice, table, app, flash) and read_board
                    (one read from 0x8000 to the app head), read_table, build_of (a project's
                    name and ELF sha256), parse_number (decimal or 0x hex), hex_lines
-    gpio.rs        GpioMap per chip (the IO_MUX and GPIO register blocks, one span to read, the
+    gpio.rs        GpioMap per chip, the C6 and the S3 (the IO_MUX and GPIO register blocks, the
+                   spans to read, one on the C6 and two on the S3, the absent GPIOs, the
                    IO_MUX functions and signal names, transcribed from esp-hal's metadata), pins and
                    pin (PinState: level, PinDirection, the driven level, the IO_MUX function, a
                    label such as UART0 TX, the Pad's pull, input enable and drive, the output
                    signal, the input signals routed from the pin, the raw words), friendly
-    probe.rs       probe-rs's output: parse_words (a b32 read), parse_bytes (a b8 read)
+    probe.rs       probe-rs: Span (MemorySpan), the Probe trait, check (the spans a live read may
+                   take), chip (one with a USB-JTAG), selector (VID:PID:serial of the native USB
+                   port), Session (the `probe-rs dap-server` client: initialize, attach,
+                   configurationDone, readMemory, disconnect, each under a deadline), read_frame
+                   and base64 (DAP framing, hand-rolled), message and error (a probe-rs failure
+                   as ProbeNotFound, ProbeBusy, ProbeUnsupported or ProbeFailed), words (bytes
+                   as words); parse_words (a CLI b32 read), parse_bytes (a CLI b8 read)
     espflash.rs    Usb, Port, Device, board-info parser, FlashProgress (the flash output: the image size,
                    Written segments from the connection log, debug records hidden), monitor/erase/info calls,
                    read_flash (into a file), read_flash_bytes (through a temp file), check_range and
@@ -192,7 +202,10 @@ crates/espx-core/
                    protected ones kept), Summary and Moment (boots with reasons, panics,
                    exceptions, unplugs), summarize, open (the events without bytes, summarized)
     hub/           the board hub: mod.rs (Hub, Backend, System, options, stream, holder,
-                   last_boot, record and record_since with Since, recording), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
+                   last_boot, record and record_since with Since, recording, probe and
+                   probing, probe_locks), probing.rs (the probe Gate: per-board exclusive and
+                   probing turns, the DAP Session per board with its idle close, the lock
+                   files), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
                    per-board reader thread), share.rs (Attachment: a reference-counted
                    attach, detached when the last one drops, with its start cursor),
                    wire.rs (the socket protocol: Request, Response, Attached, Filtering,
@@ -207,8 +220,8 @@ crates/espx-core/
     backtrace.rs   Symbols (addr2line Loader), the esp-backtrace panic Tracker, exception parsing
     boot.rs        BootReason, Rom family, the `rst:0x..` banner parser and code table
     scaffold.rs    resolve (chip/board/toolchain checks) and create: the `new` flow, README, AGENTS.md
-    setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork
-    uninstall.rs   Item, Inventory, remove with typed Progress
+    setup.rs       setup::run with typed Progress: tools, rustup targets, Xtensa fork, probe-rs
+    uninstall.rs   Item (Probe among them), Inventory, remove with typed Progress
     shell.rs       the `eval "$(espx env)"` rc line: find, add, remove
   tests/
     tidy.rs        the repository's rules as tests: no comments, tool flags in their
@@ -540,7 +553,8 @@ crates/espx-desktop/
                    description and key hint), and
                    when the guide is hidden a Setup list (toolchain, board, agents, each with
                    its action)
-      toolchain.rs ToolchainPage: required and on-demand doctor checks, install
+      toolchain.rs ToolchainPage: required and on-demand doctor checks (Xtensa, and probe-rs
+                   under Memory and pins), install
       board.rs     BoardView (an entity per board: Overview and Monitor tabs, the inline rename
                    in the `BoardRename` key context, the send-line TextInput), bind_keys,
                    no_board: USB details, lease holder, last boot, the catalog's pins, board
@@ -645,7 +659,11 @@ tests/
                    probe-*.txt are probe-rs 0.32.0 on that C6 over its USB-JTAG: list,
                    info, b32 and b8 reads, the IO_MUX and GPIO blocks while GPIO15 drove
                    and GPIO9 was pulled up, and its errors (no probe, the probe busy,
-                   the wrong chip, an unknown chip)
+                   the wrong chip, an unknown chip); probe-dap-*.txt are what probe-rs's
+                   dap-server wrote to stdout on that C6: a session (attach without an ELF,
+                   three ticks of COUNTER and the IO_MUX and GPIO span, a read at 0x10,
+                   disconnect) and three failed attaches (a probe serial that matches
+                   nothing, the probe held by another session, an unknown chip)
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```
@@ -1005,7 +1023,7 @@ progress) before its `done`, and `borrow` answers
 `borrowed { port }`, waits while the client runs its tool on the port,
 takes the client's `return` and answers `done` once the reader has the port
 back. A failure is `error { error: ErrorReport }`. The requests: `hello`
-(client name and `wire::VERSION`, 5 since `Attached` carries `decoding`,
+(client name and `wire::VERSION`, 6 since `probe`,
 answered with the server's name),
 `boards`, `attach` (board, `MonitorOptions`; answered with `Attached {
 session, joined, start, decoding }`), `detach`, `read` (session, cursor, max,
@@ -1015,7 +1033,9 @@ with its pattern as a string), `end`, `write` (the bytes as hex), `record`
 `reset`,
 `flash` (the project's directory, which the server opens with
 `Project::open`, and `FlashOptions`), `borrow`, `return`, `lease`,
-`release`, `holder` and `last_boot`. Holders are always explicit on the
+`release`, `holder`, `probe` (board, chip, `spans` and holder, answered
+with `memory { hex }`, one hex string per span; see The probe session) and
+`last_boot`. Holders are always explicit on the
 wire. The server keeps attaches and leases per connection: an `attach` is a
 `hub.share` whose `Attachment` the connection holds (one per session), a
 `detach` drops it, and a closed connection drops them all and releases the
@@ -1638,7 +1658,12 @@ missing, which keeps `doctor` offline; `setup`'s adds then install it. `doctor` 
 and the export file as optional rows: dim when absent, never red.
 
 **Tools.** `tools::Tool` knows each tool's name, path (`~/.espx/bin/<name>`)
-and installed version (`--version`, second word). `setup` reads
+and installed version (`--version`, second word). `Tool::CORE` is installed
+by every `setup`, espup only for Xtensa chips, and probe-rs (`Tool::ProbeRs`,
+0.32.0) on demand: `espx setup --probe` (the desktop's Install probe-rs, on
+the Toolchain page under Memory and pins), then kept up to date by later
+setups once the mirror lists it; doctor shows it as an optional row, and
+`espx uninstall --probe` removes it. `setup` reads
 `/v1/tools.txt?target=<triple>`, compares, and replaces only what differs.
 Every command that spawns a tool calls `tools::ensure` first so a missing tool
 fails with `ToolMissing` before anything runs. `fetch::fetch_binary` is the
@@ -1881,9 +1906,13 @@ and `ImageTooLarge` still measure against the 4 MB assumption, which is
 smaller, so they never pass an image espflash would refuse; the Flash tab
 shows the board's real table.
 
-`core::gpio` decodes one read of the IO_MUX and GPIO blocks
-(`GpioMap::span`, `0x60090000` for 1396 words on the C6; one b32 read over
-the reserved hole between them works) into a `PinState` per GPIO. A pin's
+`core::gpio` decodes a read of the IO_MUX and GPIO blocks
+(`GpioMap::spans`: on the C6 one span, `0x60090000` for 1396 words, because
+GPIO sits on the page right after IO_MUX and one read over the reserved
+hole between them works; on the S3 two, IO_MUX at `0x60009000` for 50 words
+and GPIO at `0x60004000` for 390, because other peripherals lie between
+them and are never read) into a `PinState` per GPIO that exists
+(`GpioMap::exists`: the S3 has no GPIO22 to 25). A pin's
 label is a fixed use (USB D-/D+, the flash pins), else its IO_MUX function
 when `MCU_SEL` is not GPIO and the table names it, else the GPIO matrix's
 output signal, else the first input signal routed from it (an input's
@@ -1892,6 +1921,103 @@ and names the pin in IN_SEL, bits 0 to 5; bit 6 inverts it), each through
 `friendly` (`U0TXD` is UART0 TX). The C6's function-0 defaults that a reset
 leaves on the pads (SDIO, the JTAG MT pins) are left out of the table, so an
 unused pin does not read as SDIO; UART0 stays, because the ROM uses it.
+The S3's map is transcribed from its PAC (`esp32s3` 0.35.2: a 9-bit
+`OUT_SEL` with 256 meaning the GPIO OUT register, `OEN_SEL` at bit 10, 256
+input signals, `IN_SEL` bits 0 to 5 with SEL at bit 7) and esp-hal's
+metadata (`esp-metadata-generated` 0.4.0) and is not yet checked on
+hardware: the JTAG MT pins, the SPI flash function-0 names and the octal
+clock pins 47 and 48 are left out of its function table for the same reason
+as on the C6, and GPIO26 to 32 are fixed as the PSRAM and flash pins.
+
+`boards::Board.headers` lists each header pin in physical order with its
+printed label and `PinRole` (`Gpio(n)`, `Power`, `Ground`, `Other`): J1 and
+J3 of the C6-DevKitC-1 (v1.2 page) and the S3-DevKitC-1 (v1.0 and v1.1 have
+the same headers), and the XIAO ESP32C6's two rows seen from the front with
+USB up (left D0 to D6, right 5V, GND, 3V3, D10 to D7; the wiki's table gives
+the GPIOs, the order is the XIAO form factor's). A test checks every GPIO a
+header names exists on its chip.
+
+**The probe session.** `core::probe` drives `probe-rs dap-server` over
+stdio, a long-lived session rather than one CLI call per read: `Session::open`
+spawns it through `exec::spawn_guarded`, then `initialize`, `attach {chip,
+probe, coreConfigs: [{coreIndex: 0}]}` (no `programBinary`: reads need no
+ELF) and `configurationDone`, each a `Content-Length` framed JSON request
+whose answer is read on a thread into a channel and waited for with a
+deadline (`OPEN_DEADLINE` for the three, `READ_DEADLINE` for one tick of
+spans, both 2.5 s); a missed deadline kills the process group and is
+`Error::ProbeTimeout`, and probe-rs exiting is `ProbeFailed` with its last
+stderr line. `readMemory` answers in base64 (`probe::base64`, hand-rolled).
+Attach neither resets nor halts the core ("Core is running"): on the C6 an
+open and first read takes about 0.4 s, and a tick of COUNTER and the 5.5 KB
+GPIO span 0.18 s. The probe is the native USB port, `probe::selector`
+(`303a:1001:<serial>`); a bridge port has none and is `ProbeNotFound`
+before anything runs. probe-rs's failures arrive as the attach response's
+`body.error.variables.response_message`, which `probe::error` reads the same
+way as the CLI's `Error:`/`Caused by:` output: exclusive access is
+`ProbeBusy`, an unknown target `ProbeUnsupported`, a selector that opens no
+device or no probe at all `ProbeNotFound`, anything else `ProbeFailed` with
+its first and last cause (`tests/fixtures/probe-dap-*.txt`,
+`probe-error-*.txt`). A chip without a USB-JTAG (`Chip.usb_jtag`: the
+ESP32, S2 and C2) is `ProbeUnsupported` before probe-rs starts, and probe-rs
+missing is `ProbeMissing` (`espx setup --probe`). `probe::check` refuses a
+span that is not word-aligned, not inside one RAM or RTC window
+(`memory::readable`) or one of the chip's GPIO spans, or a tick of more than
+`MAX_READ` (16 KiB), as `MemoryRange`: probe-rs reads address 0x10 without
+complaint and returns zeros, and a read of a register with side effects
+(a UART FIFO) would change the board.
+
+`exec::spawn_guarded` exists because `dap-server` exits neither on stdin
+EOF nor when it is idle, attached or not: a crashed espx would leave it
+holding the debug port and polling the core. It runs the program under `sh
+-c GUARD <pid> program args`, whose background watcher polls the parent pid
+once a second and kills the child with SIGKILL when the parent is gone; the
+child keeps the real stdin through fd 3, because POSIX gives an
+asynchronous command `/dev/null`. The child runs in its own process group,
+which `Group::kill` and `Piped::finish` kill whole.
+
+The hub owns the sessions (`Hub::probe(board, chip, spans, holder)`,
+`Handle::probe`, the wire's `probe`), so a client never holds probe-rs
+itself and a client that dies leaks nothing: one `probing::Session` per
+board, opened on the first read for that chip (a read for another chip
+reopens it), and closed by a watcher thread after `IDLE` (3 s) without a
+read, so a rate of Off lets go of the probe. Phase 6's 1 Hz and 4 Hz rates
+keep it open. `Hub::probing(board)` says whether a session is open. The
+reader thread is never paused for a probe: JTAG and the serial port are
+different USB interfaces.
+
+**The probe gate.** A probe-rs read in flight while espflash reset the C6
+into its bootloader hung both and wedged the chip's debug module until a
+power cycle, so a probe never overlaps a flash, a reset or a borrow. The
+lease table cannot gate it (a watcher holding a lease would refuse every
+flash, and the desktop uses one holder for all of its own work), so
+`probing::Gate` keeps its own per-board state behind a `Condvar`: the
+holders of exclusive turns and the holder of the probing turn. `Hub::exclusive`
+(flash, reset, borrow), `Hub::lease` and an `attach` that resets (whose
+reset the reader does on its thread; `open` waits for its `started` signal)
+take an exclusive turn: it blocks new probes, waits up to `EXCLUSIVE_WAIT`
+(3 s, longer than any probe deadline) for the probe in flight, then closes
+the board's DAP session and only then touches the port; a probe still in
+flight after the wait fails the exclusive call with `BoardLeased` naming
+the prober, never an overlap. A probe waits up to `PROBE_WAIT` (1 s) while
+an exclusive turn runs or another holder has an explicit lease, then fails
+with `BoardLeased` naming the flasher or the leaseholder (what Phase 6
+shows as "Paused while <holder> flashes the board"); the leaseholder itself
+may probe, and two probes take turns. Across processes the served hub
+serializes everything; for processes that each run a local hub, every
+session holds a lock file in `paths::probe_locks()` (`~/.espx/probe/<board>.lock`,
+`File::try_lock`) and every exclusive turn takes the same lock, waiting up
+to `EXCLUSIVE_WAIT`, so a flash in another espx process fails with
+`BoardLeased` ("another espx process") instead of resetting a board being
+read. `Hub::new()` and the MCP server's hub use the lock files;
+`Hub::with_backend` alone does not (`probe_locks` turns them on), so the
+hub tests touch nothing in `~/.espx`. Flashes that bypass the hub (`espx
+flash -i`, the interactive `run` and `monitor` in a terminal, a plain
+`espflash`) are outside the gate. Measured once on the C6: an idle, attached
+DAP session survives a flash that writes and the resets around it (the
+board kept running and the next read worked), so the danger is a read in
+flight, which the gate rules out; the session is closed around exclusive
+operations anyway. The hub tests drive the gate with a fake `Backend::probe`
+that logs every open, read, close, reset and flash and marks any overlap.
 
 **The Memory page.** `Page::Memory` is one fixed page (the sidebar's
 Memory, Go > Memory, the palette's "Go to Memory") whose target lives in
@@ -3128,6 +3254,11 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   process opens boards itself again. `~/.espx` is far below the limit; the
   core tests bind their sockets directly in the temp directory for this
   reason.
+- probe-rs's `dap-server` never exits on stdin EOF (see The probe session),
+  reads any address the core can reach, including unmapped ones, and
+  attaches to an ESP32-C6 as `esp32c3` and reads it correctly: the chip
+  name only picks the debug sequence, so a wrong RISC-V name is not an
+  error. espx sends the chip it resolved and never guesses.
 - `resolve_dir` falls back to the raw path when `canonicalize` fails, so
   non-existent directories still produce a sensible error message downstream.
 - `espx monitor` on a defmt board without `--dir` pointing at the project

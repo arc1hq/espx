@@ -10,6 +10,7 @@ use crate::cargo::Project;
 use crate::error::Error;
 use crate::espflash::{FlashOutput, Port};
 use crate::paths;
+use crate::probe::Span;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -206,6 +207,19 @@ impl Handle {
         match &self.kind {
             Kind::Local { hub, .. } => hub.borrow(board, holder, work),
             Kind::Remote(remote) => remote.borrow(board, holder, work),
+        }
+    }
+
+    pub fn probe(
+        &self,
+        board: &BoardId,
+        chip: &str,
+        spans: &[Span],
+        holder: Option<&str>,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        match &self.kind {
+            Kind::Local { hub, .. } => hub.probe(board, chip, spans, holder),
+            Kind::Remote(remote) => remote.probe(board, chip, spans, holder),
         }
     }
 

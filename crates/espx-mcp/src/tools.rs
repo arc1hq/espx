@@ -154,7 +154,7 @@ impl Shared {
 
 fn local(recordings: &Arc<Recordings>) -> Hub {
     let backend: Arc<dyn Backend> = Arc::clone(recordings) as Arc<dyn Backend>;
-    Hub::with_backend(backend, hub::LIMITS)
+    Hub::with_backend(backend, hub::LIMITS).probe_locks(paths::probe_locks())
 }
 
 fn connect(recordings: &Arc<Recordings>) -> (Handle, Option<Server>) {
@@ -288,7 +288,7 @@ fn describe_setup(progress: &Progress) -> String {
 
 pub fn setup(args: &params::Setup, job: &Job) -> Result<Reply, Error> {
     let mut ready = None;
-    setup::run(args.chip.as_deref(), false, &mut |progress| {
+    setup::run(args.chip.as_deref(), false, false, &mut |progress| {
         let text = describe_setup(&progress);
         job.line(text.clone());
         job.progress(text, None);
