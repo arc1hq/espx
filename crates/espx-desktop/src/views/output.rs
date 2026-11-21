@@ -1,3 +1,4 @@
+use super::plot::{self as plotting, PlotState, Span};
 use super::{dispatch, StartRecording, ToggleRecording};
 use crate::console::{Console, Entry, Note};
 use crate::live;
@@ -392,8 +393,16 @@ pub fn problem(index: usize, problem: &Problem) -> AnyElement {
         .into_any_element()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Lines,
+    Plot,
+}
+
 pub struct OutputView {
     console: Entity<Console>,
+    shown: Shown,
+    plot: PlotState,
     filter: LevelFilter,
     follow: bool,
     list: ListState,
@@ -425,8 +434,11 @@ impl OutputView {
             cx.observe(&console, |_, _, cx| cx.notify()),
             cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
         ];
+        let bounded = console.read(cx).is_bounded();
         let mut view = OutputView {
             console,
+            shown: Shown::Lines,
+            plot: PlotState::new(bounded),
             filter: LevelFilter::All,
             follow: cx.settings().output.follow,
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
@@ -487,6 +499,8 @@ impl OutputView {
         };
         let index = self.rows.partition_point(|shown| *shown < found);
         self.follow = false;
+        self.plot.sync(self.console.read(cx));
+        self.plot.freeze();
         self.highlight = Some(found);
         self.list.scroll_to(ListOffset {
             item_ix: index.saturating_sub(REVEAL_ABOVE),
@@ -601,6 +615,9 @@ impl OutputView {
 
     fn toggle_follow(&mut self, cx: &mut Context<OutputView>) {
         self.follow = !self.follow;
+        if !self.follow {
+            self.plot.freeze();
+        }
         if self.follow {
             self.highlight = None;
             self.scroll_to_end();
@@ -625,6 +642,34 @@ impl OutputView {
                 })
             },
         );
+        let shown = [("Lines", Shown::Lines), ("Plot", Shown::Plot)]
+            .into_iter()
+            .fold(
+                SegmentedControl::new("shown").size(ButtonSize::Compact),
+                |control, (label, value)| {
+                    let view = view.clone();
+                    control.option(label, self.shown == value, move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.shown = value;
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                },
+            );
+        let spans = Span::ALL.into_iter().fold(
+            SegmentedControl::new("span").size(ButtonSize::Compact),
+            |control, (value, label)| {
+                let view = view.clone();
+                control.option(label, self.plot.span == value, move |_, _, cx| {
+                    view.update(cx, |view, cx| {
+                        view.plot.span = value;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            },
+        );
         let console = self.console.clone();
         h_flex()
             .flex_none()
@@ -633,7 +678,20 @@ impl OutputView {
             .py(Spacing::XSmall.px())
             .border_b_1()
             .border_color(cx.theme().colors().border)
-            .child(levels)
+            .child(shown)
+            .map(|bar| match self.shown {
+                Shown::Lines => bar.child(levels),
+                Shown::Plot => bar.child(spans).child(
+                    Button::new("split-plot", "Split")
+                        .style(ButtonStyle::Subtle)
+                        .size(ButtonSize::Compact)
+                        .toggle_state(self.plot.split)
+                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                            view.plot.split = !view.plot.split;
+                            cx.notify();
+                        })),
+                ),
+            })
             .child(div().flex_1())
             .children(self.recorder.clone().map(recorder_control))
             .child(
@@ -740,8 +798,29 @@ impl Render for OutputView {
             OutputClock::Local => Stamps::Clock(TimeZone::system()),
         });
         self.remeasure((clock, window.rem_size()));
+        let console = self.console.read(cx);
+        self.plot.sync(console);
+        let started = console.started();
         let toolbar = self.toolbar(cx);
-        let body = if self.rows.is_empty() {
+        let body = if self.shown == Shown::Plot {
+            let view = cx.entity().downgrade();
+            let toggle = move |name: String, cx: &mut App| {
+                view.update(cx, |view, cx| {
+                    view.plot.toggle(&name);
+                    cx.notify();
+                })
+                .ok();
+            };
+            let view = cx.entity().downgrade();
+            let split = move |cx: &mut App| {
+                view.update(cx, |view, cx| {
+                    view.plot.split = true;
+                    cx.notify();
+                })
+                .ok();
+            };
+            plotting::body(&self.plot, self.follow, started, toggle, split, cx)
+        } else if self.rows.is_empty() {
             h_flex()
                 .flex_1()
                 .items_start()

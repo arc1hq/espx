@@ -54,6 +54,7 @@ pub fn document() -> Value {
     generator.subschema_for::<crate::clients::Client>();
     generator.subschema_for::<crate::clients::State>();
     generator.subschema_for::<crate::clients::Change>();
+    generator.subschema_for::<crate::plot::Summary>();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "espx",

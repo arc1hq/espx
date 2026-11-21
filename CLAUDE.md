@@ -111,6 +111,10 @@ crates/espx-core/
     paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
                    hub.sock, cargo_bin and fallback_bins (the bin folders an app launch lacks),
                    resolve_dir
+    plot.rs        lines of numbers as data: parse (Sample: a name, a value and a unit, from
+                   Arduino's value and label:value lines, name=value pairs and units, after
+                   esp-println's level prefix), samples, Plot (a Series of Points per name,
+                   capped, the names past the cap left out; Summary: count, min, max, last)
     config.rs      espx.toml (ProjectConfig), ~/.espx/boards.toml (Names), resolve_board, AgentPolicy,
                    set_agent and edit_agent (the [agent] table rewritten in place),
                    AgentConfig::allowing and allow_agent (the change that lets a denied call through),
@@ -244,7 +248,7 @@ crates/espx-desktop/
                    the table of every setting, one function per category,
                    the Key bindings category (each action with the keys the keymap has for it)
     theme.rs       Theme (name, Appearance, ThemeColors, StatusColors; tokens, every token
-                   by its name), Registry (the built-in themes and the user's, find by name
+                   by its name; series, a plotted line's colour by its index), Registry (the built-in themes and the user's, find by name
                    and appearance), Problem (a theme file's mistakes, an unknown theme name),
                    the GlobalTheme and ActiveTheme (`cx.theme()`), init and reload (read
                    ~/.espx/themes), toggle, system_changed, themes, chosen, choose, preview
@@ -277,6 +281,10 @@ crates/espx-desktop/
                    IconButton (optionally focus-tracked), busy on all three (a spinning
                    Loader in place of the icon, not clickable, not dimmed), CopyField,
                    SegmentedControl
+      chart.rs     Chart (ChartLine: a name, a colour and points; round ticks on both axes,
+                   how many on the y axis, the x axis optional, a title, marks, a hairline
+                   and a readout of every line under the pointer), ticks,
+                   value_text, extent, decimate (first, min, max and last point per bucket)
       checklist.rs Checklist (title, "N of M", a ProgressBar, end slot) and ChecklistItem
                    (StepState Done, Busy, Waiting or Todo; numbered by position; the first
                    unfinished one is current and highlighted; done ones collapse to one
@@ -457,7 +465,14 @@ crates/espx-desktop/
                    per console and returns it as a cached view; reveal scrolls to an entry
                    and highlights it, follow_to_end; the Recorder and its Record
                    button or RecordingBadge), the entries (lines, boots,
-                   resets, panics, notes) and problems as elements, LevelFilter
+                   resets, panics, notes) and problems as elements, LevelFilter; Lines or
+                   Plot in the toolbar, the plot's span in place of the level filter
+      plot.rs      PlotState (a core Plot kept in step with a Console, the boots, the
+                   span, split, a frozen right edge while Follow is off, the hidden
+                   series, the widest reading of each series),
+                   Span, flattened (a line under 2% of the shared height), body: the
+                   legend and one ui::Chart, or one per line when split, over the span,
+                   or what to print
       home.rs      HomePage: the get-started guide (a ui::Checklist: toolchain, board,
                    project, agent), the open projects as a list (one line each: name, chip
                    tag, path, run state or binding, a menu to reveal or close it) or a grid of
@@ -516,6 +531,9 @@ crates/espx-cli/
 tests/
   fixtures/        captured tool output, shared by every crate's tests;
                    recording-c6-*.jsonl are `monitor --record` files from the C6,
+                   recording-c6-plot.jsonl is the plot demo (temp=.. hum=.. log lines,
+                   comma-separated values, an Uptime in ms, the ROM and ESP-IDF
+                   bootloader banners), recorded from /private/tmp/espx-plot/plot;
                    frames-c6.elf is the binary recording-c6-panic.jsonl was made with;
                    recording-c6-{swreset,watchdog,panicreset,exception}.jsonl are the
                    boot-reason and exception captures, the last two with their ELFs
@@ -560,7 +578,7 @@ espx-desktop: main → settings_ui → views → (store, creation) → (session,
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
-espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording, plot) → (env, fetch, exec)
                                                           ↓                                                   ↓
                                                  error, paths, manifest, shell, size             decode → (defmt, backtrace, boot)
 ```
@@ -1969,6 +1987,64 @@ then). Reset is the board's `ResetBoard`. The send line is a `TextInput`:
 Enter writes the line plus `\n` through `hub.write`, like `espx monitor
 --input`, and the console notes what was sent or why it was not.
 
+**The plot.** Numbers in the serial output become lines on a chart, the way
+the Arduino IDE's serial plotter draws them, with no setting to turn it on.
+`core::plot::parse` reads one line of text: ANSI colours and esp-println's
+`INFO - ` prefix (`Level::split`, which the console uses too) are dropped,
+then the line is split at whitespace, commas and semicolons. A line is data
+only when every token is part of a sample: a bare number (`0.5,1.2,3` are
+`value 1` to `value 3`, Arduino's names), `name:value` or `name=value`
+(also with the separator standing alone, `x = 1`), a name of up to four
+words before a colon (`Free heap: 1234`), and a unit, either stuck to the
+number (`12ms`, `45%`) or the next word (`50.34 °C`), but never a word
+followed by a number or a separator, which starts the next name (`x = 1,
+load 45%` is not data). Anything else, a sentence, hex (`0x15`, or a byte such as `1b`), a version,
+a time or a date, makes the whole line text, so the ROM banner and the
+ESP-IDF bootloader's `I (24) boot:` lines plot nothing
+(`recording-c6-plot.jsonl`). Arduino's parser takes any line with a colon
+as labels and `parseFloat`s every token, which would plot half of an esp-hal
+boot log; that is why this one is strict. The samples are read from
+`Line.text`, not decoded into a new event, so a recording made before this
+existed plots the same, and defmt lines plot through their rendered text.
+`Plot` keeps a `Series` per name in the order names first appear, up to a
+cap (`left_out` names the rest), each with its points (oldest dropped past
+the cap) and a `Summary` (count, min, max, last) over everything it saw.
+
+The output toolbar's Lines and Plot switch shows `views::plot::body` in
+place of the list, on a project, a board monitor and a replay alike: the
+`OutputView` keeps a `PlotState` in step with its `Console` on each render
+(new entries only; a cleared console clears it), every series it sees,
+each of at most 20,000 points, all shown until hidden. A series' colour is
+`Theme::series` of its index, the order names first appeared, so it never
+changes while the console lasts: the six `series_*` tokens first, then
+colours generated from the index (hues a golden angle apart, a fixed
+saturation, darker in light themes and lighter in dark ones), which look
+random but are the same on every repaint and every launch. Past about
+eight lines on one chart colours stop telling lines apart; the legend's
+names and Split are what keep them readable. The span (10 s, 1 min, 5 min, All; All for a
+replay's unbounded console) ends at the newest point and starts no earlier
+than the oldest, so a monitor younger than its span fills the chart; Follow
+off freezes that end where it was. The legend lists every series with its last value,
+in a box as wide as the widest value that series has shown, so changing
+digits do not push the items after it around, and hides or shows it on a
+click; boots are marks on the chart; time is the console's
+elapsed clock. Lines share one y axis, never two; when one dwarfs the
+others (`views::plot::flattened`: a line that moves fills less than 2% of
+the height the visible lines span together, as temp beside an uptime in
+milliseconds does), the legend says so and offers Split lines. Split, also
+a toggle in the toolbar, stacks one short chart per line, each with its own
+y axis, its name and two or three ticks, on the same time span, at least 96 px each, in a
+container that scrolls when they do not fit; only the bottom one draws the
+time axis. `ui::Chart` decimates each line to 600 buckets
+(`ui::decimate`) before painting it with gpui's `PathBuilder` in a
+`canvas`, so a long span costs the same as a short one; gpui has no chart
+element of its own. The chart does its float-to-pixel narrowing through
+`Pixels::from(f64)` (`narrow`), not an `as` cast. The MCP server's log
+replies (`monitor_read`, `run`) carry `series`, one `plot::Summary`
+(`SeriesSummary` in the schema) per name in the events returned, and the
+summary names the first six ("Values: temp 19.43 to 24.61, last 21.94 (47
+samples)").
+
 **Recording.** While a project runs or a board monitor is live, the output
 toolbar has Record beside Follow and Clear: one plain button that
 records from now (`ToggleRecording`), whose right-click `ContextMenu` also has Record from the
@@ -2549,7 +2625,13 @@ backgrounds and the hover and selected rows (status colours also on their
 own tinted background), placeholders 3:1 (Graphite, the high-contrast one,
 asks 7:1 of muted text and 4.5:1 of placeholders), `text_inverse` 7:1 on
 `text` (the filled button) and 4.5:1 on each status colour (a strong tag),
-and the focus ring 3:1 on the surface and the background. Disabled text and
+the focus ring 3:1 on the surface and the background, and the six series
+colours of the plot (`ThemeColors::series`, tokens `series_1` to
+`series_6`, one categorical order for every light theme and one for every
+dark one, checked for colour-blind separation) and the first 54 colours
+`Theme::series` generates after them 2.5:1 on the background and the
+surfaces; the legend names every line in text colours, so a series is
+never told apart by colour alone. Disabled text and
 borders are not checked. Stone's light placeholders, status colours and
 focus ring and its dark placeholder, accent, error and focus ring were
 darkened or lightened to pass; nothing else of Stone changed.

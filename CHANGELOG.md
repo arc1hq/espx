@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Plot what the board prints
+
+Lines of numbers in the serial output become a live chart next to the log, with nothing to configure.
+
+#### Added
+
+- A plot of the numbers your firmware prints (`temp=21.5 hum=40`, `0.5,1.2,3`), next to the output of a project, a board and a recording
+- Split lines with very different ranges into one chart each
+- Agents get those numbers back as series with their minimum, maximum and last value
+
 ## 0.1.1 (2026-11-14) cli, desktop
 
 ### Rust found from the app

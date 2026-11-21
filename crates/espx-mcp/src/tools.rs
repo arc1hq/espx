@@ -16,6 +16,7 @@ use espx_core::hub::{
     Sequenced, Server, SessionId,
 };
 use espx_core::paths::{self, resolve_dir};
+use espx_core::plot::{Plot, Summary};
 use espx_core::recover::{self, Flashed};
 use espx_core::scaffold::{self, NewProject};
 use espx_core::setup::{self, Progress};
@@ -1163,6 +1164,49 @@ pub fn boot_summary(reasons: &[BootReason]) -> String {
     text
 }
 
+const PLOTTED_SERIES: usize = 16;
+const DESCRIBED_SERIES: usize = 6;
+
+fn plotted(events: &[Sequenced]) -> (Vec<Summary>, usize) {
+    let mut plot = Plot::new(PLOTTED_SERIES, 1);
+    for item in events {
+        plot.push(item.ts, &item.event);
+    }
+    (plot.summaries(), plot.left_out().len())
+}
+
+pub fn series_summary(series: &[Summary], left_out: usize) -> String {
+    if series.is_empty() {
+        return String::new();
+    }
+    let described: Vec<String> = series
+        .iter()
+        .take(DESCRIBED_SERIES)
+        .map(|summary| {
+            let unit = summary
+                .unit
+                .as_deref()
+                .map(|unit| format!(" {unit}"))
+                .unwrap_or_default();
+            if summary.count == 1 {
+                format!("{} {}{unit}", summary.name, summary.last)
+            } else {
+                format!(
+                    "{} {} to {}{unit}, last {} ({} samples)",
+                    summary.name, summary.min, summary.max, summary.last, summary.count
+                )
+            }
+        })
+        .collect();
+    let more = series.len().saturating_sub(DESCRIBED_SERIES) + left_out;
+    let more = if more > 0 {
+        format!(", and {} more", plural(more, "series", "series"))
+    } else {
+        String::new()
+    };
+    format!(" Values: {}{more}.", described.join("; "))
+}
+
 pub struct LogReply<'a> {
     pub session: SessionId,
     pub port: String,
@@ -1221,6 +1265,8 @@ fn log_reply(meta: &mut Meta, request: &LogReply, watched: &Watched, limits: Lim
     summary.push_str(&script_summary(watched, request));
     let reasons = boots(&shaped);
     summary.push_str(&boot_summary(&reasons));
+    let (series, left_out) = plotted(&watched.events[..shaped.consumed.min(watched.events.len())]);
+    summary.push_str(&series_summary(&series, left_out));
     if let Some(crash) = first_crash(&shaped) {
         let mut chars = crash.chars();
         let crash = chars
@@ -1255,6 +1301,7 @@ fn log_reply(meta: &mut Meta, request: &LogReply, watched: &Watched, limits: Lim
             "matched": watched.matched,
             "rejected": watched.rejected.as_ref().map(|(pattern, line)| json!({"pattern": pattern, "line": line})),
             "boots": reasons,
+            "series": series,
             "more": more,
             "events": shaped.events,
         }),

@@ -68,7 +68,7 @@ impl Entry {
                 let plain = without_ansi(&text);
                 let prefixed = level
                     .is_none()
-                    .then(|| split_level(&plain))
+                    .then(|| Level::split(&plain))
                     .flatten()
                     .map(|(level, rest)| (level, rest.to_string()));
                 let (level, text) = match prefixed {
@@ -116,6 +116,10 @@ impl Console {
             bounded: false,
             ..Console::new()
         }
+    }
+
+    pub fn is_bounded(&self) -> bool {
+        self.bounded
     }
 
     pub fn generation(&self) -> u64 {
@@ -191,45 +195,11 @@ pub fn kilobytes(bytes: u64) -> String {
     }
 }
 
-fn split_level(text: &str) -> Option<(Level, &str)> {
-    let level = Level::of_text(text)?;
-    let start = text.trim_start();
-    let (word, bracketed) = match start.strip_prefix('[') {
-        Some(inside) => (inside, true),
-        None => (start, false),
-    };
-    let end = word
-        .find(|character: char| !character.is_ascii_alphabetic())
-        .unwrap_or(word.len());
-    let after = word[end..].trim_start();
-    let rest = if bracketed {
-        after.strip_prefix(']')?
-    } else {
-        after.strip_prefix('-')?
-    };
-    Some((level, rest.strip_prefix(' ').unwrap_or(rest)))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{split_level, Entry};
+    use super::Entry;
     use espx_core::event::{Event, Level};
     use espx_core::hub::Sequenced;
-
-    #[test]
-    fn splits_the_esp_println_prefix() {
-        assert_eq!(
-            split_level("INFO - Temperature: 50.34 °C"),
-            Some((Level::Info, "Temperature: 50.34 °C"))
-        );
-        assert_eq!(split_level("[WARN ] low"), Some((Level::Warn, "low")));
-        assert_eq!(
-            split_level("ERROR -   indented"),
-            Some((Level::Error, "  indented"))
-        );
-        assert_eq!(split_level("Error in the sensor"), None);
-        assert_eq!(split_level("hello"), None);
-    }
 
     #[test]
     fn shows_the_level_once() {

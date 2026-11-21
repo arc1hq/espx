@@ -440,6 +440,31 @@ fn replayed_boots_and_panics_are_named_in_the_summary() {
 }
 
 #[test]
+fn replayed_numbers_come_back_as_series() {
+    let (mut server, _) = Server::start("series");
+    let plot = format!("{FIXTURES}/recording-c6-plot.jsonl");
+    server.call("monitor_start", json!({"replay": plot}));
+    let read = server.call(
+        "monitor_read",
+        json!({"since": "start", "until": "Uptime: [0-9]{4} ms", "wait_s": 10}),
+    );
+    let summary = text(&read);
+    assert!(summary.contains("Values: temp "), "{summary}");
+    assert!(summary.contains("Uptime "), "{summary}");
+    let series = read["structuredContent"]["series"].as_array().unwrap();
+    let names: Vec<&str> = series
+        .iter()
+        .map(|series| series["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["temp", "hum", "value 1", "value 2", "value 3", "Uptime"]
+    );
+    assert_eq!(series[5]["unit"], "ms");
+    assert!(series[0]["count"].as_u64().unwrap() >= 10);
+}
+
+#[test]
 fn joining_an_open_session_resets_it_reads_from_the_join_and_gives_it_the_firmware() {
     let (mut server, project) = Server::start("joined");
     let panic = format!("{FIXTURES}/recording-c6-panicreset.jsonl");

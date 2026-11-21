@@ -115,6 +115,25 @@ impl Level {
         Level::parse(&head.trim_start_matches('[').to_ascii_lowercase())
     }
 
+    pub fn split(text: &str) -> Option<(Level, &str)> {
+        let level = Level::of_text(text)?;
+        let start = text.trim_start();
+        let (word, bracketed) = match start.strip_prefix('[') {
+            Some(inside) => (inside, true),
+            None => (start, false),
+        };
+        let end = word
+            .find(|character: char| !character.is_ascii_alphabetic())
+            .unwrap_or(word.len());
+        let after = word[end..].trim_start();
+        let rest = if bracketed {
+            after.strip_prefix(']')?
+        } else {
+            after.strip_prefix('-')?
+        };
+        Some((level, rest.strip_prefix(' ').unwrap_or(rest)))
+    }
+
     pub fn tag(self) -> &'static str {
         match self {
             Level::Trace => "TRACE",
@@ -202,6 +221,21 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_the_esp_println_prefix() {
+        assert_eq!(
+            Level::split("INFO - Temperature: 50.34 °C"),
+            Some((Level::Info, "Temperature: 50.34 °C"))
+        );
+        assert_eq!(Level::split("[WARN ] low"), Some((Level::Warn, "low")));
+        assert_eq!(
+            Level::split("ERROR -   indented"),
+            Some((Level::Error, "  indented"))
+        );
+        assert_eq!(Level::split("Error in the sensor"), None);
+        assert_eq!(Level::split("hello"), None);
+    }
 
     #[test]
     fn events_are_tagged_by_what_happened() {

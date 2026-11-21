@@ -66,6 +66,7 @@ pub struct ThemeColors {
     pub accent_background: Hsla,
     pub scrim: Hsla,
     pub status_bar_background: Hsla,
+    pub series: [Hsla; SERIES],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,7 +91,12 @@ fn color(hex: u32) -> Hsla {
     rgba(hex).into()
 }
 
-pub const TOKENS: usize = 28;
+pub const SERIES: usize = 6;
+
+const GOLDEN_HUE: f32 = 0.381_966;
+const FIRST_HUE: f32 = 0.07;
+
+pub const TOKENS: usize = 34;
 
 impl Theme {
     pub fn stone(appearance: Appearance) -> Theme {
@@ -103,6 +109,19 @@ impl Theme {
 
     pub fn colors(&self) -> &ThemeColors {
         &self.colors
+    }
+
+    pub fn series(&self, index: usize) -> Hsla {
+        if let Some(color) = self.colors.series.get(index) {
+            return *color;
+        }
+        let step = (index - SERIES) as f32;
+        let hue = (FIRST_HUE + step * GOLDEN_HUE).fract();
+        let lightness = match self.appearance {
+            Appearance::Light => 0.36,
+            Appearance::Dark => 0.64,
+        };
+        gpui::hsla(hue, 0.62, lightness, 1.)
     }
 
     pub fn status(&self) -> &StatusColors {
@@ -145,6 +164,7 @@ impl Theme {
             accent_background,
             scrim,
             status_bar_background,
+            series: [series_1, series_2, series_3, series_4, series_5, series_6],
         } = &mut self.colors;
         let StatusColors {
             success,
@@ -177,6 +197,12 @@ impl Theme {
             ("accent_background", accent_background),
             ("scrim", scrim),
             ("status_bar_background", status_bar_background),
+            ("series_1", series_1),
+            ("series_2", series_2),
+            ("series_3", series_3),
+            ("series_4", series_4),
+            ("series_5", series_5),
+            ("series_6", series_6),
             ("success", success),
             ("success_background", success_background),
             ("warning", warning),
@@ -643,6 +669,21 @@ mod tests {
         }
     }
 
+    fn series_failures(
+        failures: &mut Vec<String>,
+        theme: &Theme,
+        content: &[(&'static str, Rgba)],
+    ) {
+        for (index, color) in theme.colors.series.iter().enumerate() {
+            let token = format!("series_{}", index + 1);
+            check(failures, theme, &token, *color, content, 2.5);
+        }
+        for index in SERIES..60 {
+            let token = format!("generated series {}", index + 1);
+            check(failures, theme, &token, theme.series(index), content, 2.5);
+        }
+    }
+
     fn failures(theme: &Theme) -> Vec<String> {
         let colors = &theme.colors;
         let status = &theme.status;
@@ -730,6 +771,7 @@ mod tests {
             &[("text", solid(colors.text))],
             7.,
         );
+        series_failures(&mut failures, theme, &content);
         check(
             &mut failures,
             theme,

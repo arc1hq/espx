@@ -4,6 +4,7 @@ mod command_palette;
 mod home;
 mod new_project;
 mod output;
+mod plot;
 mod popovers;
 mod project;
 mod recording;

@@ -1,4 +1,5 @@
 mod button;
+mod chart;
 mod checklist;
 mod form;
 mod icon;
@@ -16,6 +17,7 @@ mod toggle;
 pub use button::{
     Button, ButtonLike, ButtonSize, ButtonStyle, CopyField, IconButton, SegmentedControl,
 };
+pub use chart::{decimate, extent, ticks, value_text, AxisLabel, Chart, ChartLine};
 pub use checklist::{Checklist, ChecklistItem, StepState};
 pub use form::FormField;
 pub use icon::{Assets, Icon, IconName, IconSize, Indicator};

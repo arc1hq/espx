@@ -120,6 +120,10 @@ erase = false
 espx refuses anything else with `policy_denied` and logs every call to
 `~/.espx/agent.log`. Commands you run yourself are never checked.
 
+Lines of numbers in the log, such as `temp=21.5 hum=40` or `0.5,1.2,3`,
+reach the agent as series with their minimum, maximum and last value. The
+desktop app plots the same lines next to the output.
+
 ## Supported chips
 
 espx supports every chip esp-generate can scaffold. The ESP32-C2, C3, C5,

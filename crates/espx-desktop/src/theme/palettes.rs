@@ -1,4 +1,5 @@
-use super::{color, Appearance, StatusColors, Theme, ThemeColors};
+use super::{color, Appearance, StatusColors, Theme, ThemeColors, SERIES};
+use gpui::Hsla;
 
 pub fn stone(appearance: Appearance) -> Theme {
     match appearance {
@@ -34,6 +35,7 @@ fn stone_light() -> Theme {
             accent_background: color(0x4f5b_d514),
             scrim: color(0xfafa_fba6),
             status_bar_background: color(0xf8f7_f5ff),
+            series: series(Appearance::Light),
         },
         status: StatusColors {
             success: color(0x147b_4cff),
@@ -73,6 +75,7 @@ fn stone_dark() -> Theme {
             accent_background: color(0x969e_ff1f),
             scrim: color(0x0000_0073),
             status_bar_background: color(0x1f1f_22ff),
+            series: series(Appearance::Dark),
         },
         status: StatusColors {
             success: color(0x3ec4_86ff),
@@ -112,6 +115,7 @@ fn fern_light() -> Theme {
             accent_background: color(0x1474_6e14),
             scrim: color(0xfafb_f9a6),
             status_bar_background: color(0xf7f8_f6ff),
+            series: series(Appearance::Light),
         },
         status: StatusColors {
             success: color(0x1a7b_3aff),
@@ -151,6 +155,7 @@ fn fern_dark() -> Theme {
             accent_background: color(0x35b7_a621),
             scrim: color(0x0000_0073),
             status_bar_background: color(0x1b20_1aff),
+            series: series(Appearance::Dark),
         },
         status: StatusColors {
             success: color(0x3bb2_5fff),
@@ -190,6 +195,7 @@ fn graphite_light() -> Theme {
             accent_background: color(0x1859_f314),
             scrim: color(0xfafa_faa6),
             status_bar_background: color(0xf9f9_f9ff),
+            series: series(Appearance::Light),
         },
         status: StatusColors {
             success: color(0x067a_40ff),
@@ -229,6 +235,7 @@ fn graphite_dark() -> Theme {
             accent_background: color(0x4093_ff21),
             scrim: color(0x0000_0073),
             status_bar_background: color(0x0e0e_0eff),
+            series: series(Appearance::Dark),
         },
         status: StatusColors {
             success: color(0x1da4_60ff),
@@ -268,6 +275,7 @@ fn heather_light() -> Theme {
             accent_background: color(0xbb2c_7d14),
             scrim: color(0xfaf9_faa6),
             status_bar_background: color(0xf9f8_f9ff),
+            series: series(Appearance::Light),
         },
         status: StatusColors {
             success: color(0x1d7a_55ff),
@@ -307,6 +315,7 @@ fn heather_dark() -> Theme {
             accent_background: color(0xe87d_c421),
             scrim: color(0x0000_0073),
             status_bar_background: color(0x201b_22ff),
+            series: series(Appearance::Dark),
         },
         status: StatusColors {
             success: color(0x3aad_7fff),
@@ -346,6 +355,7 @@ fn tide_light() -> Theme {
             accent_background: color(0x136b_ae14),
             scrim: color(0xf9fa_fba6),
             status_bar_background: color(0xf7f8_faff),
+            series: series(Appearance::Light),
         },
         status: StatusColors {
             success: color(0x167a_4bff),
@@ -385,6 +395,7 @@ fn tide_dark() -> Theme {
             accent_background: color(0x1ea8_ed21),
             scrim: color(0x0000_0073),
             status_bar_background: color(0x151b_26ff),
+            series: series(Appearance::Dark),
         },
         status: StatusColors {
             success: color(0x32ad_74ff),
@@ -395,6 +406,28 @@ fn tide_dark() -> Theme {
             error_background: color(0xf265_6921),
         },
     }
+}
+
+fn series(appearance: Appearance) -> [Hsla; SERIES] {
+    let hexes = match appearance {
+        Appearance::Light => [
+            0x2a78_d6ff,
+            0xe060_2cff,
+            0x199e_70ff,
+            0xc985_00ff,
+            0xd551_81ff,
+            0x0083_00ff,
+        ],
+        Appearance::Dark => [
+            0x3987_e5ff,
+            0xd959_26ff,
+            0x199e_70ff,
+            0xc985_00ff,
+            0xd551_81ff,
+            0x0ca3_0cff,
+        ],
+    };
+    hexes.map(color)
 }
 
 pub fn built_in() -> Vec<Theme> {

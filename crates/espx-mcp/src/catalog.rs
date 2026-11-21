@@ -69,7 +69,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<params::MonitorStart>("monitor_start", "Open a monitor session", Changes, false,
             "Open (or join the already open) monitor session on a board. espx reads the port itself, decodes defmt and symbolizes panics against the project's release binary. Opening resets the board unless reset is false. A session that is already open (the desktop app's, a terminal's, or this agent's) is joined: reading starts at the join, reset goes through the project's policy like the reset tool, and a session decoding without a binary takes the project's. joined says which happened, elf which binary the session decodes with."),
         tool::<params::MonitorRead>("monitor_read", "Read the log", Reads, false,
-            "Read a monitor session: new events since the last read, or since boot, filtered by level, module or regex, waiting up to wait_s or until a line matches `until`. Repeated lines collapse (×N); panics include the source lines around each project frame. Pass the returned cursor back to page."),
+            "Read a monitor session: new events since the last read, or since boot, filtered by level, module or regex, waiting up to wait_s or until a line matches `until`. Repeated lines collapse (×N); panics include the source lines around each project frame. Lines of numbers (temp=21.5 hum=40, or 1.2,3.4) come back as series with min, max and last. Pass the returned cursor back to page."),
         tool::<params::MonitorWrite>("monitor_write", "Write to the board", Changes, false,
             "Send text to the board's serial input."),
         tool::<params::MonitorStop>("monitor_stop", "Close a monitor session", Changes, false,

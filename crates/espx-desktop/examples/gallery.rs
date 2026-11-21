@@ -1128,6 +1128,7 @@ impl GalleryView {
                     .child(Icon::new(name).size(IconSize::XSmall).color(Color::Placeholder))
             })))
             .children(indicator_samples())
+            .children(chart_sample(cx))
             .child(Section::new("Checklist").description("Checklist and ChecklistItem: numbered steps with a progress bar."))
             .child(checklist_sample())
             .child(Section::new("Banners"))
@@ -1232,6 +1233,39 @@ fn main() {
             }
             cx.activate(true);
         });
+}
+
+fn chart_sample(cx: &App) -> Vec<AnyElement> {
+    let series = cx.theme().colors().series;
+    let wave = |phase: f64, scale: f64| {
+        (0..240)
+            .map(|step| {
+                let x = f64::from(step) / 8.;
+                (x, scale * ((x + phase) * 0.6).sin())
+            })
+            .collect::<Vec<_>>()
+    };
+    let lines = series.iter().enumerate().map(|(index, color)| {
+        let offset = f64::from(u32::try_from(index).unwrap_or(0));
+        ui::ChartLine {
+            name: format!("series_{}", index + 1).into(),
+            color: *color,
+            points: wave(offset * 1.3, 1. + offset * 0.4),
+        }
+    });
+    vec![
+        Section::new("Chart")
+            .description("Chart: lines over time with round ticks, marks for boots, and a readout of every line under the pointer. The six series colours are theme tokens.")
+            .into_any_element(),
+        div()
+            .h(px(220.))
+            .child(
+                ui::Chart::new("chart-sample", 0., 30.)
+                    .lines(lines)
+                    .marks([12.5]),
+            )
+            .into_any_element(),
+    ]
 }
 
 fn indicator_samples() -> Vec<AnyElement> {
