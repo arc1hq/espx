@@ -8,7 +8,7 @@ use crate::live::ProjectId;
 use crate::session::{Mode, Phase};
 use crate::store::SetupFor;
 use crate::store::{Firmware, Store};
-use crate::watcher::{Rate, Watcher, Watching};
+use crate::watcher::{Rate, Shown, Watcher, Watching};
 use espx_core::chips::{self, Chip};
 use espx_core::error::ErrorCode;
 use espx_desktop::ui::prelude::*;
@@ -27,15 +27,6 @@ pub enum MemoryTab {
     Flash,
     Variables,
     Pins,
-}
-
-impl MemoryTab {
-    fn live(self) -> bool {
-        match self {
-            MemoryTab::Variables | MemoryTab::Pins => true,
-            MemoryTab::Firmware | MemoryTab::Flash => false,
-        }
-    }
 }
 
 pub struct MemoryView {
@@ -117,7 +108,7 @@ impl MemoryView {
         });
         if !same {
             if let Some((watcher, _)) = self.watched.take() {
-                watcher.update(cx, |watcher, cx| watcher.show(false, cx));
+                watcher.update(cx, |watcher, cx| watcher.show(Shown::Hidden, cx));
             }
             if let Some((board, chip)) = &wanted {
                 let watcher = self
@@ -130,7 +121,12 @@ impl MemoryView {
         let Some((watcher, _)) = &self.watched else {
             return;
         };
-        let shown = self.visible && self.tab.live();
+        let shown = match self.tab {
+            _ if !self.visible => Shown::Hidden,
+            MemoryTab::Variables => Shown::Values,
+            MemoryTab::Pins => Shown::Pins,
+            MemoryTab::Firmware | MemoryTab::Flash => Shown::Hidden,
+        };
         let footprint = self
             .project
             .and_then(|id| self.store.read(cx).firmware(id))
@@ -482,17 +478,27 @@ impl MemoryView {
                 Color::Muted,
                 "Not reading. Pick 1 Hz or 4 Hz to read the board.".to_string(),
             ),
-            (Watching::Live, rate) => (
-                Color::Success,
-                format!(
-                    "Reading over the board's USB-JTAG while it runs, {}",
-                    match rate {
-                        Rate::Four => "four times a second",
-                        Rate::One | Rate::Off => "once a second",
-                    }
-                ),
-            ),
+            (Watching::Live, rate) => {
+                let often = match rate {
+                    Rate::Four => "four times a second",
+                    Rate::One | Rate::Off => "once a second",
+                };
+                let line = if state.chip.reads_pause() {
+                    format!(
+                        "Reading over the board's USB-JTAG {often}. Each read pauses the {} for a moment, the pins for longer.",
+                        state.chip.name
+                    )
+                } else {
+                    format!("Reading over the board's USB-JTAG while it runs, {often}")
+                };
+                (Color::Success, line)
+            }
             (Watching::Paused(_), _) => (Color::Warning, "Paused".to_string()),
+            (Watching::Stopped, _)
+                if self.tab == MemoryTab::Variables && state.watches.is_empty() =>
+            {
+                (Color::Muted, "Watch a static below to read it".to_string())
+            }
             (Watching::Stopped, _) => (Color::Muted, "Not reading".to_string()),
             (Watching::Failed { .. }, _) => (Color::Error, "Stopped".to_string()),
         };

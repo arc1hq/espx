@@ -42,6 +42,16 @@ pub const CHIPS: [Chip; 9] = [
     Chip { id: "esp32s3",  name: "ESP32-S3",  arch: Arch::Xtensa, rust_target: "xtensa-esp32s3-none-elf",      stable: true,  usb_jtag: true  },
 ];
 
+impl Chip {
+    pub fn reads_pause(&self) -> bool {
+        self.usb_jtag && self.arch == Arch::Xtensa
+    }
+}
+
+pub fn reads_pause(id: &str) -> bool {
+    find(id).is_some_and(Chip::reads_pause)
+}
+
 pub const DEFAULT: &str = "esp32c6";
 
 pub fn find(id: &str) -> Option<&'static Chip> {

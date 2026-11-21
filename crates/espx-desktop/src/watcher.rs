@@ -5,7 +5,7 @@ use espx_core::board::BoardId;
 use espx_core::chips::Chip;
 use espx_core::error::ErrorCode;
 use espx_core::footprint::Footprint;
-use espx_core::gpio::{self, PinState};
+use espx_core::gpio::{self, GpioMap, PinState};
 use espx_core::hub::Hub;
 use espx_core::peek::{self, Plan, Target, ValueKind};
 use espx_core::probe;
@@ -101,6 +101,13 @@ enum Part {
     Context(u64),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Hidden,
+    Values,
+    Pins,
+}
+
 #[derive(Default)]
 struct Request {
     generation: u64,
@@ -133,7 +140,7 @@ pub struct Watcher {
     pub pins_changed: BTreeSet<u8>,
     pub sha256: Option<String>,
     pending: Option<Footprint>,
-    shown: bool,
+    shown: Shown,
     active: bool,
     hub: Arc<Hub>,
     parts: Vec<Part>,
@@ -158,7 +165,7 @@ impl Watcher {
             pins_changed: BTreeSet::new(),
             sha256: None,
             pending: None,
-            shown: false,
+            shown: Shown::Hidden,
             active: false,
             hub,
             parts: Vec::new(),
@@ -194,12 +201,20 @@ impl Watcher {
         self.replan(cx);
     }
 
-    pub fn show(&mut self, shown: bool, cx: &mut Context<Watcher>) {
+    pub fn show(&mut self, shown: Shown, cx: &mut Context<Watcher>) {
         if self.shown == shown {
             return;
         }
+        if (self.shown == Shown::Pins) != (shown == Shown::Pins) {
+            self.pins.clear();
+            self.pins_changed.clear();
+        }
         self.shown = shown;
         self.replan(cx);
+    }
+
+    fn pin_map(&self) -> Option<&'static GpioMap> {
+        gpio::map(self.chip.id).filter(|_| self.shown == Shown::Pins)
     }
 
     pub fn set_rate(&mut self, rate: Rate, cx: &mut Context<Watcher>) {
@@ -342,7 +357,7 @@ impl Watcher {
 
     fn replan(&mut self, cx: &mut Context<Watcher>) {
         let wanted = self.wanted();
-        let map = gpio::map(self.chip.id);
+        let map = self.pin_map();
         let plan = peek::plan(self.chip.id, &wanted, map);
         for watch in &mut self.watches {
             let index = self
@@ -360,7 +375,7 @@ impl Watcher {
         let every = self
             .rate
             .every()
-            .filter(|_| self.shown && self.supported() && !plan.is_empty());
+            .filter(|_| self.shown != Shown::Hidden && self.supported() && !plan.is_empty());
         self.generation += 1;
         {
             let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
@@ -482,7 +497,7 @@ impl Watcher {
                 }
             }
         }
-        if let Some(map) = gpio::map(self.chip.id) {
+        if let Some(map) = self.pin_map() {
             let pins = map.pins(&plan.words(reads));
             self.pins_changed = if self.pins.is_empty() {
                 BTreeSet::new()

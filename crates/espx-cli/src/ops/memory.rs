@@ -143,6 +143,15 @@ fn probed(live: &Live, client: &str) -> Result<Probed, Error> {
     })
 }
 
+fn pauses(chip: &Chip) {
+    if chip.reads_pause() {
+        warn(&format!(
+            "each read pauses the {}'s CPU for a moment, longer for the pins",
+            chip.name
+        ));
+    }
+}
+
 fn rate_text(rate: u32) -> String {
     if rate == 1 {
         "once a second".to_string()
@@ -204,6 +213,7 @@ pub fn peek(
         target.label(),
         rate_text(live.rate)
     ));
+    pauses(probed.chip);
     let mut stamp = release_stamp(&dir);
     let mut last: Option<String> = None;
     let started = Instant::now();
@@ -270,6 +280,7 @@ pub fn pins(live: &Live) -> Result<(), Error> {
         "watching the pins {} (Ctrl+C stops)",
         rate_text(live.rate)
     ));
+    pauses(probed.chip);
     let mut last: Option<Vec<espx_core::gpio::PinState>> = None;
     let started = Instant::now();
     let cancel = AtomicBool::new(false);

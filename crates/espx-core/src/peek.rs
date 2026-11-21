@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const MERGE_GAP: u64 = 1024;
+pub const PAUSING_MERGE_GAP: u64 = 64;
 pub const MAX_VALUE: u64 = 1024;
 pub const CONTEXT: u64 = 64;
 const SLICE: Duration = Duration::from_millis(50);
@@ -300,10 +301,15 @@ pub fn plan(chip: &str, wanted: &[(u64, u64)], gpio: Option<&GpioMap>) -> Plan {
     let mut spans: Vec<Span> = Vec::new();
     let mut placed: Vec<Option<usize>> = vec![None; wanted.len()];
     let mut used = 0;
+    let gap = if chips::reads_pause(chip) {
+        PAUSING_MERGE_GAP
+    } else {
+        MERGE_GAP
+    };
     for (index, start, end) in order {
         let joined = spans.last().is_some_and(|last| {
             let last_end = last.address + last.length;
-            start <= last_end + MERGE_GAP
+            start <= last_end + gap
                 && memory::readable(chip, last.address, end.max(last_end) - last.address)
         });
         if joined {
@@ -604,6 +610,26 @@ mod tests {
             .symbols
             .retain(|symbol| symbol.mangled != counter.mangled.clone().unwrap_or_default());
         assert_eq!(counter.again(&moved), None);
+    }
+
+    #[test]
+    fn a_chip_whose_reads_pause_merges_only_neighbours() {
+        let wanted = [(0x3fc8_9cb8, 4), (0x3fc8_9cd0, 4), (0x3fc8_a130, 4)];
+        let plan = plan("esp32s3", &wanted, None);
+        assert_eq!(
+            plan.spans,
+            [
+                Span {
+                    address: 0x3fc8_9cb8,
+                    length: 0x1c
+                },
+                Span {
+                    address: 0x3fc8_a130,
+                    length: 4
+                }
+            ]
+        );
+        assert!(chips::reads_pause("esp32s3") && !chips::reads_pause(C6));
     }
 
     #[test]

@@ -106,7 +106,7 @@ crates/espx-core/
     doctor.rs      Check and Status, plus checks() that fills them in
     schema.rs      document(): every wire type as one JSON Schema
     chips.rs       Chip table and lookups (id, name, arch, rust_target, stable, usb_jtag; find by
-                   id, named by name)
+                   id, named by name; reads_pause: a probe read stalls the CPU, the S3)
     boards.rs      board table, pin facts, USB identification, the headers (Header: HeaderPin
                    label and PinRole Gpio, Power, Ground or Other, in physical order)
     deps.rs        Cargo.lock reader for the esp-hal crate family
@@ -462,12 +462,13 @@ crates/espx-desktop/
     monitor.rs     BoardMonitor: one board's monitor without a project (Watching, its Console):
                    a worker thread holds a hub Attachment and follows it, resumes at its last
                    cursor on the same session, send writes a line plus \n through hub.write
-    watcher.rs     Watcher: one board's live reads for the Memory page (Rate Off, 1 Hz or 4 Hz;
+    watcher.rs     Watcher: one board's live reads for the Memory page (Shown: Hidden, Values or
+                   Pins; Rate Off, 1 Hz or 4 Hz;
                    Watching Stopped, Live, Paused by a holder, Failed with its code): the Watch
                    list (a Target, a ValueKind, its Placement, the last bytes, a history ring
                    of HISTORY points, the bytes around it when expanded), the pins and which
                    changed on the last read; replan turns them into one peek::Plan with the
-                   GPIO block, a worker thread reads it through hub.probe at the rate while
+                   GPIO block while the Pins tab shows, a worker thread reads it through hub.probe at the rate while
                    the page shows Variables or Pins, stream::pump delivers each read; a new
                    build waits as pending until the board is flashed (resolve, follow_build)
     replay.rs      Replay: one opened recording in its own unbounded Console (ReplayId,
@@ -1954,8 +1955,10 @@ unused pin does not read as SDIO; UART0 stays, because the ROM uses it.
 The S3's map is transcribed from its PAC (`esp32s3` 0.35.2: a 9-bit
 `OUT_SEL` with 256 meaning the GPIO OUT register, `OEN_SEL` at bit 10, 256
 input signals, `IN_SEL` bits 0 to 5 with SEL at bit 7) and esp-hal's
-metadata (`esp-metadata-generated` 0.4.0) and is not yet checked on
-hardware: the JTAG MT pins, the SPI flash function-0 names and the octal
+metadata (`esp-metadata-generated` 0.4.0), checked by hand on an
+S3-DevKitC-1 (an output on GPIO4 driven and toggling, GPIO0 an input with
+its pull-up, USB D-/D+ on 19 and 20, UART0 on 43 and 44, the flash and PSRAM
+pins, GPIO22 to 25 absent; no fixture yet): the JTAG MT pins, the SPI flash function-0 names and the octal
 clock pins 47 and 48 are left out of its function table for the same reason
 as on the C6, and GPIO26 to 32 are fixed as the PSRAM and flash pins.
 
@@ -1980,7 +1983,13 @@ the exit); a missed deadline kills the process group and is
 stderr line. `readMemory` answers in base64 (`probe::base64`, hand-rolled).
 Attach neither resets nor halts the core ("Core is running"): on the C6 an
 open and first read takes about 0.4 s, and a tick of COUNTER and the 5.5 KB
-GPIO span 0.18 s. The probe is the native USB port, `probe::selector`
+GPIO span 0.18 s, with the CPU running throughout. On the ESP32-S3 (Xtensa)
+every read stalls the CPU instead (`Chip::reads_pause`), measured on an
+S3-DevKitC-1 with a spin counter per 20 ms window in its firmware: about
+2 ms of lost CPU time for a 4-byte read, about 19 ms for 1 KiB of RAM and
+about 71 ms for its two GPIO spans (1.76 KB), so the pins at 4 Hz take about
+28% of the CPU; an open and first read takes about 0.6 s and a tick about
+0.25 s. The firmware keeps running between reads and its timers keep time. The probe is the native USB port, `probe::selector`
 (`303a:1001:<serial>`); a bridge port has none and is `ProbeNotFound`
 before anything runs. probe-rs's failures arrive as the attach response's
 `body.error.variables.response_message`, which `probe::error` reads the same
@@ -2157,7 +2166,9 @@ bytes unsigned, else hex), because the ELF's symbol table has no types; a
 type wider than the bytes read shows them as hex. `peek::plan` turns the
 wanted ranges into the spans one probe tick reads: each widened to whole
 words (at most `MAX_VALUE`, 1 KiB, of one static), merged with the span
-before it when the gap is at most `MERGE_GAP` (1 KiB) and the result stays
+before it when the gap is at most `MERGE_GAP` (1 KiB; `PAUSING_MERGE_GAP`,
+64 bytes, on a chip whose reads pause the CPU, because there each byte read
+costs CPU time and a separate small read is cheaper) and the result stays
 inside one RAM window, then the chip's GPIO spans (5.5 KB on the C6) added
 whole; a range outside RAM and RTC memory, or one that would take the tick
 past `MAX_READ`, is left out (`Plan::placed`), so one bad watch never fails
@@ -2204,11 +2215,14 @@ board's chip is the live board's (a bound project's), else the catalog
 board's, else the page's project's. The watcher reads only while the page
 is shown, its tab is Variables or Pins and the rate is not Off (`Rate`, 1 Hz
 by default), so leaving the page or the tab stops the reads and the hub
-closes the probe session after its idle time; its one worker thread lives
+closes the probe session after its idle time; the GPIO block is in the plan
+only while the Pins tab shows (`Watcher::show` with a `Shown`: Hidden, Values or Pins), so watching a
+static does not read the pins, and the Variables tab with no watches reads
+nothing ("Watch a static below to read it"); its one worker thread lives
 until the watcher drops or a read fails, sleeping while there is nothing to
 read, so two workers never take turns at the gate. Each change of watches,
 rate, tab or chip is a `replan`: one `peek::Plan` of the watches (and the
-bytes around each expanded one, `peek::around`) plus the GPIO block, under a
+bytes around each expanded one, `peek::around`) plus the GPIO block on the Pins tab, under a
 generation number the worker reads with it, so a read for an older plan is
 dropped. Each read updates the watches (the bytes, `changed` against the
 read before, a history ring of 240 points for the sparkline of the last 60
@@ -2251,8 +2265,10 @@ board) with its LED and BOOT pins, else a `PinGrid` of every GPIO (three
 columns while a popover is open beside it, four otherwise); a click on a pin
 opens its `Popover` beside it (the IO_MUX function, pull, drive,
 input enable, the output signal, the inputs routed from it and the raw
-words). On the S3 neither tab has been checked on hardware; whether a probe
-read halts its cores is not measured.
+words). On a chip whose reads pause the CPU (the S3) the status line says
+so ("Each read pauses the ESP32-S3 for a moment, the pins for longer"), as
+does a CLI `--watch` (a `warn` line) and the MCP tools' descriptions; the
+tabs themselves are not yet checked in the app on an S3.
 
 **The desktop app.** It follows Zed's structure for gpui code. State lives
 in a model entity, `store::Store`, which calls the core the way an op does
