@@ -105,7 +105,8 @@ crates/espx-core/
     event.rs       the Event enum every streaming command and the hub emit
     doctor.rs      Check and Status, plus checks() that fills them in
     schema.rs      document(): every wire type as one JSON Schema
-    chips.rs       Chip table and lookups (id, name, arch, rust_target, stable, usb_jtag)
+    chips.rs       Chip table and lookups (id, name, arch, rust_target, stable, usb_jtag; find by
+                   id, named by name)
     boards.rs      board table, pin facts, USB identification, the headers (Header: HeaderPin
                    label and PinRole Gpio, Power, Ground or Other, in physical order)
     deps.rs        Cargo.lock reader for the esp-hal crate family
@@ -2206,7 +2207,8 @@ the app or an agent; any other error is `Watching::Failed`, a banner with
 Try again, and the worker stops rather than starting probe-rs again at 4 Hz.
 A timeout before the first answer is retried once, because probe-rs's very
 first start after it is installed can outlast `OPEN_DEADLINE` while macOS
-checks the new binary. `ProbeMissing` (or doctor's probe-rs row missing) is
+checks the new binary (measured: a fresh copy's `--version` took 1.2 s the
+first time, 0.0 s the next). `ProbeMissing` (or doctor's probe-rs row missing) is
 an empty state with Install probe-rs, and the watcher tries again once the
 toolchain has it.
 

@@ -48,6 +48,10 @@ pub fn find(id: &str) -> Option<&'static Chip> {
     CHIPS.iter().find(|chip| chip.id == id.trim())
 }
 
+pub fn named(name: &str) -> Option<&'static Chip> {
+    CHIPS.iter().find(|chip| chip.name == name.trim())
+}
+
 pub fn riscv() -> Vec<&'static Chip> {
     CHIPS
         .iter()
@@ -91,6 +95,8 @@ mod tests {
     fn lookups_trim_and_reject_unknowns() {
         assert_eq!(find("esp32c6").map(|c| c.name), Some("ESP32-C6"));
         assert_eq!(find(" esp32s3 ").map(|c| c.arch), Some(Arch::Xtensa));
+        assert_eq!(named("ESP32-C6").map(|c| c.id), Some("esp32c6"));
+        assert_eq!(named("esp32c6"), None);
         assert!(find("esp32p4").is_none());
         assert!(find("").is_none());
     }

@@ -87,7 +87,7 @@ impl MemoryView {
             .and_then(|board| {
                 board
                     .chip
-                    .and_then(chips::find)
+                    .and_then(chips::named)
                     .or_else(|| board.catalog().and_then(|known| chips::find(known.chip)))
             })
             .or(project)
