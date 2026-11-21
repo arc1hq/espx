@@ -367,6 +367,7 @@ impl RenderOnce for PinGrid {
                 .id(("pin", index))
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .h(px(34.))
                 .px(Spacing::Medium.px())
                 .gap(Spacing::Small.px())

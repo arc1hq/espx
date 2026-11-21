@@ -2231,8 +2231,9 @@ while not reading or not placed), a sparkline for numeric types, a type
 into a `HexView` of the 64 bytes on each side with the static marked and the
 bytes changed since the last read highlighted. The Pins tab draws the
 catalog board's `PinHeader` (from the USB ids or a bound project's recorded
-board) with its LED and BOOT pins, else a `PinGrid` of every GPIO; a click
-on a pin opens its `Popover` beside it (the IO_MUX function, pull, drive,
+board) with its LED and BOOT pins, else a `PinGrid` of every GPIO (three
+columns while a popover is open beside it, four otherwise); a click on a pin
+opens its `Popover` beside it (the IO_MUX function, pull, drive,
 input enable, the output signal, the inputs routed from it and the raw
 words). On the S3 neither tab has been checked on hardware; whether a probe
 read halts its cores is not measured.

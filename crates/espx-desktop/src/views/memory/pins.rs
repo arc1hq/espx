@@ -187,7 +187,11 @@ impl MemoryView {
                 .on_pin(MemoryView::pick(cx))
         });
         let grid = PinGrid::new("memory-grid")
-            .columns(4)
+            .columns(if popover.is_some() && header.is_none() {
+                3
+            } else {
+                4
+            })
             .pins(pins.iter().map(|pin| {
                 view(
                     format!("GPIO{}", pin.gpio),
