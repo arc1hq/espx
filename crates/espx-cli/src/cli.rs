@@ -223,6 +223,11 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect the firmware's memory: what the release build puts in flash and RAM
+    Memory {
+        #[command(subcommand)]
+        action: MemoryAction,
+    },
     /// Check rustup, cargo, the tools and the Rust targets, offline
     Doctor {
         /// One JSON document on stdout
@@ -381,6 +386,28 @@ pub enum AgentPermission {
     Flash,
     Erase,
     Reset,
+}
+
+#[derive(Subcommand)]
+pub enum MemoryAction {
+    /// Flash and RAM used by the release build, by section, crate and symbol; no board needed
+    Size {
+        /// Project directory
+        #[arg(long, default_value = ".")]
+        dir: String,
+        /// Only this memory region (Flash, RAM, RTC fast, ...)
+        #[arg(long)]
+        region: Option<String>,
+        /// Only symbols from this crate (`Other` for symbols without one)
+        #[arg(long = "crate", value_name = "CRATE")]
+        krate: Option<String>,
+        /// How many crates and symbols to list
+        #[arg(long, value_name = "N", default_value_t = 10)]
+        top: usize,
+        /// One JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

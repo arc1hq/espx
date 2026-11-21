@@ -161,6 +161,11 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::ImageTooLarge => "The firmware is larger than the app partition.",
         ErrorCode::ElfUnreadable => "Could not read the firmware file. Build the project again.",
         ErrorCode::NotBuilt => "The project has not been built yet. Build it first.",
+        ErrorCode::UnknownProjectChip => {
+            "Could not tell which chip the project is for. Check the target in .cargo/config.toml."
+        }
+        ErrorCode::UnknownRegion => "The firmware has no memory region by that name.",
+        ErrorCode::UnknownCrate => "No part of the firmware comes from a crate by that name.",
         ErrorCode::BoardLeased => "The board is in use. Try again once it is done.",
         ErrorCode::BoardGone => {
             "The board did not come back. Press its reset button or plug it in again."

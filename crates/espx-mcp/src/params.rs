@@ -91,6 +91,27 @@ pub struct Dir {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct MemoryMap {
+    #[schemars(description = DIR)]
+    pub dir: Option<String>,
+    #[schemars(
+        description = "Only this memory region, by the name the regions list gives (Flash, RAM, RTC fast, ...). Omit it for every region."
+    )]
+    pub region: Option<String>,
+    #[serde(rename = "crate")]
+    #[schemars(
+        rename = "crate",
+        description = "Only symbols from this crate, for example esp_hal; `Other` is the symbols with no crate path (C, assembler, no_mangle functions such as main)."
+    )]
+    pub krate: Option<String>,
+    #[schemars(
+        description = "How many crates and symbols to return, biggest first (default 20, at most 200)."
+    )]
+    pub top: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Context {
     #[schemars(description = DIR)]
     pub dir: Option<String>,

@@ -3,7 +3,7 @@ mod ops;
 mod output;
 
 use clap::Parser;
-use cli::{AgentAction, BoardsAction, Cli, Command};
+use cli::{AgentAction, BoardsAction, Cli, Command, MemoryAction};
 use espx_core::uninstall;
 use espx_core::watch::Watch;
 use espx_core::Error;
@@ -142,6 +142,27 @@ fn script(
     Watch::script(&expect, reject, timeout)
 }
 
+fn memory(action: MemoryAction) -> Result<(), Error> {
+    match action {
+        MemoryAction::Size {
+            dir,
+            region,
+            krate,
+            top,
+            json,
+        } => ops::memory::size(
+            &dir,
+            &espx_core::footprint::Query {
+                region,
+                section: None,
+                krate,
+                top: Some(top),
+            },
+            json,
+        ),
+    }
+}
+
 fn run_tooling(command: Command) -> Result<(), Error> {
     match command {
         Command::Devices {
@@ -201,6 +222,7 @@ fn run_tooling(command: Command) -> Result<(), Error> {
         } => ops::agent::allow(&dir, json, action, board.as_deref()),
         Command::Board { id, json } => ops::grounding::board(&id, json),
         Command::Deps { dir, json } => ops::grounding::deps(&dir, json),
+        Command::Memory { action } => memory(action),
         Command::Doctor { json } => {
             ops::doctor::run(json);
             Ok(())

@@ -15,6 +15,7 @@ use espx_core::hub::{
     self, Backend, BoardState, Cursor, Filter, FlashOptions, Handle, Hub, MonitorOptions,
     Sequenced, Server, SessionId,
 };
+use espx_core::memory::RegionKind;
 use espx_core::paths::{self, resolve_dir};
 use espx_core::plot::{Plot, Summary};
 use espx_core::recover::{self, Flashed};
@@ -23,7 +24,7 @@ use espx_core::setup::{self, Progress};
 use espx_core::size::Size;
 use espx_core::tools::{self as toolset, Tool};
 use espx_core::watch::Watch as Script;
-use espx_core::{boards, chips, context, deps, doctor, espflash};
+use espx_core::{boards, chips, context, deps, doctor, espflash, footprint};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -523,6 +524,95 @@ pub fn deps(call: &Call, args: &params::Dir) -> Result<Reply, Error> {
         format!("Cargo.lock resolves {}.", listed.join(", ")),
         json!({ "crates": crates }),
     ))
+}
+
+const MEMORY_TOP: usize = 20;
+const MEMORY_TOP_LIMIT: usize = 200;
+const MEMORY_SUMMARY: usize = 5;
+
+fn bytes_text(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else {
+        kib(bytes)
+    }
+}
+
+fn region_text(region: &footprint::RegionUse) -> String {
+    let mut text = format!("{} {}", region.name, bytes_text(region.used));
+    if let Some(capacity) = region.capacity.filter(|capacity| *capacity > 0) {
+        let whole = match region.kind {
+            RegionKind::Flash => "app partition",
+            RegionKind::Ram | RegionKind::Rtc => "usable",
+        };
+        let _ = write!(
+            text,
+            " of {} {whole} ({:.0}%)",
+            kib(capacity),
+            region.used as f64 * 100.0 / capacity as f64
+        );
+    }
+    if let Some(stack) = region.stack {
+        let _ = write!(text, ", the rest ({}) is the stack", kib(stack));
+    }
+    text
+}
+
+pub fn memory_map(call: &Call, args: &params::MemoryMap) -> Result<Reply, Error> {
+    let project = call.project(args.dir.as_deref())?;
+    let query = footprint::Query {
+        region: args.region.clone(),
+        section: None,
+        krate: args.krate.clone(),
+        top: Some(args.top.unwrap_or(MEMORY_TOP).clamp(1, MEMORY_TOP_LIMIT)),
+    };
+    let map = footprint::of_project(&project)?.narrow(&query)?;
+    let regions: Vec<String> = map
+        .regions
+        .iter()
+        .filter(|region| region.used > 0)
+        .map(region_text)
+        .collect();
+    let mut summary = format!("{}: {}.", project.describe(), regions.join("; "));
+    let within = match &args.region {
+        Some(name) => map.region_named(name)?.name.clone(),
+        None => map
+            .region(RegionKind::Flash)
+            .next()
+            .map_or_else(String::new, |flash| flash.name.clone()),
+    };
+    let crates: Vec<String> = map
+        .crates
+        .iter()
+        .filter(|crate_use| crate_use.region == within)
+        .take(MEMORY_SUMMARY)
+        .map(|crate_use| {
+            format!(
+                "{} {}",
+                footprint::crate_label(crate_use.name.as_deref()),
+                bytes_text(crate_use.bytes)
+            )
+        })
+        .collect();
+    if !crates.is_empty() {
+        let _ = write!(
+            summary,
+            " Biggest crates in {within}: {}.",
+            crates.join(", ")
+        );
+    }
+    let symbols: Vec<String> = map
+        .symbols
+        .iter()
+        .take(MEMORY_SUMMARY)
+        .map(|symbol| format!("{} {}", symbol.name, bytes_text(symbol.size)))
+        .collect();
+    if symbols.is_empty() {
+        summary.push_str(" No symbols match.");
+    } else {
+        let _ = write!(summary, " Biggest symbols: {}.", symbols.join(", "));
+    }
+    Ok(Reply::ok(summary, json!({ "footprint": map })))
 }
 
 pub fn context(call: &Call, args: &params::Context) -> Result<Reply, Error> {

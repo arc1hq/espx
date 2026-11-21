@@ -3,6 +3,7 @@
 use colored::Colorize;
 use espx_core::audit::{self, Outcome};
 use espx_core::boot::BootReason;
+use espx_core::cargo::Project;
 use espx_core::chips::Chip;
 use espx_core::clients::{self, Change};
 use espx_core::config::{self, AgentPolicy, Named, Names};
@@ -10,10 +11,13 @@ use espx_core::doctor::{Check, Status};
 use espx_core::error::Error;
 use espx_core::espflash::{BoardInfo, Device, FlashOutput, Port, Usb, Written};
 use espx_core::event::{Event, Frame, Level};
+use espx_core::footprint::{self, Footprint, Query, RegionUse};
+use espx_core::memory::RegionKind;
 use espx_core::recover::NeedsHuman;
 use espx_core::size::Size;
 use espx_core::update::UpdateCheck;
 use serde::Serialize;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -599,6 +603,97 @@ pub fn print_board(board: &espx_core::boards::Board) {
     }
     println!("{}", board.link);
 }
+fn bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    let kib = bytes as f64 / KIB;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if kib < 10.0 {
+        format!("{kib:.1} KB")
+    } else if kib < KIB {
+        format!("{kib:.0} KB")
+    } else {
+        format!("{:.1} MB", kib / KIB)
+    }
+}
+
+fn region_line(region: &RegionUse) -> String {
+    if region.used == 0 {
+        return "nothing".to_string();
+    }
+    let whole = match region.kind {
+        RegionKind::Flash => "app partition",
+        RegionKind::Ram | RegionKind::Rtc => "usable",
+    };
+    let mut text = bytes(region.used);
+    if let Some(capacity) = region.capacity.filter(|capacity| *capacity > 0) {
+        let _ = write!(
+            text,
+            " of {} {whole} ({}%)",
+            bytes(capacity),
+            region.used * 100 / capacity
+        );
+    }
+    if let Some(stack) = region.stack {
+        let _ = write!(text, ", the rest ({}) goes to the stack", bytes(stack));
+    }
+    text
+}
+
+pub fn print_footprint(project: &Project, footprint: &Footprint, query: &Query) {
+    println!("{}", project.describe().bold());
+    println!("{}", footprint.elf.dimmed());
+    let width = footprint
+        .regions
+        .iter()
+        .map(|region| region.name.len())
+        .max()
+        .unwrap_or(0);
+    println!();
+    for region in &footprint.regions {
+        println!("{:<width$}  {}", region.name, region_line(region));
+    }
+    let within = query
+        .region
+        .as_deref()
+        .and_then(|name| footprint.region_named(name).ok())
+        .map(|region| format!(" in {}", region.name))
+        .unwrap_or_default();
+    if !footprint.crates.is_empty() {
+        println!("\n{}", format!("Crates{within}").bold());
+        let width = footprint
+            .crates
+            .iter()
+            .map(|crate_use| footprint::crate_label(crate_use.name.as_deref()).len())
+            .max()
+            .unwrap_or(0);
+        for crate_use in &footprint.crates {
+            println!(
+                "  {:<width$}  {:>8}  {:<8}  {} symbol{}",
+                footprint::crate_label(crate_use.name.as_deref()),
+                bytes(crate_use.bytes),
+                crate_use.region,
+                crate_use.symbols,
+                if crate_use.symbols == 1 { "" } else { "s" }
+            );
+        }
+    }
+    if footprint.symbols.is_empty() {
+        println!("\nNo symbols match.");
+        return;
+    }
+    println!("\n{}", format!("Symbols{within}").bold());
+    for symbol in &footprint.symbols {
+        println!(
+            "  {:>8}  {:#010x}  {:<14}  {}",
+            bytes(symbol.size),
+            symbol.address,
+            symbol.section,
+            symbol.name
+        );
+    }
+}
+
 pub fn print_deps(deps: &[espx_core::deps::Dependency]) {
     for dep in deps {
         println!("{} {}", dep.name, dep.version);

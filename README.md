@@ -65,6 +65,7 @@ picks another chip.
 | `espx board <id>` | one catalog board's LED, BOOT button and UART pins |
 | `espx chips` | the supported chips and their Rust targets |
 | `espx deps` | the esp-hal crate versions in `Cargo.lock` |
+| `espx memory size` | what the firmware puts in flash and RAM, by section, crate and symbol |
 | `espx context` | what an agent needs to write firmware for this project |
 | `espx mcp` | the MCP server, and `mcp install --client <name>` to add it to a client |
 | `espx agent` | what agents may do to this project's boards, changed with `agent set` and `agent allow` |

@@ -11,6 +11,7 @@ pub mod grounding;
 pub mod info;
 pub mod log;
 pub mod mcp;
+pub mod memory;
 pub mod monitor;
 pub mod new;
 pub mod replay;

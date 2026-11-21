@@ -154,6 +154,19 @@ pub enum Error {
     #[error("{0} has no release build yet. Run `espx build` first.")]
     NotBuilt(String),
 
+    #[error("could not tell which chip {0} is for: the target in its .cargo/config.toml and the esp-hal feature in its Cargo.toml decide it. Check both, or create the project with `espx new`.")]
+    UnknownProjectChip(String),
+
+    #[error("the {chip} has no memory region named '{region}'. Pick one of: {known}.")]
+    UnknownRegion {
+        chip: String,
+        region: String,
+        known: String,
+    },
+
+    #[error("no symbol of the firmware comes from a crate named '{name}'. Pick one of: {known}.")]
+    UnknownCrate { name: String, known: String },
+
     #[error("{board} is leased by {holder}. Wait for it to be released, or pick another board from `espx devices`.")]
     BoardLeased { board: String, holder: String },
 
@@ -269,6 +282,9 @@ pub enum ErrorCode {
     ImageTooLarge,
     ElfUnreadable,
     NotBuilt,
+    UnknownProjectChip,
+    UnknownRegion,
+    UnknownCrate,
     BoardLeased,
     BoardGone,
     NotAttached,
@@ -345,6 +361,9 @@ impl Error {
             Error::ImageTooLarge { .. } => ErrorCode::ImageTooLarge,
             Error::ElfUnreadable { .. } => ErrorCode::ElfUnreadable,
             Error::NotBuilt(..) => ErrorCode::NotBuilt,
+            Error::UnknownProjectChip(..) => ErrorCode::UnknownProjectChip,
+            Error::UnknownRegion { .. } => ErrorCode::UnknownRegion,
+            Error::UnknownCrate { .. } => ErrorCode::UnknownCrate,
             Error::BoardLeased { .. } => ErrorCode::BoardLeased,
             Error::BoardGone { .. } => ErrorCode::BoardGone,
             Error::NotAttached(..) => ErrorCode::NotAttached,

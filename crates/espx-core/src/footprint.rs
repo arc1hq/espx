@@ -1,3 +1,4 @@
+use crate::cargo::Project;
 use crate::chips::Chip;
 use crate::error::Error;
 use crate::memory::{self, Region, RegionKind};
@@ -11,6 +12,19 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const STACK: &str = ".stack";
+pub const OTHER: &str = "Other";
+
+pub fn crate_label(krate: Option<&str>) -> &str {
+    krate.unwrap_or(OTHER)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Query {
+    pub region: Option<String>,
+    pub section: Option<String>,
+    pub krate: Option<String>,
+    pub top: Option<usize>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -355,7 +369,152 @@ pub fn read(elf: &Path, chip: &Chip, project_dir: &Path) -> Result<Footprint, Er
     Ok(footprint)
 }
 
+pub fn of_project(project: &Project) -> Result<Footprint, Error> {
+    let chip = project
+        .chip
+        .ok_or_else(|| Error::UnknownProjectChip(project.dir.display().to_string()))?;
+    let elf = project
+        .release_binary()
+        .ok_or_else(|| Error::NotBuilt(project.name.clone()))?;
+    read(&elf, chip, &project.dir)
+}
+
+fn tally<'a>(symbols: impl Iterator<Item = &'a SymbolUse>, region: Option<&str>) -> Vec<CrateUse> {
+    let mut totals: HashMap<(Option<String>, String), (u64, usize)> = HashMap::new();
+    for symbol in symbols {
+        let entry = totals
+            .entry((
+                symbol.krate.clone(),
+                region.unwrap_or(&symbol.region).to_string(),
+            ))
+            .or_default();
+        entry.0 += symbol.size;
+        entry.1 += 1;
+    }
+    let mut crates: Vec<CrateUse> = totals
+        .into_iter()
+        .map(|((name, region), (bytes, symbols))| CrateUse {
+            name,
+            region,
+            bytes,
+            symbols,
+        })
+        .collect();
+    crates.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.region.cmp(&right.region))
+    });
+    crates
+}
+
 impl Footprint {
+    pub fn region_named(&self, name: &str) -> Result<&RegionUse, Error> {
+        let name = name.trim();
+        self.regions
+            .iter()
+            .find(|region| region.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| Error::UnknownRegion {
+                chip: self.chip.clone(),
+                region: name.to_string(),
+                known: self
+                    .regions
+                    .iter()
+                    .map(|region| region.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            })
+    }
+
+    fn crate_named(&self, name: &str) -> Result<Option<String>, Error> {
+        let name = name.trim();
+        if name.eq_ignore_ascii_case(OTHER) {
+            return Ok(None);
+        }
+        if let Some(found) = self
+            .crates
+            .iter()
+            .filter_map(|crate_use| crate_use.name.as_ref())
+            .find(|known| known.eq_ignore_ascii_case(name))
+        {
+            return Ok(Some(found.clone()));
+        }
+        let mut known: Vec<&str> = self
+            .crates
+            .iter()
+            .filter_map(|crate_use| crate_use.name.as_deref())
+            .collect();
+        known.sort_unstable();
+        known.dedup();
+        known.push(OTHER);
+        Err(Error::UnknownCrate {
+            name: name.to_string(),
+            known: known.join(", "),
+        })
+    }
+
+    pub fn sections_in<'a>(&'a self, region: &'a str) -> impl Iterator<Item = &'a SectionUse> {
+        let flash = self
+            .region(RegionKind::Flash)
+            .any(|flash| flash.name == region);
+        self.sections.iter().filter(move |section| {
+            if flash {
+                section.loaded
+            } else {
+                section.region == region && section.name != STACK
+            }
+        })
+    }
+
+    pub fn narrow(&self, query: &Query) -> Result<Footprint, Error> {
+        let region = query
+            .region
+            .as_deref()
+            .map(|name| self.region_named(name).map(|region| region.name.clone()))
+            .transpose()?;
+        let krate = query
+            .krate
+            .as_deref()
+            .map(|name| self.crate_named(name))
+            .transpose()?;
+        let in_query = |symbol: &&SymbolUse| {
+            query
+                .section
+                .as_deref()
+                .is_none_or(|section| symbol.section == section)
+                && krate.as_ref().is_none_or(|krate| &symbol.krate == krate)
+        };
+        let symbols: Vec<&SymbolUse> = match region.as_deref() {
+            Some(region) => self.symbols_in(region).filter(in_query).collect(),
+            None => self.symbols.iter().filter(in_query).collect(),
+        };
+        let mut crates = if region.is_none() && query.section.is_none() {
+            self.crates
+                .iter()
+                .filter(|crate_use| krate.as_ref().is_none_or(|krate| &crate_use.name == krate))
+                .cloned()
+                .collect()
+        } else {
+            tally(symbols.iter().copied(), region.as_deref())
+        };
+        let mut symbols: Vec<SymbolUse> = symbols.into_iter().cloned().collect();
+        if let Some(top) = query.top {
+            crates.truncate(top);
+            symbols.truncate(top);
+        }
+        Ok(Footprint {
+            chip: self.chip.clone(),
+            elf: self.elf.clone(),
+            sha256: self.sha256.clone(),
+            regions: self.regions.clone(),
+            sections: self.sections.clone(),
+            crates,
+            symbols,
+        })
+    }
+
     pub fn region(&self, kind: RegionKind) -> impl Iterator<Item = &RegionUse> {
         self.regions
             .iter()
@@ -570,6 +729,109 @@ mod tests {
         );
         assert_eq!(crate_of("main"), None);
         assert_eq!(crate_of("1x::y"), None);
+    }
+
+    #[test]
+    fn a_query_narrows_to_a_region_a_crate_and_the_top() {
+        let footprint = footprint("memtest-c6.elf", "esp32c6");
+        let ram = footprint
+            .narrow(&Query {
+                region: Some("ram".to_string()),
+                ..Query::default()
+            })
+            .unwrap();
+        assert!(ram.symbols.iter().all(|symbol| symbol.region == "RAM"));
+        assert!(ram.crates.iter().all(|crate_use| crate_use.region == "RAM"));
+        assert_eq!(ram.regions, footprint.regions);
+        let in_ram: Vec<_> = footprint.crates_in("RAM").cloned().collect();
+        assert_eq!(ram.crates, in_ram);
+        let flash = footprint
+            .narrow(&Query {
+                region: Some("Flash".to_string()),
+                ..Query::default()
+            })
+            .unwrap();
+        let in_flash: Vec<_> = footprint.crates_in("Flash").cloned().collect();
+        assert_eq!(flash.crates, in_flash);
+        let hal = footprint
+            .narrow(&Query {
+                region: Some("Flash".to_string()),
+                krate: Some("ESP_HAL".to_string()),
+                top: Some(3),
+                ..Query::default()
+            })
+            .unwrap();
+        assert_eq!(hal.symbols.len(), 3);
+        assert!(hal
+            .symbols
+            .iter()
+            .all(|symbol| symbol.krate.as_deref() == Some("esp_hal")));
+        assert!(hal.symbols[0].size >= hal.symbols[2].size);
+        assert_eq!(hal.crates.len(), 1);
+        let other = footprint
+            .narrow(&Query {
+                krate: Some("other".to_string()),
+                ..Query::default()
+            })
+            .unwrap();
+        assert!(other
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "esp_app_desc"));
+        assert!(other.symbols.iter().all(|symbol| symbol.krate.is_none()));
+        let bss = footprint
+            .narrow(&Query {
+                region: Some("RAM".to_string()),
+                section: Some(".bss".to_string()),
+                ..Query::default()
+            })
+            .unwrap();
+        assert!(bss
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "memtest::COUNTER"));
+        assert!(bss.symbols.iter().all(|symbol| symbol.section == ".bss"));
+    }
+
+    #[test]
+    fn a_query_names_what_it_could_have_been() {
+        let footprint = footprint("memtest-c6.elf", "esp32c6");
+        let region = footprint
+            .narrow(&Query {
+                region: Some("psram".to_string()),
+                ..Query::default()
+            })
+            .unwrap_err();
+        assert!(
+            matches!(&region, Error::UnknownRegion { known, .. } if known == "Flash, RAM, RTC fast")
+        );
+        let krate = footprint
+            .narrow(&Query {
+                krate: Some("tokio".to_string()),
+                ..Query::default()
+            })
+            .unwrap_err();
+        assert!(
+            matches!(&krate, Error::UnknownCrate { known, .. } if known.contains("esp_hal") && known.ends_with("Other"))
+        );
+    }
+
+    #[test]
+    fn a_region_bar_holds_what_the_region_holds() {
+        let footprint = footprint("memtest-c6.elf", "esp32c6");
+        let flash: u64 = footprint
+            .sections_in("Flash")
+            .map(|section| section.size)
+            .sum();
+        assert_eq!(flash, footprint.flash());
+        let ram: u64 = footprint
+            .sections_in("RAM")
+            .map(|section| section.size)
+            .sum();
+        assert_eq!(ram, footprint.regions[1].used);
+        assert!(footprint
+            .sections_in("RAM")
+            .all(|section| section.name != STACK));
     }
 
     #[test]

@@ -269,6 +269,7 @@ fn run_direct(
         "project_new" => with!(params::New, |a| tools::project_new(call, &a)),
         "project_info" => with!(params::Dir, |a| tools::project_info(call, &a)),
         "deps" => with!(params::Dir, |a| tools::deps(call, &a)),
+        "memory_map" => with!(params::MemoryMap, |a| tools::memory_map(call, &a)),
         "context" => with!(params::Context, |a| tools::context(call, &a)),
         "reset" => with!(params::Board, |a| tools::reset(call, &a)),
         "monitor_start" => with!(params::MonitorStart, |a| tools::monitor_start(call, &a)),

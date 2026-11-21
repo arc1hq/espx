@@ -244,10 +244,10 @@ fn text(result: &Value) -> String {
 
 #[test]
 fn tools_list_and_data_tools() {
-    let (mut server, _) = Server::start("list");
+    let (mut server, project) = Server::start("list");
     let tools = server.request("tools/list", json!({})).result["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 22);
+    assert_eq!(tools.len(), 23);
     let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
     assert_eq!(find("flash")["annotations"]["destructiveHint"], true);
     assert_eq!(find("erase")["annotations"]["destructiveHint"], true);
@@ -275,6 +275,44 @@ fn tools_list_and_data_tools() {
     assert_eq!(
         bad["structuredContent"]["error"]["code"],
         "invalid_arguments"
+    );
+
+    let unbuilt = server.call("memory_map", json!({}));
+    assert_eq!(unbuilt["isError"], true);
+    assert_eq!(unbuilt["structuredContent"]["error"]["code"], "not_built");
+    let release = project.join("target/riscv32imac-unknown-none-elf/release");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::copy(
+        Path::new(FIXTURES).join("memtest-c6.elf"),
+        release.join("c6demo"),
+    )
+    .unwrap();
+    let map = server.call("memory_map", json!({"top": 3}));
+    assert_eq!(map["isError"], false, "{}", text(&map));
+    assert!(
+        text(&map).starts_with("c6demo for the ESP32-C6: Flash "),
+        "{}",
+        text(&map)
+    );
+    assert!(text(&map).contains("the rest"), "{}", text(&map));
+    assert!(
+        text(&map).contains("Biggest crates in Flash: "),
+        "{}",
+        text(&map)
+    );
+    let footprint = &map["structuredContent"]["footprint"];
+    assert_eq!(footprint["symbols"].as_array().unwrap().len(), 3);
+    assert_eq!(footprint["regions"][1]["name"], "RAM");
+    let statics = server.call("memory_map", json!({"region": "RAM", "crate": "memtest"}));
+    assert!(
+        text(&statics).contains("memtest::BUFFER 64 B"),
+        "{}",
+        text(&statics)
+    );
+    let wrong = server.call("memory_map", json!({"region": "psram"}));
+    assert_eq!(
+        wrong["structuredContent"]["error"]["code"],
+        "unknown_region"
     );
 
     let catalog = server.call("board_catalog", json!({"board": "xiao-esp32c6"}));

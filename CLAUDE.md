@@ -146,7 +146,10 @@ crates/espx-core/
                    its sections (SectionUse, the bytes no symbol covers), its symbols (SymbolUse:
                    demangled name, mangled, address, size, section, region, crate, Kind code or
                    data) and crates (CrateUse per region); parse, read (with the ELF's sha256),
-                   crate_of, symbols_in, crates_in, data_symbols, find (a static by name)
+                   of_project (a project's release build), crate_of, crate_label (Other),
+                   region_named, sections_in (a region's bar), symbols_in, crates_in,
+                   data_symbols, find (a static by name), Query and narrow (region, section,
+                   crate, top)
     image.rs       the app image on flash: AppImage (header: chip, segments, entry, flash size,
                    hash_appended) and AppDescriptor (project, version, time, date, idf_version,
                    elf_sha256), parse_app, parse_descriptor, app_partition, Identity
@@ -563,6 +566,7 @@ crates/espx-cli/
       setup.rs new.rs build.rs flash.rs run.rs monitor.rs replay.rs erase.rs clean.rs
       devices.rs info.rs doctor.rs update.rs env.rs uninstall.rs grounding.rs
       boards.rs (`boards name`) log.rs mcp.rs (`mcp install`, `context`)
+      memory.rs (`memory size`: the release build's footprint, narrowed)
       agent.rs (`agent`, `agent set`, `agent allow`: the `[agent]` policy)
   tests/
     e2e.rs         ignored-by-default hardware suite
@@ -1758,6 +1762,24 @@ demangled name, after `<`, `&`, `mut `, `dyn ` and the like; a name without a
 path (`main`, `esp_app_desc`, C and assembler symbols) has none and shows as
 Other. A section's `unattributed` bytes are what no symbol covers (padding,
 literals).
+
+`footprint::of_project` is the one flow every interface uses: the project's
+chip (`UnknownProjectChip` when its target and Cargo.toml name none), its
+release binary (`NotBuilt`), then `read`. `Footprint::narrow(&Query)` keeps
+the regions and sections whole and narrows the crates and symbols: to a
+region by name, case-insensitively (`UnknownRegion` lists the chip's), to a
+section, to a crate (`Other` is the symbols without one; `UnknownCrate`
+lists the firmware's), then to the `top` biggest of each. A region's crates
+are tallied from its symbols, so flash counts the RAM symbols whose initial
+values it holds, exactly as `crates` does. `sections_in(region)` is what a
+region's bar is split into: every loaded section for flash, the region's own
+sections but the stack otherwise. `espx memory size [--region] [--crate]
+[--top N] [--json]` prints that narrowed footprint (`--json`: the
+`Footprint` document, every region and section, `top` crates and symbols);
+the MCP `memory_map` tool returns it under `footprint`, `top` 20 by default
+and at most 200 so a reply never carries thousands of mangled names, with a
+summary of each region's use, the five biggest crates in the region asked
+for (flash by default) and the five biggest symbols. Neither needs a board.
 
 The firmware on a board is named by its app descriptor. esp-hal's
 `esp_app_desc!()` leaves `app_elf_sha256` zero in the ELF, but espflash
