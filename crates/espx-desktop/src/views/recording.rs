@@ -354,7 +354,7 @@ impl RecordingView {
             line.push(facts(summary));
         }
         if let Some(file) = saved {
-            line.push(crate::console::kilobytes(file.bytes));
+            line.push(espx_desktop::ui::bytes_text(file.bytes));
         }
         let reveal = replay.path.clone();
         v_flex()

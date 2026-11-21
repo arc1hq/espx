@@ -286,8 +286,8 @@ static ESP32C6: GpioMap = GpioMap {
         enable_from_register: 1 << 9,
     },
     in_bits: InSel {
-        pin_bits: 0x1f,
-        routed: 1 << 6,
+        pin_bits: 0x3f,
+        routed: 1 << 7,
     },
     functions: C6_FUNCTIONS,
     fixed: C6_FIXED,
@@ -399,6 +399,23 @@ mod tests {
         assert_eq!(pins[4].label, None);
         assert_eq!(pins[20].label, None);
         assert!(map.pins(&BTreeMap::new()).iter().all(|pin| !pin.level));
+    }
+
+    #[test]
+    fn a_matrix_input_is_read_from_its_routed_bit() {
+        let map = map("esp32c6").unwrap();
+        let mut words = words();
+        let in_sel = |signal: u64| map.gpio + map.in_sel + 4 * signal;
+        words.insert(in_sel(9), 0x85);
+        words.insert(in_sel(10), 0x44);
+        let pins = map.pins(&words);
+        assert_eq!(pins[5].inputs, vec!["U1RXD".to_string()]);
+        assert_eq!(pins[5].label.as_deref(), Some("UART1 RX"));
+        assert!(pins[4].inputs.is_empty());
+        assert!(map
+            .pins(&self::words())
+            .iter()
+            .all(|pin| pin.gpio == 17 || pin.inputs.is_empty()));
     }
 
     #[test]

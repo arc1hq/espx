@@ -1,4 +1,5 @@
 use crate::cargo::toml_string;
+use crate::memory;
 use object::elf::SHF_ALLOC;
 use object::{Object, ObjectSection, SectionFlags};
 use schemars::JsonSchema;
@@ -8,8 +9,6 @@ use std::path::Path;
 const APP_OFFSET: u64 = 0x1_0000;
 const DEFAULT_FLASH: u64 = 4 * 1024 * 1024;
 const LARGEST_PARTITION: u64 = 16 * 1000 * 1024;
-const STACK: &str = ".stack";
-const RESERVED: &str = "_dummy";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -26,24 +25,11 @@ impl Size {
     }
 }
 
-fn mapped(target: &str) -> Option<&'static [(u64, u64)]> {
-    const ESP32: &[(u64, u64)] = &[(0x3F40_0000, 0x3F80_0000), (0x400C_2000, 0x40C0_0000)];
-    const ESP32S2: &[(u64, u64)] = &[(0x3F00_0000, 0x3FF8_0000), (0x4008_0000, 0x4080_0000)];
-    const ESP32S3: &[(u64, u64)] = &[(0x3C00_0000, 0x3E00_0000), (0x4200_0000, 0x4400_0000)];
-    const RISCV_IMC: &[(u64, u64)] = &[(0x3C00_0000, 0x3C80_0000), (0x4200_0000, 0x4280_0000)];
-    const RISCV_IMAC: &[(u64, u64)] = &[(0x4200_0000, 0x4400_0000)];
-    match target {
-        "xtensa-esp32-none-elf" => Some(ESP32),
-        "xtensa-esp32s2-none-elf" => Some(ESP32S2),
-        "xtensa-esp32s3-none-elf" => Some(ESP32S3),
-        "riscv32imc-unknown-none-elf" => Some(RISCV_IMC),
-        "riscv32imac-unknown-none-elf" => Some(RISCV_IMAC),
-        _ => None,
-    }
-}
-
 pub fn measure(elf: &[u8], target: &str) -> Result<(u64, u64), String> {
-    let mapped = mapped(target).ok_or_else(|| format!("no memory map for {target}"))?;
+    let mapped = memory::flash_windows(target);
+    if mapped.is_empty() {
+        return Err(format!("no memory map for {target}"));
+    }
     let file = object::File::parse(elf).map_err(|e| e.to_string())?;
     let (mut flash, mut ram) = (0, 0);
     for section in file.sections() {
@@ -52,7 +38,7 @@ pub fn measure(elf: &[u8], target: &str) -> Result<(u64, u64), String> {
         };
         if sh_flags.0 & SHF_ALLOC.0 == 0
             || section.size() == 0
-            || section.name().is_ok_and(|name| name.ends_with(RESERVED))
+            || section.name().is_ok_and(memory::reserved)
         {
             continue;
         }
@@ -62,7 +48,7 @@ pub fn measure(elf: &[u8], target: &str) -> Result<(u64, u64), String> {
         let in_flash = mapped
             .iter()
             .any(|&(start, end)| (start..end).contains(&section.address()));
-        if !in_flash && section.name() != Ok(STACK) {
+        if !in_flash && section.name() != Ok(memory::STACK) {
             ram += section.size();
         }
     }

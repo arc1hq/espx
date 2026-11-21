@@ -272,7 +272,7 @@ impl MemoryView {
         let bar = UsageBar::new(("memory-region", index), region.name.clone())
             .segments(segments)
             .capacity(region.capacity)
-            .capacity_label(if flash { "app partition" } else { "usable" })
+            .capacity_label(region.kind.capacity())
             .selected(selected)
             .on_segment(move |position, _, cx| {
                 let Some(section) = sections.get(position).cloned() else {

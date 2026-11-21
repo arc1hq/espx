@@ -268,7 +268,7 @@ pub fn recordings(store: &Store, handle: &Entity<Store>) -> Popover {
                             )
                             .child(value(format!(
                                 "{elapsed} · {}",
-                                crate::console::kilobytes(recording.bytes)
+                                espx_desktop::ui::bytes_text(recording.bytes)
                             ))),
                     )
                     .child(

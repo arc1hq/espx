@@ -397,7 +397,7 @@ fn recording(store: &Store, parts: Parts) -> Option<Vec<AnyElement>> {
             ))
             .detail(format!(
                 "{elapsed} · {}",
-                crate::console::kilobytes(first.bytes)
+                espx_desktop::ui::bytes_text(first.bytes)
             )),
         count => parts
             .alert(format!("Recording {count} boards"))

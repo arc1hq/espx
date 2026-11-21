@@ -638,6 +638,14 @@ impl Opened {
         self.config.as_ref().ok().and_then(ProjectConfig::board_id)
     }
 
+    pub fn binds(&self, board: &Board) -> bool {
+        self.bound().is_some_and(|bound| {
+            bound.eq_ignore_ascii_case(&board.id)
+                || board.name.as_deref() == Some(bound)
+                || bound == board.port.path
+        })
+    }
+
     pub fn chip(&self) -> String {
         self.project
             .chip

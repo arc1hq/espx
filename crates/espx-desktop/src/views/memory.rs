@@ -1,7 +1,7 @@
 mod firmware;
 
 use super::{dispatch, navigate, OpenFolder, Page};
-use crate::live::{Opened, ProjectId};
+use crate::live::ProjectId;
 use crate::session::{Mode, Phase};
 use crate::store::{Firmware, Store};
 use espx_desktop::ui::prelude::*;
@@ -20,12 +20,6 @@ pub struct MemoryView {
     _store_changes: Subscription,
 }
 
-fn binds(opened: &Opened, board: &str) -> bool {
-    opened
-        .bound()
-        .is_some_and(|bound| bound.eq_ignore_ascii_case(board))
-}
-
 impl MemoryView {
     pub fn new(store: Entity<Store>, cx: &mut Context<MemoryView>) -> MemoryView {
         let changes = cx.observe(&store, |_, _, cx| cx.notify());
@@ -39,22 +33,32 @@ impl MemoryView {
     }
 
     fn board_for(store: &Store, project: ProjectId) -> Option<String> {
-        let bound = store.project(project).and_then(Opened::bound);
-        match bound.and_then(|bound| store.live.board(bound)) {
+        let opened = store.project(project)?;
+        let boards = &store.live.boards;
+        match boards.iter().find(|board| opened.binds(board)) {
             Some(board) => Some(board.id.clone()),
-            None if bound.is_none() && store.live.boards.len() == 1 => {
-                store.live.boards.first().map(|board| board.id.clone())
+            None if opened.bound().is_none() && boards.len() == 1 => {
+                boards.first().map(|board| board.id.clone())
             }
             None => None,
         }
     }
 
     fn project_for(store: &Store, board: &str) -> Option<ProjectId> {
+        let board = store.live.board(board)?;
         store
             .projects
             .iter()
-            .find(|opened| binds(opened, board))
+            .find(|opened| opened.binds(board))
             .map(|opened| opened.id)
+    }
+
+    pub fn forget(&mut self, project: ProjectId, cx: &mut Context<MemoryView>) {
+        if self.project == Some(project) {
+            self.project = None;
+            self.board = None;
+            self.aim(None, None, cx);
+        }
     }
 
     pub fn aim(
@@ -185,31 +189,31 @@ impl MemoryView {
                     .on_click(dispatch(OpenFolder)),
             );
         };
-        let building = store.session(project).is_some_and(|session| {
-            let session = session.read(cx);
-            session.mode == Mode::Build && session.phase.busy()
-        });
+        let session = store.session(project).map(|session| session.read(cx));
+        let busy = session.is_some_and(|session| session.phase.busy());
+        let building = busy && session.is_some_and(|session| session.mode == Mode::Build);
         let rebuild = Button::new("memory-build", "Build")
             .icon(IconName::Wrench)
             .busy(building)
+            .disabled(busy && !building)
             .on_click(super::on_store(&self.store, move |store, cx| {
                 store.start(project, Mode::Build, cx);
             }));
-        let failed = store.session(project).and_then(|session| {
-            let session = session.read(cx);
-            match (&session.mode, &session.phase) {
-                (Mode::Build, Phase::Failed { message, .. }) => Some(
-                    Banner::new(Severity::Error, message.clone())
-                        .title("The last build failed")
-                        .end_slot(
-                            Button::new("memory-problems", "Show problems")
-                                .size(ButtonSize::Compact)
-                                .on_click(navigate(Page::Project(project))),
-                        )
-                        .into_any_element(),
-                ),
-                _ => None,
-            }
+        let failed = session.and_then(|session| {
+            let Phase::Failed { message, .. } = &session.phase else {
+                return None;
+            };
+            let compiled = session.mode == Mode::Build || session.errors() > 0;
+            compiled.then(|| {
+                Banner::new(Severity::Error, message.clone())
+                    .title("The last build failed")
+                    .end_slot(
+                        Button::new("memory-problems", "Show problems")
+                            .size(ButtonSize::Compact)
+                            .on_click(navigate(Page::Project(project))),
+                    )
+                    .into_any_element()
+            })
         });
         match store.firmware(project).cloned() {
             None | Some(Firmware::Reading(None)) => PageLayout::new()

@@ -2,6 +2,7 @@ use espx_core::backtrace::without_ansi;
 use espx_core::event::{now_ms, Event, Level};
 use espx_core::hub::Sequenced;
 use espx_desktop::settings::ActiveSettings;
+use espx_desktop::ui::bytes_text;
 use gpui::Context;
 use std::collections::VecDeque;
 
@@ -55,7 +56,7 @@ impl Entry {
                 text: "Flashed".to_string(),
                 detail: Some(format!(
                     "{} in {:.1} s",
-                    kilobytes(bytes),
+                    bytes_text(bytes),
                     ms as f64 / 1000.
                 )),
             }),
@@ -183,15 +184,6 @@ impl Console {
         self.revision += 1;
         self.generation += 1;
         cx.notify();
-    }
-}
-
-pub fn kilobytes(bytes: u64) -> String {
-    let kib = bytes.div_ceil(1024);
-    if kib >= 1024 {
-        format!("{:.1} MB", kib as f64 / 1024.)
-    } else {
-        format!("{kib} KB")
     }
 }
 

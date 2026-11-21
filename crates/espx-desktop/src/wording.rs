@@ -1,7 +1,7 @@
-use crate::console::kilobytes;
 use espx_core::error::{ErrorCode, ErrorReport};
 use espx_core::recover::HumanAction;
 use espx_core::Error;
+use espx_desktop::ui::bytes_text;
 
 pub const DOWNLOAD_MODE: &str =
     "The bootloader did not answer, also at the slower 115200 baud. Hold the BOOT button, tap RESET, then let go of BOOT.";
@@ -58,8 +58,8 @@ pub fn error(error: &Error) -> String {
         Error::BuildFailed { errors, .. } => build_failed(*errors),
         Error::ImageTooLarge { flash, partition } => format!(
             "The firmware is {} and the app partition holds only {}. Make the firmware smaller, with opt-level = \"z\" or fewer features, or give it a bigger partition in espflash.toml.",
-            kilobytes(*flash),
-            kilobytes(*partition)
+            bytes_text(*flash),
+            bytes_text(*partition)
         ),
         Error::BoardLeased { holder, .. } => format!(
             "The board is in use by {}. Try again once it is done.",

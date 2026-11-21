@@ -715,7 +715,7 @@ pub fn recorder(store: &crate::store::Store, board: String) -> Recorder {
     let recording = store.recording(&board).map(|recording| {
         (
             live::uptime(store.now.saturating_sub(recording.since)),
-            crate::console::kilobytes(recording.bytes),
+            espx_desktop::ui::bytes_text(recording.bytes),
         )
     });
     let changing = store.recording_changing(&board);

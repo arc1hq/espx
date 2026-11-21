@@ -414,6 +414,7 @@ impl Workspace {
         if page == Page::Recordings {
             self.store.update(cx, Store::list_recordings);
         }
+        self.leave(&page, cx);
         if page == Page::Memory {
             self.inspect(None, None, cx);
         }
@@ -452,7 +453,14 @@ impl Workspace {
         }
     }
 
+    fn leave(&mut self, next: &Page, cx: &mut Context<Workspace>) {
+        if self.page == Page::Memory && *next != Page::Memory {
+            self.store.update(cx, |store, _| store.stop_inspecting());
+        }
+    }
+
     fn arrive(&mut self, page: Page, cx: &mut Context<Workspace>) {
+        self.leave(&page, cx);
         if page == Page::Memory {
             self.inspect(None, None, cx);
         }
@@ -551,6 +559,9 @@ impl Workspace {
             StoreEvent::ProjectOpened(id) => self.navigate(Page::Project(*id), cx),
             StoreEvent::ProjectClosed(id) => {
                 self.projects.remove(id);
+                if let Some(memory) = &self.memory {
+                    memory.update(cx, |view, cx| view.forget(*id, cx));
+                }
                 if self.page == Page::Project(*id) {
                     self.navigate(Page::Home, cx);
                 }

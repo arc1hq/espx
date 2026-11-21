@@ -1,5 +1,12 @@
+use crate::chips::CHIPS;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+pub const STACK: &str = ".stack";
+
+pub fn reserved(section: &str) -> bool {
+    section.ends_with("_dummy")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -10,6 +17,13 @@ pub enum RegionKind {
 }
 
 impl RegionKind {
+    pub fn capacity(self) -> &'static str {
+        match self {
+            RegionKind::Flash => "app partition",
+            RegionKind::Ram | RegionKind::Rtc => "usable",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             RegionKind::Flash => "flash",
@@ -159,6 +173,17 @@ pub fn regions(chip: &str) -> Option<&'static [Region]> {
     }
 }
 
+pub fn flash_windows(target: &str) -> Vec<(u64, u64)> {
+    CHIPS
+        .iter()
+        .filter(|chip| chip.rust_target == target)
+        .filter_map(|chip| regions(chip.id))
+        .flatten()
+        .filter(|region| region.kind == RegionKind::Flash)
+        .flat_map(|region| region.windows.iter().copied())
+        .collect()
+}
+
 pub fn region_of(chip: &str, address: u64) -> Option<&'static Region> {
     regions(chip)?
         .iter()
@@ -184,6 +209,18 @@ pub fn readable(chip: &str, address: u64, length: u64) -> bool {
 mod tests {
     use super::*;
     use crate::chips::CHIPS;
+
+    #[test]
+    fn a_target_maps_flash_where_any_of_its_chips_does() {
+        let imac = flash_windows("riscv32imac-unknown-none-elf");
+        assert!(imac.contains(&(0x4200_0000, 0x4400_0000)));
+        assert!(imac.contains(&(0x4200_0000, 0x4600_0000)));
+        assert_eq!(
+            flash_windows("xtensa-esp32s3-none-elf"),
+            vec![(0x3C00_0000, 0x3E00_0000), (0x4200_0000, 0x4400_0000)]
+        );
+        assert!(flash_windows("thumbv7em-none-eabi").is_empty());
+    }
 
     #[test]
     fn every_chip_has_flash_and_ram() {

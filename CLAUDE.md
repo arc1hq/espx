@@ -137,11 +137,14 @@ crates/espx-core/
                    RISCV_TOOLCHAIN, `stable`), add, version parsers
     cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash,
                    flash_logged (piped, with espflash's connection log for progress)
-    size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml;
+    size.rs        Size: image and static RAM from the ELF sections (flash per memory::flash_windows),
+                   the app partition from espflash.toml;
                    Partition (name, kind, subtype, offset, size, encrypted) from a CSV or binary table
     memory.rs      the memory map per chip, transcribed from esp-hal's ld/<chip>/memory.x: Region
-                   (name, RegionKind flash, RAM or RTC, its address windows, its usable size),
-                   regions, region_of, readable (a live read that stays inside one RAM or RTC window)
+                   (name, RegionKind flash, RAM or RTC and its capacity wording, its address
+                   windows, its usable size), regions, flash_windows (every chip of a Rust target),
+                   region_of, readable (a live read that stays inside one RAM or RTC window),
+                   STACK and reserved (the sections neither size nor footprint counts)
     footprint.rs   Footprint: an ELF's use of each Region (RegionUse: used, capacity, the stack),
                    its sections (SectionUse, the bytes no symbol covers), its symbols (SymbolUse:
                    demangled name, mangled, address, size, section, region, crate, Kind code or
@@ -404,7 +407,8 @@ crates/espx-desktop/
                    time changes), Need and Asker (a flash that needs a person) and
                    agent_needs (the rule that reads them from the log), Toolchain (doctor checks), Setup, Opened (its
                    config, policy, the catalog board its AGENTS.md or README.md records, the
-                   file's stamp, reload) and ProjectId, the setup step wording; Now (time_of,
+                   file's stamp, reload, binds: its `[board] id` names a board by id, name or
+                   port) and ProjectId, the setup step wording; Now (time_of,
                    day: Today, Yesterday, a weekday or a date; day_and_time, hour_of), uptime,
                    ago and length ("2 min 13 s")
     session.rs     RunSession: one project's run, build, flash or clean (Mode, Phase,
@@ -421,7 +425,7 @@ crates/espx-desktop/
                    revision, a generation (each clear) and a start time; Entry::shows and Entry::of turn a hub event into an entry
                    (a line without a decoded level loses esp-println's `INFO - ` prefix
                    and takes its level, so the level column shows it once; the hub's
-                   text is unchanged); kilobytes
+                   text is unchanged)
     stream.rs      what RunSession and BoardMonitor share: pump (a worker's channel into an
                    entity every 50 ms), follow (read a hub session until cancelled or
                    closed), since_boot
@@ -464,9 +468,10 @@ crates/espx-desktop/
                    rename_recording, delete_recording, saved_recording, saved_board
       memory.rs    the store's firmware reads for the Memory page: Firmware (NotBuilt,
                    Reading with the last Built, Ready, Failed), Built (the Footprint, the
-                   ELF's modification time, the esp-hal version), inspect, firmware,
-                   check_firmware (the poll: the ELF's modification time, read again only
-                   when it changed), forget_firmware
+                   ELF's modification time, the esp-hal version), inspect (watch the one
+                   project the page shows), stop_inspecting, firmware, check_firmware (the
+                   poll: the watched ELF's modification time, read again only when it
+                   changed), forget_firmware
     views.rs       Workspace: the root view (sidebar, then the content flush beside it with a
                    1px divider, no inset or shadow, crumb bar with back and forward unless the
                    sidebar is open on the left, Stop, the
@@ -1575,7 +1580,9 @@ code }`. On success `size::read` measures the ELF the artifact message named
 (`Project::release_binary` as fallback): `flash` is every `SHF_ALLOC` section
 with file contents (what espflash puts in the image, minus its headers and
 MMU padding), `ram` every allocated section outside the target's
-flash-mapped ranges except `.stack` (esp-hal's linker gives the stack all the
+flash-mapped ranges (`memory::flash_windows`: the flash windows of every
+chip with that Rust target, from the same table the memory inspector uses,
+so the two never disagree) except `.stack` (esp-hal's linker gives the stack all the
 DRAM that is left). `app_partition` follows espflash 4.5's rules: the
 `partition_table` in `[idf_format_args]`/`[idf]` of `espflash.toml` (CSV or
 `.bin`, `target_app_partition` or `factory` or the first app), else the
@@ -1819,7 +1826,9 @@ the board it flashes, so two images of one ELF differ there.
 the reserved hole between them works) into a `PinState` per GPIO. A pin's
 label is a fixed use (USB D-/D+, the flash pins), else its IO_MUX function
 when `MCU_SEL` is not GPIO and the table names it, else the GPIO matrix's
-output signal, else the first input signal routed from it, each through
+output signal, else the first input signal routed from it (an input's
+`FUNCn_IN_SEL_CFG` word routes it when its SEL bit, bit 7 on the C6, is set,
+and names the pin in IN_SEL, bits 0 to 5; bit 6 inverts it), each through
 `friendly` (`U0TXD` is UART0 TX). The C6's function-0 defaults that a reset
 leaves on the pads (SDIO, the JTAG MT pins) are left out of the table, so an
 unused pin does not read as SDIO; UART0 stays, because the ROM uses it.
@@ -1831,10 +1840,11 @@ with near-duplicate pages. `InspectMemory { project, board }` (the project
 page's Inspect memory at the end of its tab bar, the board page's beside
 Rename, the palette's "Inspect memory of <project>") aims it and moves
 there. `MemoryView::aim` fills in what is missing: a project's board is its
-bound board when that is plugged in, else the only attached board when the
-project binds none; a board's project is the open project bound to it, else
-the one shown, else the first open one; arriving with neither keeps the
-target. The header is the Project and the Board select and nothing else;
+bound board when that is plugged in (`Opened::binds`: the `[board] id` names
+it by id, name or port, as on the board page), else the only attached board
+when the project binds none; a board's project is the open project bound to
+it, else the one shown, else the first open one; arriving with neither keeps
+the target. Closing the project shown aims the page at the next open one. The header is the Project and the Board select and nothing else;
 the crumb reads "Memory / <project> on <board>". Aiming is never done from a render: the
 workspace calls it from `navigate`, travel (`arrive`) and the action
 handler, and it calls `Store::inspect`.
@@ -1842,14 +1852,20 @@ handler, and it calls `Store::inspect`.
 The store reads a project's footprint (`footprint::of_project` and
 `deps::hal`) on the background executor once the page asks for it and keeps
 it as `store::Firmware` behind an `Arc`, keyed by the ELF's modification
-time. Every poll stats the inspected projects' ELFs and reads again only
-when the time changed, keeping the previous result on screen while it
-reads, so a Build (the tab's own Build button, `Mode::Build`) shows up
-within a second; a read that finishes for an older time is dropped. A
+time. The store watches only the project the page shows, and only while the
+page is shown (`inspect`, and `stop_inspecting` when the workspace leaves
+the page): every poll stats that ELF and reads again only when the time
+changed, keeping the previous result on screen while it reads, so a Build
+(the tab's own Build button, `Mode::Build`) shows up within a second; a read
+that finishes for an older time is dropped, and coming back to the page
+reads again only if the build changed meanwhile. The Build button is
+disabled while the project runs, flashes or cleans, because starting it
+would stop that session. A
 project with no release build is `Firmware::NotBuilt`, an empty state with
 Build; any other failure is a banner in `wording::error`'s words. While the
-project's session is a failed Build, a banner above either says so, with
-Show problems opening the project page, whose Problems tab has the errors.
+project's session failed compiling (a Build, or a Run or Flash with compiler
+errors), a banner above either says so, with Show problems opening the
+project page, whose Problems tab has the errors.
 
 The Firmware tab is one `ui::Page`: a line with the build's time, esp-hal
 version and chip, then a `UsageBar` per region that holds anything, split
@@ -2217,8 +2233,9 @@ milliseconds does), the legend says so and offers Split lines. Split, also
 a toggle in the toolbar, stacks one short chart per line, each with its own
 y axis, its name and two or three ticks, on the same time span, at least 96 px each, in a
 container that scrolls when they do not fit; only the bottom one draws the
-time axis. `ui::Chart` decimates each line to 600 buckets
-(`ui::decimate`) before painting it with gpui's `PathBuilder` in a
+time axis. The plot decimates each line to 600 buckets (`ui::decimate`)
+before handing it to `ui::Chart`, and a sparkline decimates its own to 120,
+before painting it with gpui's `PathBuilder` in a
 `canvas`, so a long span costs the same as a short one; gpui has no chart
 element of its own. The chart does its float-to-pixel narrowing through
 `Pixels::from(f64)` (`narrow`), not an `as` cast. The MCP server's log

@@ -12,7 +12,6 @@ use espx_core::error::Error;
 use espx_core::espflash::{BoardInfo, Device, FlashOutput, Port, Usb, Written};
 use espx_core::event::{Event, Frame, Level};
 use espx_core::footprint::{self, Footprint, Query, RegionUse};
-use espx_core::memory::RegionKind;
 use espx_core::recover::NeedsHuman;
 use espx_core::size::Size;
 use espx_core::update::UpdateCheck;
@@ -133,12 +132,12 @@ fn print_boot(reason: BootReason, raw: &str) {
 }
 
 fn print_size(size: &Size) {
-    let flash = human_size(size.flash);
-    let ram = human_size(size.ram);
+    let flash = bytes(size.flash);
+    let ram = bytes(size.ram);
     match size.app_partition {
         Some(partition) if partition > 0 => step(&format!(
             "image {flash} of a {} app partition ({}%), {ram} of static RAM",
-            human_size(partition),
+            bytes(partition),
             size.flash * 100 / partition
         )),
         _ => step(&format!("image {flash}, {ram} of static RAM")),
@@ -565,20 +564,8 @@ pub fn update_notice(check: &UpdateCheck) {
 
 pub fn print_downloading(name: &str, version: &str, size: Option<u64>) {
     match size {
-        Some(bytes) => step(&format!(
-            "downloading {name} {version} ({})",
-            human_size(bytes)
-        )),
+        Some(size) => step(&format!("downloading {name} {version} ({})", bytes(size))),
         None => step(&format!("downloading {name} {version}")),
-    }
-}
-
-fn human_size(bytes: u64) -> String {
-    const MB: f64 = 1024.0 * 1024.0;
-    if (bytes as f64) < MB {
-        format!("{:.0} KB", (bytes as f64) / 1024.0)
-    } else {
-        format!("{:.1} MB", (bytes as f64) / MB)
     }
 }
 
@@ -621,17 +608,14 @@ fn region_line(region: &RegionUse) -> String {
     if region.used == 0 {
         return "nothing".to_string();
     }
-    let whole = match region.kind {
-        RegionKind::Flash => "app partition",
-        RegionKind::Ram | RegionKind::Rtc => "usable",
-    };
     let mut text = bytes(region.used);
-    if let Some(capacity) = region.capacity.filter(|capacity| *capacity > 0) {
+    if let (Some(capacity), Some(fraction)) = (region.capacity, region.fraction()) {
         let _ = write!(
             text,
-            " of {} {whole} ({}%)",
+            " of {} {} ({:.0}%)",
             bytes(capacity),
-            region.used * 100 / capacity
+            region.kind.capacity(),
+            fraction * 100.0
         );
     }
     if let Some(stack) = region.stack {

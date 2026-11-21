@@ -1,4 +1,4 @@
-use crate::console::{kilobytes, Console, Entry, Note};
+use crate::console::{Console, Entry, Note};
 use crate::stream;
 use crate::wording;
 use espx_core::board::BoardId;
@@ -12,6 +12,7 @@ use espx_core::recover::{self, HumanAction, NeedsHuman};
 use espx_core::size::Size;
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
+use espx_desktop::ui::bytes_text;
 use gpui::{AppContext, Context, Entity, Task};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -440,7 +441,7 @@ fn flash_only(
     let bytes = lines.iter().find_map(|line| espflash::flash_size(line));
     let seconds = started.elapsed().as_secs_f32();
     let detail = match bytes {
-        Some(bytes) => format!("{} in {seconds:.1} s", kilobytes(bytes)),
+        Some(bytes) => format!("{} in {seconds:.1} s", bytes_text(bytes)),
         None => format!("in {seconds:.1} s"),
     };
     let summary = format!("Flashed {detail}");
@@ -546,7 +547,7 @@ fn crash(message: String, frames: &[Frame]) -> Update {
 
 fn describe_size(size: &Size) -> String {
     match size.app_partition {
-        Some(partition) => format!("{} of {}", kilobytes(size.flash), kilobytes(partition)),
-        None => kilobytes(size.flash),
+        Some(partition) => format!("{} of {}", bytes_text(size.flash), bytes_text(partition)),
+        None => bytes_text(size.flash),
     }
 }

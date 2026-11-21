@@ -347,7 +347,7 @@ impl BoardView {
         let bound: Vec<&Opened> = store
             .projects
             .iter()
-            .filter(|opened| binds(opened, board))
+            .filter(|opened| opened.binds(board))
             .collect();
         let banner = driver_banner(board);
         let details_section = if banner.is_some() {
@@ -767,14 +767,6 @@ fn driver_banner(board: &Board) -> Option<AnyElement> {
         }
         .into_any_element(),
     )
-}
-
-fn binds(opened: &Opened, board: &Board) -> bool {
-    opened.bound().is_some_and(|bound| {
-        bound.eq_ignore_ascii_case(&board.id)
-            || board.name.as_deref() == Some(bound)
-            || bound == board.port.path
-    })
 }
 
 fn allowed(opened: &Opened, action: Action, board: &Board) -> &'static str {

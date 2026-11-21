@@ -2,12 +2,12 @@ use super::{
     dispatch, ConfirmDeleteRecording, OpenRecording, Page, PlayRecording, RenameRecording,
     ShowRecording, ShowRecordingSettings, ToggleRecording,
 };
-use crate::console::kilobytes;
 use crate::live::{self, Now};
 use crate::store::Store;
 use espx_core::boot::BootReason;
 use espx_core::recording::{MomentKind, Saved, Summary};
 use espx_desktop::settings::{KeepRecordings, RecordingSpace};
+use espx_desktop::ui::bytes_text;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Button, ButtonSize, ButtonStyle, DropdownMenu, EmptyState, Headline, IconName, Indicator,
@@ -174,7 +174,7 @@ fn row(index: usize, file: &Saved, store: &Store, now: &Now, open: Option<&Page>
         Some(Err(_)) => description.push("could not be read".to_string()),
         None => description.push("reading…".to_string()),
     }
-    description.push(kilobytes(file.bytes));
+    description.push(bytes_text(file.bytes));
     let tags: Vec<Tag> = match summary {
         Some(Ok(summary)) => problem_tags(summary),
         Some(Err(_)) => vec![Tag::new("unreadable", Severity::Warning)],
@@ -259,7 +259,7 @@ fn live_section(store: &Store) -> Option<AnyElement> {
         .description(format!(
             "{} · {}",
             live::uptime(store.now.saturating_sub(recording.since)),
-            kilobytes(recording.bytes)
+            bytes_text(recording.bytes)
         ))
         .single_line()
         .end_width(px(ListItem::ACTION_COLUMN))
@@ -288,7 +288,7 @@ fn header(shown: &[Saved], cx: &App) -> AnyElement {
     if !shown.is_empty() {
         let bytes: u64 = shown.iter().map(|file| file.bytes).sum();
         facts.push(plural(shown.len(), "recording", "recordings"));
-        facts.push(kilobytes(bytes));
+        facts.push(bytes_text(bytes));
         facts.extend(kept(recordings.keep, recordings.space).map(str::to_string));
     }
     let summary = (!facts.is_empty()).then(|| {

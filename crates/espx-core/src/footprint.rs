@@ -1,7 +1,7 @@
 use crate::cargo::Project;
 use crate::chips::Chip;
 use crate::error::Error;
-use crate::memory::{self, Region, RegionKind};
+use crate::memory::{self, reserved, Region, RegionKind, STACK};
 use crate::size;
 use object::elf::{SHF_ALLOC, SHF_EXECINSTR};
 use object::{Object, ObjectSection, ObjectSymbol, SectionFlags, SectionIndex, SymbolKind};
@@ -11,7 +11,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
-const STACK: &str = ".stack";
 pub const OTHER: &str = "Other";
 const PRIMITIVES: &[&str] = &[
     "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
@@ -113,10 +112,6 @@ struct Placed {
     size: u64,
     loaded: bool,
     executable: bool,
-}
-
-fn reserved(name: &str) -> bool {
-    name.ends_with("_dummy")
 }
 
 fn placed_sections(file: &object::File, regions: &'static [Region]) -> Vec<Placed> {
@@ -284,37 +279,12 @@ fn symbols_of(file: &object::File, placed: &[Placed]) -> Vec<(usize, SymbolUse)>
 }
 
 fn crates_of(symbols: &[(usize, SymbolUse)], placed: &[Placed], flash: &str) -> Vec<CrateUse> {
-    let mut totals: HashMap<(Option<String>, String), (u64, usize)> = HashMap::new();
-    for (position, symbol) in symbols {
-        let mut add = |region: &str| {
-            let entry = totals
-                .entry((symbol.krate.clone(), region.to_string()))
-                .or_default();
-            entry.0 += symbol.size;
-            entry.1 += 1;
-        };
-        add(&symbol.region);
-        if placed[*position].loaded && symbol.region != flash {
-            add(flash);
-        }
-    }
-    let mut crates: Vec<CrateUse> = totals
-        .into_iter()
-        .map(|((name, region), (bytes, symbols))| CrateUse {
-            name,
-            region,
-            bytes,
-            symbols,
-        })
-        .collect();
-    crates.sort_by(|left, right| {
-        right
-            .bytes
-            .cmp(&left.bytes)
-            .then_with(|| left.name.cmp(&right.name))
-            .then_with(|| left.region.cmp(&right.region))
-    });
-    crates
+    tally(symbols.iter().flat_map(|(position, symbol)| {
+        let copied = (placed[*position].loaded && symbol.region != flash).then_some(flash);
+        std::iter::once(symbol.region.as_str())
+            .chain(copied)
+            .map(move |region| (symbol, region))
+    }))
 }
 
 pub fn parse(elf: &[u8], chip: &Chip, partition: Option<u64>) -> Result<Footprint, String> {
@@ -393,14 +363,11 @@ pub fn of_project(project: &Project) -> Result<Footprint, Error> {
     read(&elf, chip, &project.dir)
 }
 
-fn tally<'a>(symbols: impl Iterator<Item = &'a SymbolUse>, region: Option<&str>) -> Vec<CrateUse> {
+fn tally<'a>(entries: impl Iterator<Item = (&'a SymbolUse, &'a str)>) -> Vec<CrateUse> {
     let mut totals: HashMap<(Option<String>, String), (u64, usize)> = HashMap::new();
-    for symbol in symbols {
+    for (symbol, region) in entries {
         let entry = totals
-            .entry((
-                symbol.krate.clone(),
-                region.unwrap_or(&symbol.region).to_string(),
-            ))
+            .entry((symbol.krate.clone(), region.to_string()))
             .or_default();
         entry.0 += symbol.size;
         entry.1 += 1;
@@ -511,7 +478,11 @@ impl Footprint {
                 .cloned()
                 .collect()
         } else {
-            tally(symbols.iter().copied(), region.as_deref())
+            tally(
+                symbols
+                    .iter()
+                    .map(|symbol| (*symbol, region.as_deref().unwrap_or(&symbol.region))),
+            )
         };
         let mut symbols: Vec<SymbolUse> = symbols.into_iter().cloned().collect();
         if let Some(top) = query.top {

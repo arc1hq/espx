@@ -63,23 +63,36 @@ impl Store {
     }
 
     pub fn inspect(&mut self, id: ProjectId, cx: &mut Context<Store>) {
-        if let std::collections::hash_map::Entry::Vacant(entry) = self.inspected.entry(id) {
-            entry.insert(Inspected {
-                stamp: None,
-                firmware: Firmware::Reading(None),
-            });
-            self.read_firmware(id, true, cx);
+        self.watching = Some(id);
+        self.inspected.retain(|known, _| *known == id);
+        self.firmware_work.retain(|known, _| *known == id);
+        let first = !self.inspected.contains_key(&id);
+        if first {
+            self.inspected.insert(
+                id,
+                Inspected {
+                    stamp: None,
+                    firmware: Firmware::Reading(None),
+                },
+            );
         }
+        self.read_firmware(id, first, cx);
+    }
+
+    pub fn stop_inspecting(&mut self) {
+        self.watching = None;
     }
 
     pub(super) fn check_firmware(&mut self, cx: &mut Context<Store>) {
-        let ids: Vec<ProjectId> = self.inspected.keys().copied().collect();
-        for id in ids {
+        if let Some(id) = self.watching {
             self.read_firmware(id, false, cx);
         }
     }
 
     pub(super) fn forget_firmware(&mut self, id: ProjectId) {
+        if self.watching == Some(id) {
+            self.watching = None;
+        }
         self.inspected.remove(&id);
         self.firmware_work.remove(&id);
     }

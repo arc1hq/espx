@@ -195,6 +195,7 @@ pub struct Store {
     listing: Option<Task<gpui::Result<()>>>,
     inspected: HashMap<ProjectId, memory::Inspected>,
     firmware_work: HashMap<ProjectId, Task<gpui::Result<()>>>,
+    watching: Option<ProjectId>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -276,6 +277,7 @@ impl Store {
             listing: None,
             inspected: HashMap::new(),
             firmware_work: HashMap::new(),
+            watching: None,
             _connections: observed,
             state: DesktopState::load(&state::file()),
             picking: None,

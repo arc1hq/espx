@@ -530,26 +530,15 @@ const MEMORY_TOP: usize = 20;
 const MEMORY_TOP_LIMIT: usize = 200;
 const MEMORY_SUMMARY: usize = 5;
 
-fn bytes_text(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else {
-        kib(bytes)
-    }
-}
-
 fn region_text(region: &footprint::RegionUse) -> String {
-    let mut text = format!("{} {}", region.name, bytes_text(region.used));
-    if let Some(capacity) = region.capacity.filter(|capacity| *capacity > 0) {
-        let whole = match region.kind {
-            RegionKind::Flash => "app partition",
-            RegionKind::Ram | RegionKind::Rtc => "usable",
-        };
+    let mut text = format!("{} {}", region.name, kib(region.used));
+    if let (Some(capacity), Some(fraction)) = (region.capacity, region.fraction()) {
         let _ = write!(
             text,
-            " of {} {whole} ({:.0}%)",
+            " of {} {} ({:.0}%)",
             kib(capacity),
-            region.used as f64 * 100.0 / capacity as f64
+            region.kind.capacity(),
+            fraction * 100.0
         );
     }
     if let Some(stack) = region.stack {
@@ -590,7 +579,7 @@ pub fn memory_map(call: &Call, args: &params::MemoryMap) -> Result<Reply, Error>
             format!(
                 "{} {}",
                 footprint::crate_label(crate_use.name.as_deref()),
-                bytes_text(crate_use.bytes)
+                kib(crate_use.bytes)
             )
         })
         .collect();
@@ -605,7 +594,7 @@ pub fn memory_map(call: &Call, args: &params::MemoryMap) -> Result<Reply, Error>
         .symbols
         .iter()
         .take(MEMORY_SUMMARY)
-        .map(|symbol| format!("{} {}", symbol.name, bytes_text(symbol.size)))
+        .map(|symbol| format!("{} {}", symbol.name, kib(symbol.size)))
         .collect();
     if symbols.is_empty() {
         summary.push_str(" No symbols match.");
@@ -709,7 +698,9 @@ fn first(kind: &str, found: &[&Diagnostic]) -> String {
 }
 
 fn kib(bytes: u64) -> String {
-    if bytes >= 1 << 20 {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes >= 1 << 20 {
         format!("{:.1} MiB", bytes as f64 / f64::from(1u32 << 20))
     } else {
         format!("{} KiB", bytes.div_ceil(1024))

@@ -414,7 +414,16 @@ fn x_axis(ticks: &[f64], step: f64, (from, to): (f64, f64), label: &AxisLabel) -
         .children(labels)
 }
 
+const SPARKLINE_BUCKETS: usize = 120;
+
 fn sparkline(lines: Vec<ChartLine>, x: (f64, f64)) -> AnyElement {
+    let lines: Vec<ChartLine> = lines
+        .into_iter()
+        .map(|line| ChartLine {
+            points: decimate(line.points, x.0, x.1, SPARKLINE_BUCKETS),
+            ..line
+        })
+        .collect();
     let y = extent(&lines);
     let drawing = Drawing {
         grid: Vec::new(),
