@@ -2032,7 +2032,9 @@ of the probing turn. `Hub::exclusive`
 reset the reader does on its thread; `open` waits for its `started` signal)
 take an exclusive turn: it blocks new probes, waits up to `EXCLUSIVE_WAIT`
 (3 s, longer than one probe turn's deadlines together: a close for another
-chip, 0.6 s, an open, 1.2 s, and a tick, 1 s) for the probe in flight, then closes
+chip, 0.6 s, an open, 1.2 s, and a tick, 1 s; a probe-rs that takes long to
+exit can stretch a turn past it, and the exclusive call then fails with
+`BoardLeased` rather than overlap) for the probe in flight, then closes
 the board's DAP session and only then touches the port; a probe still in
 flight after the wait fails the exclusive call with `BoardLeased` naming
 the prober, never an overlap. A probe waits up to `PROBE_WAIT` (1 s) while
@@ -2051,7 +2053,9 @@ read. `Hub::new()` and the MCP server's hub use the lock files;
 hub tests touch nothing in `~/.espx`. The CLI paths that run espflash on
 the terminal (`flash -i`, `run` and `flash --monitor` in a terminal when
 nobody serves, `monitor` in a terminal or with trailing `--` arguments) run
-it inside `hub.borrow` when the board resolved (`ops::flash::outside`), so
+it inside `hub.borrow` when the board resolved (`ops::flash::outside`; a
+port the hub does not enumerate, such as a `/dev/serial/by-id` link, is
+`BoardNotAttached` there and goes to espflash directly, as before), so
 a served hub pauses its reader and its probes for as long as espflash has
 the port; only `flash -i` with no board resolved (espflash asks which) and
 a plain `espflash` are outside the gate. Measured once on the C6: an idle, attached

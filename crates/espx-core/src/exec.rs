@@ -528,6 +528,15 @@ mod tests {
     }
 
     #[test]
+    fn finishing_waits_until_no_process_of_the_group_is_left() {
+        let mut piped = spawn_guarded("sleep", &["30"]).unwrap();
+        let group = piped.group();
+        assert!(group.signal("0"), "the group answers while it runs");
+        piped.finish(Duration::from_millis(100));
+        assert!(!group.signal("0"), "a process of the group outlived finish");
+    }
+
+    #[test]
     fn lines_are_lossy_utf8_without_line_endings() {
         let (tx, rx) = mpsc::channel();
         read_lines(&b"a\r\n\xff\n"[..], &tx);

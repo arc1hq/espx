@@ -113,11 +113,19 @@ pub fn outside<T>(
     port: Option<&str>,
     work: impl FnOnce(Option<&str>) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    match target {
-        Some(target) => hub.borrow(&BoardId(target.id.clone()), None, |port| {
-            work(Some(&port.path))
-        }),
-        None => work(port),
+    let Some(target) = target else {
+        return work(port);
+    };
+    let mut work = Some(work);
+    let borrowed = hub.borrow(&BoardId(target.id.clone()), None, |borrowed| {
+        work.take().map_or_else(
+            || Err(Error::BoardNotAttached(target.id.clone())),
+            |work| work(Some(&borrowed.path)),
+        )
+    });
+    match (borrowed, work) {
+        (Err(Error::BoardNotAttached(_)), Some(work)) => work(Some(&target.port)),
+        (result, _) => result,
     }
 }
 
