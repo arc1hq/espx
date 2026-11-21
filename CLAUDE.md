@@ -551,7 +551,19 @@ tests/
                    on an erased C6 (three segments), each block's hex cut to four bytes;
                    flash-memdata-s3-reconstructed.txt is the CH343-on-Apple's-driver
                    failure, reconstructed (not captured) from espflash 4.5.0's strings
-                   and the stub upload it made; its time, port and ReadReg are made up
+                   and the stub upload it made; its time, port and ReadReg are made up;
+                   memtest-c6.elf and memtest-c6.bin (`espflash save-image`) are the
+                   memory inspector's test firmware, recorded from
+                   /private/tmp/espx-mem/memtest (COUNTER, TEMPERATURE, BUFFER and STATS
+                   statics, GPIO15 toggled, GPIO9 read), and the board ran exactly that
+                   ELF when flash-c6-partitions.bin (`read-flash 0x8000 0xc00`, its
+                   partitions-c6.csv beside it) and flash-c6-app-head.bin (`read-flash
+                   0x10000 0x1000`, the descriptor's app_elf_sha256 is the ELF's sha256)
+                   were read, read-flash-c6.txt being espflash's output;
+                   probe-*.txt are probe-rs 0.32.0 on that C6 over its USB-JTAG: list,
+                   info, b32 and b8 reads, the IO_MUX and GPIO blocks while GPIO15 drove
+                   and GPIO9 was pulled up, and its errors (no probe, the probe busy,
+                   the wrong chip, an unknown chip)
 schema/
   espx.json        generated from the core types by cargo test; never edited
 ```

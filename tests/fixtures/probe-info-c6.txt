@@ -1,0 +1,2 @@
+Detected chip: esp32c6
+For more detailed information about the target, run with the --verbose flag.

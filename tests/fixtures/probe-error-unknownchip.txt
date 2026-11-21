@@ -1,0 +1,4 @@
+Error: The chip 'nosuchchip' was not found in the database.
+
+Caused by:
+    The requested chip 'nosuchchip' was not found in the list of known targets.

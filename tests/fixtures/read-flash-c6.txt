@@ -1,0 +1,13 @@
+[2026-11-21T03:59:56Z INFO ] 🚀 A new version of espflash is available: v4.7.0
+[2026-11-21T03:59:56Z INFO ] Serial port: '/dev/cu.usbmodem2101'
+[2026-11-21T03:59:56Z INFO ] Connecting...
+[2026-11-21T03:59:56Z INFO ] Using flash stub
+Chip type:         esp32c6 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        8MB
+Features:          WiFi 6, BT 5
+MAC address:       58:8c:81:53:ad:2c
+[2026-11-21T03:59:56Z INFO ] Flash content successfully read and written to 'partitions.bin'!
+real 1.70
+user 0.00
+sys 0.01

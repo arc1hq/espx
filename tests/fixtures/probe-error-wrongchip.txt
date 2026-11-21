@@ -1,0 +1,7 @@
+[31mERROR[0m [2mprobe_rs::probe::common[0m[2m:[0m Number of provided IR lengths (2) does not match number of detected TAPs (1)
+Error: Connecting to the chip was unsuccessful.
+
+Caused by:
+    0: An error with the usage of the probe occurred
+    1: An error occurred handling the JTAG scan chain.
+    2: Invalid IR scan chain

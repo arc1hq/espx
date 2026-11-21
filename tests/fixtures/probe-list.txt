@@ -1,0 +1,2 @@
+The following debug probes were found:
+[0]: ESP JTAG -- 303a:1001:58:8C:81:53:AD:2C (EspJtag)
