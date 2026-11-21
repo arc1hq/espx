@@ -12,6 +12,10 @@ Lines of numbers in the serial output become a live chart next to the log, with 
 - Split lines with very different ranges into one chart each
 - Agents get those numbers back as series with their minimum, maximum and last value
 
+#### Fixed
+
+- Static RAM on the ESP32-S3 no longer counts the RAM the linker reserves for code twice
+
 ## 0.1.1 (2026-11-14) cli, desktop
 
 ### Rust found from the app

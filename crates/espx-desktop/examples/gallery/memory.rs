@@ -573,7 +573,7 @@ fn direction(pin: &PinState) -> Option<Direction> {
 fn header_pin(sample: &MemorySample, label: &str, gpio: u8) -> PinView {
     let state = sample.pins.get(usize::from(gpio));
     PinView::gpio(label.to_string(), gpio)
-        .level(state.map(|pin| pin.level))
+        .level(state.map(PinState::shown_level))
         .direction(state.and_then(direction))
         .function(
             state
@@ -587,14 +587,14 @@ fn details(pin: &PinState) -> Popover {
     let yes = |value: bool| if value { "on" } else { "off" };
     let mono = |text: String| Label::new(text).mono().size(LabelSize::XSmall);
     Popover::new(format!("GPIO{}", pin.gpio))
-        .leading(Indicator::dot(if pin.level {
+        .leading(Indicator::dot(if pin.shown_level() {
             Color::Success
         } else {
             Color::Muted
         }))
         .description(format!(
             "{} · {}",
-            if pin.level { "high" } else { "low" },
+            if pin.shown_level() { "high" } else { "low" },
             if pin.is_output() { "output" } else { "input" }
         ))
         .row(
@@ -675,7 +675,7 @@ fn pins(sample: &MemorySample, view: &WeakEntity<GalleryView>) -> Div {
             .columns(4)
             .pins(sample.pins.iter().map(|pin| {
                 PinView::gpio(format!("GPIO{}", pin.gpio), pin.gpio)
-                    .level(Some(pin.level))
+                    .level(Some(pin.shown_level()))
                     .direction(direction(pin))
                     .function(pin.label.clone().map(SharedString::from))
             }))

@@ -254,7 +254,6 @@ impl RenderOnce for UsageBar {
                 })
         };
         let bar = h_flex()
-            .id(self.id.clone())
             .w_full()
             .h(px(UsageBar::HEIGHT))
             .rounded(px(3.))
@@ -269,6 +268,7 @@ impl RenderOnce for UsageBar {
             );
         let legend = self.legend.then(|| self.legend_row(cx));
         v_flex()
+            .id(self.id.clone())
             .w_full()
             .min_w_0()
             .gap(Spacing::Small.px())
@@ -448,7 +448,7 @@ pub struct Treemap {
 
 impl Treemap {
     const LABEL_WIDTH: f32 = 56.;
-    const LABEL_HEIGHT: f32 = 30.;
+    const LABEL_HEIGHT: f32 = 40.;
 
     pub fn new(id: impl Into<ElementId>) -> Treemap {
         Treemap {
@@ -522,10 +522,10 @@ impl RenderOnce for Treemap {
                 div()
                     .id(("tile", index))
                     .absolute()
-                    .left(px(super::chart::narrow(rect.x)))
-                    .top(px(super::chart::narrow(rect.y)))
-                    .w(px(super::chart::narrow(rect.width)))
-                    .h(px(super::chart::narrow(rect.height)))
+                    .left(gpui::relative(super::chart::narrow(rect.x / width)))
+                    .top(gpui::relative(super::chart::narrow(rect.y / height)))
+                    .w(gpui::relative(super::chart::narrow(rect.width / width)))
+                    .h(gpui::relative(super::chart::narrow(rect.height / height)))
                     .p(px(1.))
                     .overflow_hidden()
                     .child(

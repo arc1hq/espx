@@ -59,6 +59,14 @@ impl PinState {
     pub fn is_output(&self) -> bool {
         self.direction == PinDirection::Output
     }
+
+    pub fn shown_level(&self) -> bool {
+        if self.is_output() && !self.pad.input_enabled {
+            self.driven
+        } else {
+            self.level
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -379,6 +387,7 @@ mod tests {
         assert_eq!(pins.len(), 31);
         let led = &pins[15];
         assert!(led.is_output() && !led.driven && !led.level);
+        assert!(!led.pad.input_enabled && !led.shown_level());
         assert_eq!((led.function, led.label.as_deref()), (1, None));
         let boot = &pins[9];
         assert!(boot.level && !boot.is_output());
