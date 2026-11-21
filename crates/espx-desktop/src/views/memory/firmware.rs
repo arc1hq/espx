@@ -159,6 +159,7 @@ impl MemoryView {
         project: ProjectId,
         built: &Built,
         rebuild: Button,
+        notice: Option<AnyElement>,
         cx: &mut Context<MemoryView>,
     ) -> AnyElement {
         let footprint = &built.footprint;
@@ -217,6 +218,7 @@ impl MemoryView {
             .child(
                 v_flex()
                     .gap(Spacing::XLarge.px())
+                    .children(notice)
                     .child(status)
                     .children(bars)
                     .child(self.space_header(footprint, &region, cx))

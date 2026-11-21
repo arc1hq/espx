@@ -557,9 +557,9 @@ crates/espx-desktop/
                    tabs (crates, the esp-hal examples link, agent context), Inspect memory at
                    the tab bar's end
       memory.rs    MemoryView (the one entity behind Page::Memory: the project and board it is
-                   aimed at, aim and its defaults, the header with the Project and Board
+                   aimed at, aim and its defaults, the header of the Project and Board
                    selects, the tabs; the empty states for no project, not built and a failed
-                   read)
+                   read, and the failed build's banner)
       memory/
         firmware.rs Explorer (the Firmware tab's state: region, section, crate, symbol, the
                    rows shown, the symbol search, the narrowed footprint and the ranked
@@ -1834,8 +1834,8 @@ there. `MemoryView::aim` fills in what is missing: a project's board is its
 bound board when that is plugged in, else the only attached board when the
 project binds none; a board's project is the open project bound to it, else
 the one shown, else the first open one; arriving with neither keeps the
-target. The header holds a Project and a Board select; the crumb reads
-"Memory / <project> on <board>". Aiming is never done from a render: the
+target. The header is the Project and the Board select and nothing else;
+the crumb reads "Memory / <project> on <board>". Aiming is never done from a render: the
 workspace calls it from `navigate`, travel (`arrive`) and the action
 handler, and it calls `Store::inspect`.
 
@@ -1847,7 +1847,9 @@ when the time changed, keeping the previous result on screen while it
 reads, so a Build (the tab's own Build button, `Mode::Build`) shows up
 within a second; a read that finishes for an older time is dropped. A
 project with no release build is `Firmware::NotBuilt`, an empty state with
-Build; any other failure is a banner in `wording::error`'s words.
+Build; any other failure is a banner in `wording::error`'s words. While the
+project's session is a failed Build, a banner above either says so, with
+Show problems opening the project page, whose Problems tab has the errors.
 
 The Firmware tab is one `ui::Page`: a line with the build's time, esp-hal
 version and chip, then a `UsageBar` per region that holds anything, split

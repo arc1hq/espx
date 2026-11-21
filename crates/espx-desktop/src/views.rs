@@ -1294,13 +1294,12 @@ impl Workspace {
             Page::Project(id) => store.session(*id)?.read(cx).board.clone(),
             Page::Board(Some(id)) => Some(id.clone()),
             Page::Board(None) => store.live.boards.first().map(|board| board.id.clone()),
-            Page::Memory => self
-                .memory
-                .as_ref()
-                .and_then(|view| view.read(cx).board().map(str::to_string)),
-            Page::Home | Page::Toolchain | Page::Agents | Page::Recordings | Page::Recording(_) => {
-                None
-            }
+            Page::Home
+            | Page::Toolchain
+            | Page::Agents
+            | Page::Recordings
+            | Page::Recording(_)
+            | Page::Memory => None,
         }
     }
 

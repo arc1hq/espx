@@ -1,13 +1,13 @@
 mod firmware;
 
-use super::{dispatch, OpenFolder};
+use super::{dispatch, navigate, OpenFolder, Page};
 use crate::live::{Opened, ProjectId};
-use crate::session::Mode;
+use crate::session::{Mode, Phase};
 use crate::store::{Firmware, Store};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Banner, Button, ButtonStyle, EmptyState, Headline, IconName, Label, Page as PageLayout, Select,
-    Tab, TabBar,
+    Banner, Button, ButtonSize, ButtonStyle, EmptyState, IconName, Label, Page as PageLayout,
+    Select, Tab, TabBar,
 };
 use firmware::Explorer;
 use gpui::{Entity, Subscription};
@@ -99,10 +99,6 @@ impl MemoryView {
         cx.notify();
     }
 
-    pub fn board(&self) -> Option<&str> {
-        self.board.as_deref()
-    }
-
     pub fn title(&self, cx: &App) -> Option<String> {
         let store = self.store.read(cx);
         let project = store.project(self.project?)?;
@@ -166,45 +162,21 @@ impl MemoryView {
                 )
             })
             .disabled(store.live.boards.is_empty());
-        let detail = opened.map_or_else(
-            || "Open a project to see what its firmware puts in flash and RAM.".to_string(),
-            |opened| {
-                opened
-                    .project
-                    .chip
-                    .map_or_else(|| "Unknown chip".to_string(), |chip| chip.name.to_string())
-            },
-        );
         h_flex()
             .flex_none()
             .px(PageLayout::MARGIN.px())
             .pt(Spacing::XLarge.px())
-            .pb(Spacing::Medium.px())
-            .gap(Spacing::Medium.px())
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(Spacing::XSmall.px())
-                    .child(Headline::new(opened.map_or_else(
-                        || "Memory".to_string(),
-                        |opened| opened.project.name.clone(),
-                    )))
-                    .child(Label::new(detail).color(Color::Muted).truncate()),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(Spacing::Small.px())
-                    .child(project_select.disabled(store.projects.is_empty()))
-                    .child(board_select),
-            )
+            .pb(Spacing::Large.px())
+            .gap(Spacing::Small.px())
+            .child(project_select.disabled(store.projects.is_empty()))
+            .child(board_select)
     }
 
     fn body(&mut self, cx: &mut Context<MemoryView>) -> AnyElement {
         let store = self.store.read(cx);
         let Some(project) = self.project.filter(|id| store.project(*id).is_some()) else {
             return blank(
+                None,
                 IconName::Memory,
                 "No project open",
                 "Open the project to see its firmware: what it puts in flash and RAM, by section, crate and symbol.",
@@ -223,11 +195,28 @@ impl MemoryView {
             .on_click(super::on_store(&self.store, move |store, cx| {
                 store.start(project, Mode::Build, cx);
             }));
+        let failed = store.session(project).and_then(|session| {
+            let session = session.read(cx);
+            match (&session.mode, &session.phase) {
+                (Mode::Build, Phase::Failed { message, .. }) => Some(
+                    Banner::new(Severity::Error, message.clone())
+                        .title("The last build failed")
+                        .end_slot(
+                            Button::new("memory-problems", "Show problems")
+                                .size(ButtonSize::Compact)
+                                .on_click(navigate(Page::Project(project))),
+                        )
+                        .into_any_element(),
+                ),
+                _ => None,
+            }
+        });
         match store.firmware(project).cloned() {
             None | Some(Firmware::Reading(None)) => PageLayout::new()
                 .child(Label::new("Reading the firmware…").color(Color::Muted))
                 .into_any_element(),
             Some(Firmware::NotBuilt) => blank(
+                failed,
                 IconName::Wrench,
                 "Not built yet",
                 "Build the project once to see what its release build puts in flash and RAM.",
@@ -237,25 +226,34 @@ impl MemoryView {
                 .child(
                     v_flex()
                         .gap(Spacing::Large.px())
+                        .children(failed)
                         .child(Banner::new(Severity::Error, error))
                         .child(div().child(rebuild)),
                 )
                 .into_any_element(),
             Some(Firmware::Reading(Some(built)) | Firmware::Ready(built)) => {
-                self.firmware_tab(project, &built, rebuild, cx)
+                self.firmware_tab(project, &built, rebuild, failed, cx)
             }
         }
     }
 }
 
-fn blank(icon: IconName, title: &str, body: &str, action: Button) -> AnyElement {
+fn blank(
+    notice: Option<AnyElement>,
+    icon: IconName,
+    title: &str,
+    body: &str,
+    action: Button,
+) -> AnyElement {
     PageLayout::new()
         .child(
-            v_flex()
-                .items_center()
-                .gap(Spacing::Large.px())
-                .child(EmptyState::new(icon, title.to_string(), body.to_string()))
-                .child(action),
+            v_flex().gap(Spacing::Large.px()).children(notice).child(
+                v_flex()
+                    .items_center()
+                    .gap(Spacing::Large.px())
+                    .child(EmptyState::new(icon, title.to_string(), body.to_string()))
+                    .child(action),
+            ),
         )
         .into_any_element()
 }
