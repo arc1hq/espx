@@ -2,6 +2,7 @@ mod button;
 mod chart;
 mod checklist;
 mod form;
+mod hex;
 mod icon;
 mod input;
 mod label;
@@ -10,9 +11,12 @@ mod list;
 mod menu;
 mod overlay;
 mod picker;
+mod pins;
 mod select;
 mod toast;
 mod toggle;
+mod usage;
+mod watch;
 
 pub use button::{
     Button, ButtonLike, ButtonSize, ButtonStyle, CopyField, IconButton, SegmentedControl,
@@ -20,6 +24,7 @@ pub use button::{
 pub use chart::{decimate, extent, ticks, value_text, AxisLabel, Chart, ChartLine};
 pub use checklist::{Checklist, ChecklistItem, StepState};
 pub use form::FormField;
+pub use hex::{ascii, decode, HexMark, HexView};
 pub use icon::{Assets, Icon, IconName, IconSize, Indicator};
 pub use input::{bind_keys as bind_input_keys, InputEvent, InputField, TextInput};
 pub use label::{
@@ -33,12 +38,17 @@ pub use list::{Details, Disclosure, List, ListItem, SettingGroup, SettingRow};
 pub use menu::{bind_keys as bind_menu_keys, ContextMenu, DropdownMenu, MenuEntry, SplitButton};
 pub use overlay::{Modal, ModalSize, Popover, Tooltip};
 pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
+pub use pins::{Direction, PinGrid, PinHeader, PinKind, PinView};
 pub use select::Select;
 pub use toast::{
     bind_keys as bind_toast_keys, CloseToast, Expiry, FocusToasts, Toast, ToastAction, ToastId,
     ToastManager, TOAST_WIDTH,
 };
 pub use toggle::{Switch, SwitchField};
+pub use usage::{
+    bytes_text, percent_text, squarify, SizeRow, Tone, Treemap, TreemapItem, UsageBar, UsageSegment,
+};
+pub use watch::WatchRow;
 
 use crate::theme::ActiveTheme;
 use gpui::{div, px, rems, App, ClickEvent, Div, Hsla, Pixels, Rems, Styled, Window};

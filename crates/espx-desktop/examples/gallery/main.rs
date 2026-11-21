@@ -1,3 +1,5 @@
+mod memory;
+
 use espx_core::chips::{Chip, CHIPS};
 use espx_desktop::fuzzy;
 use espx_desktop::settings::{SettingsStore, ThemeMode};
@@ -113,6 +115,7 @@ pub struct GalleryView {
     focus: FocusHandle,
     toasts: Entity<ToastManager>,
     acted: Option<SharedString>,
+    memory: memory::MemorySample,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -148,6 +151,7 @@ impl GalleryView {
             focus,
             toasts,
             acted: None,
+            memory: memory::MemorySample::load(),
             _subscriptions: vec![
                 events,
                 form_events,
@@ -1129,6 +1133,7 @@ impl GalleryView {
             })))
             .children(indicator_samples())
             .children(chart_sample(cx))
+            .children(memory::section(&self.memory, &cx.entity()))
             .child(Section::new("Checklist").description("Checklist and ChecklistItem: numbered steps with a progress bar."))
             .child(checklist_sample())
             .child(Section::new("Banners"))

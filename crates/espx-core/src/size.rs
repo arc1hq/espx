@@ -9,6 +9,7 @@ const APP_OFFSET: u64 = 0x1_0000;
 const DEFAULT_FLASH: u64 = 4 * 1024 * 1024;
 const LARGEST_PARTITION: u64 = 16 * 1000 * 1024;
 const STACK: &str = ".stack";
+const RESERVED: &str = "_dummy";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -49,7 +50,10 @@ pub fn measure(elf: &[u8], target: &str) -> Result<(u64, u64), String> {
         let SectionFlags::Elf { sh_flags, .. } = section.flags() else {
             continue;
         };
-        if sh_flags.0 & SHF_ALLOC.0 == 0 || section.size() == 0 {
+        if sh_flags.0 & SHF_ALLOC.0 == 0
+            || section.size() == 0
+            || section.name().is_ok_and(|name| name.ends_with(RESERVED))
+        {
             continue;
         }
         if section.file_range().is_some() {
@@ -88,18 +92,61 @@ pub fn app_partition(dir: &Path) -> Option<u64> {
     pick(&partitions, label.as_deref())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub struct Partition {
     pub name: String,
-    pub app: bool,
+    pub kind: String,
+    pub subtype: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
     pub size: u64,
+    pub encrypted: bool,
+}
+
+impl Partition {
+    pub fn is_app(&self) -> bool {
+        self.kind == "app"
+    }
+
+    pub fn end(&self) -> Option<u64> {
+        self.offset.map(|offset| offset + self.size)
+    }
+}
+
+fn subtype_name(kind: u8, subtype: u8) -> String {
+    match (kind, subtype) {
+        (0, 0x00) => "factory".to_string(),
+        (0, 0x10..=0x1f) => format!("ota_{}", subtype - 0x10),
+        (0, 0x20) => "test".to_string(),
+        (1, 0x00) => "ota".to_string(),
+        (1, 0x01) => "phy".to_string(),
+        (1, 0x02) => "nvs".to_string(),
+        (1, 0x03) => "coredump".to_string(),
+        (1, 0x04) => "nvs_keys".to_string(),
+        (1, 0x05) => "efuse".to_string(),
+        (1, 0x06) => "undefined".to_string(),
+        (1, 0x80) => "esphttpd".to_string(),
+        (1, 0x81) => "fat".to_string(),
+        (1, 0x82) => "spiffs".to_string(),
+        (1, 0x83) => "littlefs".to_string(),
+        _ => format!("{subtype:#04x}"),
+    }
+}
+
+fn kind_name(kind: u8) -> String {
+    match kind {
+        0 => "app".to_string(),
+        1 => "data".to_string(),
+        other => format!("{other:#04x}"),
+    }
 }
 
 fn pick(partitions: &[Partition], label: Option<&str>) -> Option<u64> {
     let find = |name: &str| partitions.iter().find(|p| p.name == name);
     match label {
         Some(label) => find(label),
-        None => find("factory").or_else(|| partitions.iter().find(|p| p.app)),
+        None => find("factory").or_else(|| partitions.iter().find(|p| p.is_app())),
     }
     .map(|p| p.size)
 }
@@ -112,8 +159,13 @@ pub fn csv_table(text: &str) -> Vec<Partition> {
             let fields: Vec<&str> = line.split(',').map(str::trim).collect();
             Some(Partition {
                 name: fields.first()?.to_string(),
-                app: fields.get(1)? == &"app",
+                kind: fields.get(1)?.to_string(),
+                subtype: fields.get(2)?.to_string(),
+                offset: fields.get(3).and_then(|offset| parse_size(offset)),
                 size: parse_size(fields.get(4)?)?,
+                encrypted: fields
+                    .get(5)
+                    .is_some_and(|flags| flags.contains("encrypted")),
             })
         })
         .collect()
@@ -129,10 +181,15 @@ pub fn binary_table(bytes: &[u8]) -> Vec<Partition> {
             name: String::from_utf8_lossy(&entry[12..28])
                 .trim_end_matches('\0')
                 .to_string(),
-            app: entry[2] == 0,
+            kind: kind_name(entry[2]),
+            subtype: subtype_name(entry[2], entry[3]),
+            offset: Some(u64::from(u32::from_le_bytes([
+                entry[4], entry[5], entry[6], entry[7],
+            ]))),
             size: u64::from(u32::from_le_bytes([
                 entry[8], entry[9], entry[10], entry[11],
             ])),
+            encrypted: entry[28] & 1 != 0,
         })
         .collect()
 }
@@ -233,6 +290,8 @@ mod tests {
         let binary = binary_table(&entry);
         assert_eq!(binary.len(), 1);
         assert_eq!(binary[0].name, "factory");
+        assert_eq!(binary[0].offset, Some(0x1_0000));
+        assert!(binary[0].is_app());
         assert_eq!(pick(&binary, None), Some(0x3f_0000));
         assert_eq!(parse_size("4MB"), Some(4 * 1024 * 1024));
         assert_eq!(parse_size("1M"), Some(1024 * 1024));
@@ -250,5 +309,31 @@ mod tests {
             ..size
         }
         .fits());
+    }
+
+    #[test]
+    fn the_table_read_from_the_board_matches_espflash_s_csv() {
+        let bytes = include_bytes!("../../../tests/fixtures/flash-c6-partitions.bin");
+        let csv = include_str!("../../../tests/fixtures/partitions-c6.csv");
+        let read = binary_table(bytes);
+        assert_eq!(read, csv_table(csv));
+        assert_eq!(
+            read.iter()
+                .map(|p| (p.name.as_str(), p.subtype.as_str(), p.offset, p.size))
+                .collect::<Vec<_>>(),
+            [
+                ("nvs", "nvs", Some(0x9000), 0x6000),
+                ("phy_init", "phy", Some(0xf000), 0x1000),
+                ("factory", "factory", Some(0x1_0000), 0x7f_0000),
+            ]
+        );
+        assert_eq!(read[2].end(), Some(0x80_0000));
+    }
+
+    #[test]
+    fn reserved_aliases_are_not_counted_as_ram() {
+        let bytes = include_bytes!("../../../tests/fixtures/exception-s3.elf");
+        let (_, ram) = measure(bytes, "xtensa-esp32s3-none-elf").unwrap();
+        assert_eq!(ram, 0x400 + 0x138c + 0x970 + 0x18);
     }
 }

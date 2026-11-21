@@ -1645,6 +1645,8 @@
         "rejected",
         "build_failed",
         "image_too_large",
+        "elf_unreadable",
+        "not_built",
         "board_leased",
         "board_gone",
         "not_attached",
@@ -3287,6 +3289,446 @@
         "min",
         "max",
         "last"
+      ]
+    },
+    "RegionKind": {
+      "type": "string",
+      "enum": [
+        "flash",
+        "ram",
+        "rtc"
+      ]
+    },
+    "Footprint": {
+      "type": "object",
+      "properties": {
+        "chip": {
+          "type": "string"
+        },
+        "elf": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RegionUse"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SectionUse"
+          }
+        },
+        "crates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CrateUse"
+          }
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SymbolUse"
+          }
+        }
+      },
+      "required": [
+        "chip",
+        "elf",
+        "sha256",
+        "regions",
+        "sections",
+        "crates",
+        "symbols"
+      ]
+    },
+    "RegionUse": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RegionKind"
+        },
+        "used": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "capacity": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stack": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "used"
+      ]
+    },
+    "SectionUse": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "address": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "loaded": {
+          "type": "boolean"
+        },
+        "unattributed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "region",
+        "address",
+        "size",
+        "loaded",
+        "unattributed"
+      ]
+    },
+    "CrateUse": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "region": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "symbols": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "region",
+        "bytes",
+        "symbols"
+      ]
+    },
+    "SymbolUse": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mangled": {
+          "type": "string"
+        },
+        "address": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "section": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "crate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind"
+        }
+      },
+      "required": [
+        "name",
+        "mangled",
+        "address",
+        "size",
+        "section",
+        "region",
+        "kind"
+      ]
+    },
+    "SymbolKind": {
+      "type": "string",
+      "enum": [
+        "code",
+        "data"
+      ]
+    },
+    "Partition": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "subtype": {
+          "type": "string"
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "encrypted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "subtype",
+        "size",
+        "encrypted"
+      ]
+    },
+    "BoardFlash": {
+      "type": "object",
+      "properties": {
+        "partitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Partition"
+          }
+        },
+        "app_partition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Partition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppImage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "flash_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "partitions"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "string",
+              "const": "current_build"
+            }
+          },
+          "required": [
+            "identity"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "identity": {
+              "type": "string",
+              "const": "other_build"
+            }
+          },
+          "required": [
+            "identity",
+            "project",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "identity": {
+              "type": "string",
+              "const": "other"
+            }
+          },
+          "required": [
+            "identity",
+            "project",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "string",
+              "const": "no_descriptor"
+            }
+          },
+          "required": [
+            "identity"
+          ]
+        }
+      ]
+    },
+    "AppImage": {
+      "type": "object",
+      "properties": {
+        "chip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segments": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "entry": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "flash_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "hash_appended": {
+          "type": "boolean"
+        },
+        "descriptor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppDescriptor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "segments",
+        "entry",
+        "hash_appended"
+      ]
+    },
+    "AppDescriptor": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "idf_version": {
+          "type": "string"
+        },
+        "secure_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "elf_sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "time",
+        "date",
+        "idf_version",
+        "secure_version",
+        "elf_sha256"
       ]
     }
   }

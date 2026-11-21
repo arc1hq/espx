@@ -146,6 +146,14 @@ pub enum Error {
     #[error("the image is {flash} bytes and the app partition holds {partition}. Shrink the firmware (opt-level = \"z\", fewer features), or give it a bigger partition with `[flash] size` or a partition table in espflash.toml.")]
     ImageTooLarge { flash: u64, partition: u64 },
 
+    #[error(
+        "could not read the firmware {path}: {detail}. Build the project again with `espx build`."
+    )]
+    ElfUnreadable { path: String, detail: String },
+
+    #[error("{0} has no release build yet. Run `espx build` first.")]
+    NotBuilt(String),
+
     #[error("{board} is leased by {holder}. Wait for it to be released, or pick another board from `espx devices`.")]
     BoardLeased { board: String, holder: String },
 
@@ -259,6 +267,8 @@ pub enum ErrorCode {
     Rejected,
     BuildFailed,
     ImageTooLarge,
+    ElfUnreadable,
+    NotBuilt,
     BoardLeased,
     BoardGone,
     NotAttached,
@@ -333,6 +343,8 @@ impl Error {
             Error::Rejected { .. } => ErrorCode::Rejected,
             Error::BuildFailed { .. } => ErrorCode::BuildFailed,
             Error::ImageTooLarge { .. } => ErrorCode::ImageTooLarge,
+            Error::ElfUnreadable { .. } => ErrorCode::ElfUnreadable,
+            Error::NotBuilt(..) => ErrorCode::NotBuilt,
             Error::BoardLeased { .. } => ErrorCode::BoardLeased,
             Error::BoardGone { .. } => ErrorCode::BoardGone,
             Error::NotAttached(..) => ErrorCode::NotAttached,

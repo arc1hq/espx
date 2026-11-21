@@ -37,6 +37,7 @@ pub struct Chart {
     title: Option<SharedString>,
     x_axis: bool,
     y_ticks: usize,
+    sparkline: bool,
 }
 
 impl Chart {
@@ -55,7 +56,14 @@ impl Chart {
             title: None,
             x_axis: true,
             y_ticks: 4,
+            sparkline: false,
         }
+    }
+
+    #[must_use]
+    pub fn sparkline(mut self) -> Chart {
+        self.sparkline = true;
+        self
     }
 
     #[must_use]
@@ -129,7 +137,7 @@ pub fn value_text(value: f64, step: f64) -> String {
     format!("{value:.decimals$}")
 }
 
-fn narrow(value: f64) -> f32 {
+pub(crate) fn narrow(value: f64) -> f32 {
     Pixels::from(value) / px(1.)
 }
 
@@ -406,8 +414,41 @@ fn x_axis(ticks: &[f64], step: f64, (from, to): (f64, f64), label: &AxisLabel) -
         .children(labels)
 }
 
+fn sparkline(lines: Vec<ChartLine>, x: (f64, f64)) -> AnyElement {
+    let y = extent(&lines);
+    let drawing = Drawing {
+        grid: Vec::new(),
+        grid_color: gpui::transparent_black(),
+        marks: Vec::new(),
+        mark_color: gpui::transparent_black(),
+        lines,
+        x,
+        y,
+    };
+    canvas(
+        |_, _, _| {},
+        move |area, (), window, _| drawing.paint(area, window),
+    )
+    .size_full()
+    .into_any_element()
+}
+
 impl RenderOnce for Chart {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.sparkline {
+            return div()
+                .id(self.id)
+                .size_full()
+                .min_w_0()
+                .child(sparkline(self.lines, (self.from, self.to)))
+                .into_any_element();
+        }
+        self.full(window, cx)
+    }
+}
+
+impl Chart {
+    fn full(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Hover::default());
         let hover = state.read(cx).at;
         let bounds = Rc::clone(&state.read(cx).bounds);
@@ -506,6 +547,7 @@ impl RenderOnce for Chart {
                         column.child(x_axis(&x_ticks, x_step, x, &self.x_label))
                     }),
             )
+            .into_any_element()
     }
 }
 

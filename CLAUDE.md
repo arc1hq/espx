@@ -130,14 +130,34 @@ crates/espx-core/
                    flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose)
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status
-    fetch.rs       curl + sha256 + tar + rename, shared by update and tools
+    fetch.rs       curl + sha256 + tar + rename, shared by update and tools; sha256_bytes, hex
     lease.rs       Lease (wire) and Leases, the hub's table of board leases
     tools.rs       Tool enum, versions, install, esp-generate and espup calls
     rustup.rs      toolchain/target/component lists (targets and components of
                    RISCV_TOOLCHAIN, `stable`), add, version parsers
     cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash,
                    flash_logged (piped, with espflash's connection log for progress)
-    size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml
+    size.rs        Size: image and static RAM from the ELF sections, the app partition from espflash.toml;
+                   Partition (name, kind, subtype, offset, size, encrypted) from a CSV or binary table
+    memory.rs      the memory map per chip, transcribed from esp-hal's ld/<chip>/memory.x: Region
+                   (name, RegionKind flash, RAM or RTC, its address windows, its usable size),
+                   regions, region_of, readable (a live read that stays inside one RAM or RTC window)
+    footprint.rs   Footprint: an ELF's use of each Region (RegionUse: used, capacity, the stack),
+                   its sections (SectionUse, the bytes no symbol covers), its symbols (SymbolUse:
+                   demangled name, mangled, address, size, section, region, crate, Kind code or
+                   data) and crates (CrateUse per region); parse, read (with the ELF's sha256),
+                   crate_of, symbols_in, crates_in, data_symbols, find (a static by name)
+    image.rs       the app image on flash: AppImage (header: chip, segments, entry, flash size,
+                   hash_appended) and AppDescriptor (project, version, time, date, idf_version,
+                   elf_sha256), parse_app, parse_descriptor, app_partition, Identity
+                   (CurrentBuild, OtherBuild, Other, NoDescriptor) and identify, BoardFlash and
+                   board_flash (the partition table and the app head read from a board)
+    gpio.rs        GpioMap per chip (the IO_MUX and GPIO register blocks, one span to read, the
+                   IO_MUX functions and signal names, transcribed from esp-hal's metadata), pins and
+                   pin (PinState: level, PinDirection, the driven level, the IO_MUX function, a
+                   label such as UART0 TX, the Pad's pull, input enable and drive, the output
+                   signal, the input signals routed from the pin, the raw words), friendly
+    probe.rs       probe-rs's output: parse_words (a b32 read), parse_bytes (a b8 read)
     espflash.rs    Usb, Port, Device, board-info parser, FlashProgress (the flash output: the image size,
                    Written segments from the connection log, debug records hidden), monitor/erase/info calls
     board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
@@ -284,11 +304,27 @@ crates/espx-desktop/
       chart.rs     Chart (ChartLine: a name, a colour and points; round ticks on both axes,
                    how many on the y axis, the x axis optional, a title, marks, a hairline
                    and a readout of every line under the pointer), ticks,
-                   value_text, extent, decimate (first, min, max and last point per bucket)
+                   value_text, extent, decimate (first, min, max and last point per bucket);
+                   sparkline (the line alone: no axes, border or readout)
       checklist.rs Checklist (title, "N of M", a ProgressBar, end slot) and ChecklistItem
                    (StepState Done, Busy, Waiting or Todo; numbered by position; the first
                    unfinished one is current and highlighted; done ones collapse to one
                    muted line; actions sit under the description)
+      usage.rs     bytes_text, percent_text, Tone (a series colour, muted or warning), UsageBar
+                   (UsageSegment per part of a capacity, the used and whole in a summary or one
+                   given, a legend, a note, a tooltip and a click per segment), squarify (the
+                   squarified treemap layout, a pure function), Treemap (TreemapItem tiles placed
+                   from the measured width, labels when a tile has room), SizeRow (a row with
+                   its size as a bar behind it)
+      hex.rs       HexView (a uniform_list of 16-byte rows: address, bytes, ASCII; HexMark ranges
+                   in a tone with a tooltip, changed bytes, a click or Shift-click selection kept
+                   by element id, the decode footer), decode (u8 to f64 little-endian and
+                   ASCII), ascii
+      pins.rs      PinView (label, GPIO, PinKind, level, Direction, function tag, changed), PinHeader
+                   (a board's two header columns in physical order around its outline, a
+                   click per GPIO pin, the selected pin) and PinGrid (every GPIO in columns)
+      watch.rs     WatchRow: a ListItem with a sparkline, the value (marked when it changed,
+                   dim when stale), controls such as a type Select, and an expanded part below
       toggle.rs    Switch: an on/off toggle, a tab stop that Space or Enter flips; SwitchField
                    (a switch with a title and description that toggle it too)
       menu.rs      the menu behind Select, DropdownMenu and ContextMenu: MenuState (open,
@@ -511,10 +547,13 @@ crates/espx-desktop/
                    the context copy): the status strip and the Output, Problems and Details
                    tabs (crates, the esp-hal examples link, agent context)
   examples/
-    gallery.rs     the component gallery, Zed's storybook: GalleryView (every ui component
+    gallery/
+      main.rs      the component gallery, Zed's storybook: GalleryView (every ui component
                    and theme token, a live TextInput and chip Picker, a bar that switches
                    between every theme and the mode) in its own window;
                    `cargo run -p espx-desktop --example gallery`, never part of the app
+      memory.rs    MemorySample and section: the Memory page's four tabs (firmware map, the
+                   board's flash, watched statics, pins) composed from the memtest fixtures
 crates/espx-cli/
   src/
     main.rs        module decls, run() dispatch, exit-code mapping
@@ -590,9 +629,9 @@ espx-desktop: main → settings_ui → views → (store, creation) → (session,
                       ↓
 espx-mcp:     server → tools → (shape, jobs, replay)
                       ↓
-espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording, plot) → (env, fetch, exec)
+espx-core:    (scaffold, setup, uninstall, watch) → hub → (config, audit, clients, board, tools, cargo, espflash, rustup, update, chips, lease, monitor, recording, plot, footprint, image, gpio, probe) → (env, fetch, exec)
                                                           ↓                                                   ↓
-                                                 error, paths, manifest, shell, size             decode → (defmt, backtrace, boot)
+                                                 error, paths, manifest, shell, size, memory     decode → (defmt, backtrace, boot)
 ```
 
 Interfaces depend on the core; the core knows nothing about any interface,
@@ -1696,6 +1735,53 @@ tool versions are pinned there, not in this repository.
 `fetch::target_triple` lists the three targets the mirror ships (no Intel
 mac).
 
+**The memory inspector's data.** `core::memory` is the map: one `Region`
+table per chip id (not per Rust target, because the C6 and H2 share
+`riscv32imac` and differ in RAM), transcribed from esp-hal 1.1.2's
+`ld/<chip>/memory.x`, each region with the address windows it is reached
+through (the S3's IRAM and DRAM are one SRAM seen twice, so they are one
+region) and its usable size. `footprint::parse` places every allocated
+section with a size in the region whose window holds its address: flash
+counts every section with file contents, so `.data`, `.rwtext` and `.trap`
+count in flash as their initial values and in RAM as themselves; RAM and RTC
+count what lives there except `.stack`, which esp-hal sizes to all the DRAM
+left and which `RegionUse.stack` reports instead ("the rest goes to the
+stack"). Sections named `*_dummy` are the linker's reservations of the other
+alias of a shared SRAM (`.rwdata_dummy` on the S3 holds DRAM back for
+`.rwtext`'s IRAM) and count nowhere; `size::measure` skips them too, and a
+test holds the footprint's flash and RAM totals equal to `size::measure` on
+every ELF fixture, so the map never disagrees with `ImageTooLarge`. Symbols
+come from the ELF's symbol table (functions, objects, and sized untyped ones
+by their section's flags), demangled with `addr2line::demangle_auto`; aliases
+at one address count once. A symbol's crate is the first path segment of its
+demangled name, after `<`, `&`, `mut `, `dyn ` and the like; a name without a
+path (`main`, `esp_app_desc`, C and assembler symbols) has none and shows as
+Other. A section's `unattributed` bytes are what no symbol covers (padding,
+literals).
+
+The firmware on a board is named by its app descriptor. esp-hal's
+`esp_app_desc!()` leaves `app_elf_sha256` zero in the ELF, but espflash
+writes the SHA-256 of the ELF file into it when it builds the image, so the
+board's descriptor equals `sha256` of the project's ELF exactly when the board
+runs that build (`memtest-c6.elf` and `flash-c6-app-head.bin` are such a
+pair). `image::identify` says `CurrentBuild` then, `OtherBuild` when only the
+project name matches (or the hash is zero), `Other` for another project and
+`NoDescriptor` when the app partition holds no image or no descriptor; it
+never guesses older or newer. The descriptor's time and date are when
+esp-bootloader-esp-idf was compiled, not the app, so they are shown only as
+the descriptor's. Header byte 3 holds the flash size, which espflash sets for
+the board it flashes, so two images of one ELF differ there.
+
+`core::gpio` decodes one read of the IO_MUX and GPIO blocks
+(`GpioMap::span`, `0x60090000` for 1396 words on the C6; one b32 read over
+the reserved hole between them works) into a `PinState` per GPIO. A pin's
+label is a fixed use (USB D-/D+, the flash pins), else its IO_MUX function
+when `MCU_SEL` is not GPIO and the table names it, else the GPIO matrix's
+output signal, else the first input signal routed from it, each through
+`friendly` (`U0TXD` is UART0 TX). The C6's function-0 defaults that a reset
+leaves on the pads (SDIO, the JTAG MT pins) are left out of the table, so an
+unused pin does not read as SDIO; UART0 stays, because the ROM uses it.
+
 **The desktop app.** It follows Zed's structure for gpui code. State lives
 in a model entity, `store::Store`, which calls the core the way an op does
 and owns its wording; `views::Workspace` holds an `Entity<Store>`, observes
@@ -2496,7 +2582,7 @@ are a semantic `ui::Color` (`Muted`, `Placeholder`, `Error`, `Chrome`, ..),
 resolved against the active theme when the component renders; layout code
 that needs a raw token reads `cx.theme().colors()` or `.status()`. A new
 component goes in the `ui/` file of its kind and onto the gallery
-(`examples/gallery.rs`), so both themes can be checked in one place. The
+(`examples/gallery/main.rs`), so both themes can be checked in one place. The
 design system is the package's library rather than modules of the binary
 for the same reason Zed keeps `ui` in its own crate and the storybook in
 another: a component's builder methods are its API, and some are used only

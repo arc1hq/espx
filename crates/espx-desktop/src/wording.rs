@@ -159,6 +159,8 @@ fn worded(code: ErrorCode, message: &str) -> String {
         ErrorCode::Rejected => "The board printed a line that was not expected.",
         ErrorCode::BuildFailed => "The build failed. The output says why.",
         ErrorCode::ImageTooLarge => "The firmware is larger than the app partition.",
+        ErrorCode::ElfUnreadable => "Could not read the firmware file. Build the project again.",
+        ErrorCode::NotBuilt => "The project has not been built yet. Build it first.",
         ErrorCode::BoardLeased => "The board is in use. Try again once it is done.",
         ErrorCode::BoardGone => {
             "The board did not come back. Press its reset button or plug it in again."
