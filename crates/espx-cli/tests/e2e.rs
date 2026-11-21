@@ -330,6 +330,19 @@ fn probe_reads_memory_and_pins_through_the_hub() {
         address,
         length: 4 * words,
     }));
+    let other_process_idles = std::time::Instant::now() + IDLE + std::time::Duration::from_secs(3);
+    while matches!(
+        hub.probe(&id, &chip, &spans, None),
+        Err(espx_core::error::Error::BoardLeased { holder, .. }) if holder == "another espx process"
+    ) {
+        assert!(
+            std::time::Instant::now() < other_process_idles,
+            "another espx process keeps probing the board"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    std::thread::sleep(IDLE + std::time::Duration::from_secs(2));
+    assert!(!hub.probing(&id));
     let started = std::time::Instant::now();
     let first = hub.probe(&id, &chip, &spans, None).unwrap();
     let opened = started.elapsed();
