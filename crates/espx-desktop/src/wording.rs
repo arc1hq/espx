@@ -120,8 +120,17 @@ fn too_large(flash: u64, partition: u64, basis: PartitionBasis) -> String {
         ),
         PartitionBasis::Assumed => format!(
             "{sizes} if the board has {} of flash, which the app assumes until it knows the board's. If the board's flash is bigger, read the board on the Memory page's Flash tab or set its flash size in espflash.toml, then build again. Otherwise make the firmware smaller, with opt-level = \"z\" or fewer features.",
-            bytes_text(ASSUMED_FLASH)
+            flash_text(ASSUMED_FLASH)
         ),
+    }
+}
+
+fn flash_text(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    if bytes.is_multiple_of(MIB) {
+        format!("{} MB", bytes / MIB)
+    } else {
+        bytes_text(bytes)
     }
 }
 
@@ -130,7 +139,7 @@ pub fn partition_size(flash: u64, partition: AppPartition) -> String {
     match partition.basis {
         PartitionBasis::Assumed => format!(
             "{sizes}, if the board has {} of flash",
-            bytes_text(ASSUMED_FLASH)
+            flash_text(ASSUMED_FLASH)
         ),
         PartitionBasis::ProjectTable
         | PartitionBasis::ProjectFlash
@@ -155,13 +164,13 @@ pub fn measured_against(
         PartitionBasis::BoardFlash => match (board_flash, board) {
             (Some(flash), Some(board)) => format!(
                 "The app partition is the one espflash makes for the {} of flash on {board}.",
-                bytes_text(flash)
+                flash_text(flash)
             ),
             _ => "The app partition is the one espflash makes for the board's flash.".to_string(),
         },
         PartitionBasis::Assumed => format!(
             "The board's flash size is not known yet, so this assumes {}. {}",
-            bytes_text(ASSUMED_FLASH),
+            flash_text(ASSUMED_FLASH),
             if board.is_some() {
                 "Read the board on the Flash tab to measure against its own."
             } else {
@@ -487,11 +496,11 @@ mod tests {
         assert_eq!(partition_size(98_256, board), "96 KB of 7.9 MB");
         assert_eq!(
             partition_size(98_256, assumed),
-            "96 KB of 3.9 MB, if the board has 4.0 MB of flash"
+            "96 KB of 3.9 MB, if the board has 4 MB of flash"
         );
         assert_eq!(
             measured_against(board, Some(8 << 20), Some("ESP32-C6-DevKitC-1")),
-            "The app partition is the one espflash makes for the 8.0 MB of flash on ESP32-C6-DevKitC-1."
+            "The app partition is the one espflash makes for the 8 MB of flash on ESP32-C6-DevKitC-1."
         );
         let table = AppPartition {
             size: 1 << 20,
@@ -505,7 +514,7 @@ mod tests {
         ] {
             plain(&measured_against(partition, None, board));
         }
-        assert!(measured_against(assumed, None, None).contains("assumes 4.0 MB"));
+        assert!(measured_against(assumed, None, None).contains("assumes 4 MB"));
     }
 
     #[test]
