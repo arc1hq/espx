@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 (2026-11-22) cli, desktop
+
 ### Memory inspector and serial plot
 
 espx shows what the release build puts in flash and RAM, reads the board's flash to tell which firmware it runs, and reads a running board's statics and pins with probe-rs over the chip's built-in USB-JTAG. Lines of numbers in the serial output become a live chart.

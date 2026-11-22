@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "espx-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "colored",
@@ -1531,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "espx-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "addr2line",
  "defmt-decoder",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "espx-desktop"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "espx-core",
  "gpui",
@@ -1562,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "espx-mcp"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "espx-core",
  "regex-lite",
