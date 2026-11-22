@@ -6,7 +6,7 @@
 
 ### Memory inspector and serial plot
 
-espx shows what the release build puts in flash and RAM, reads the board's flash to tell which firmware it runs, and reads a running board's statics and pins with probe-rs over the chip's built-in USB-JTAG. Lines of numbers in the serial output become a live chart.
+See what your firmware puts in flash and RAM, read a running board's memory and pins over USB-JTAG, and chart the numbers it prints.
 
 #### Added
 
