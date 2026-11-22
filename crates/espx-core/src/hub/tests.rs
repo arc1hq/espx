@@ -1606,7 +1606,18 @@ fn a_probe_session_in_another_process_holds_off_its_flashes() {
         theirs.probe(&board, "esp32c6", &[COUNTER], None),
         Err(Error::BoardLeased { holder, .. }) if holder == "another espx process"
     ));
-    let refused = theirs.flash(&board, &project(), FlashOptions::default(), &mut |_| {});
+    let reading = AtomicBool::new(true);
+    let refused = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while reading.load(Ordering::Relaxed) {
+                let _ = ours.probe(&board, "esp32c6", &[COUNTER], None);
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        let refused = theirs.flash(&board, &project(), FlashOptions::default(), &mut |_| {});
+        reading.store(false, Ordering::Relaxed);
+        refused
+    });
     assert!(
         matches!(&refused, Err(Error::BoardLeased { holder, .. }) if holder == "another espx process"),
         "{refused:?}"
