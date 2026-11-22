@@ -224,27 +224,31 @@ impl Store {
 
     pub fn flash_size_of(&self, board: &str, cx: &gpui::App) -> Option<u64> {
         let key = board.to_ascii_lowercase();
-        self.board_flash
+        let read = self
+            .board_flash
             .get(&key)
             .and_then(|read| read.as_ref().ok())
-            .and_then(|read| read.read.flash_size)
-            .or_else(|| {
-                self.board_info
-                    .get(&key)
-                    .and_then(|info| info.as_ref().ok())
-                    .and_then(espflash::BoardInfo::flash_bytes)
+            .and_then(|read| read.read.flash_size);
+        if BoardId(board.to_string()).is_path() {
+            return read;
+        }
+        read.or_else(|| {
+            self.board_info
+                .get(&key)
+                .and_then(|info| info.as_ref().ok())
+                .and_then(espflash::BoardInfo::flash_bytes)
+        })
+        .or_else(|| {
+            self.sessions.values().find_map(|running| {
+                let session = running.session.read(cx);
+                session
+                    .board
+                    .as_deref()
+                    .is_some_and(|known| known.eq_ignore_ascii_case(board))
+                    .then_some(session.board_flash)
+                    .flatten()
             })
-            .or_else(|| {
-                self.sessions.values().find_map(|running| {
-                    let session = running.session.read(cx);
-                    session
-                        .board
-                        .as_deref()
-                        .is_some_and(|known| known.eq_ignore_ascii_case(board))
-                        .then_some(session.board_flash)
-                        .flatten()
-                })
-            })
+        })
     }
 
     pub fn flash_sizes(&self, cx: &gpui::App) -> HashMap<String, u64> {

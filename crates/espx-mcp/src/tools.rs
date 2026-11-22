@@ -84,6 +84,9 @@ impl Shared {
     }
 
     pub fn remember_flash(&self, board: &str, size: Option<u64>) {
+        if BoardId(board.to_string()).is_path() {
+            return;
+        }
         if let Some(size) = size {
             self.flash_sizes
                 .lock()

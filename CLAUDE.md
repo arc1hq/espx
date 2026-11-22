@@ -196,7 +196,8 @@ crates/espx-core/
                    Written segments from the connection log, debug records hidden), monitor/erase/info calls,
                    read_flash (into a file), read_flash_bytes (through a temp file), check_range and
                    FLASH_LIMIT, flash_bytes (the flash size espflash reports)
-    board.rs       BoardId, port enumeration (serialport), resolve, the hotplug watch
+    board.rs       BoardId (is_path: no USB serial number), port enumeration (serialport), resolve,
+                   the hotplug watch
     manifest.rs    parse latest.txt and tools.txt (flat key=value), is_newer
     update.rs      Product (cli, desktop), the update check for either (latest.txt), download
                    (sha256, then the minisign signature and its trusted comment), the CLI's
@@ -1969,7 +1970,11 @@ remembers what its `board_info`, `board_firmware`, `flash_read`, `flash` and
 `build` and `memory_map` look up the board the project would flash to,
 `flash_for`, which never fails a call). The CLI keeps nothing between runs,
 so `espx build`, `espx memory size` and the CLI's flash gate use
-espflash.toml or the assumption, and say so.
+espflash.toml or the assumption, and say so. A board without a USB serial number
+is known by its port path (`BoardId::is_path`), and another board can take
+that port, so for it only a reading that the unplug clears counts: the app's
+flash read of it (`BoardRead`, dropped on unplug), never its board info or a
+session's flash, and the MCP server remembers nothing for it.
 
 `ImageTooLarge` measures against the same partition, the assumption
 included. With a known partition it refuses exactly what espflash would.

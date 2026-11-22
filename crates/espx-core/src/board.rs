@@ -33,6 +33,16 @@ impl BoardId {
         &self.0
     }
 
+    pub fn is_path(&self) -> bool {
+        let id = self.0.as_str();
+        id.starts_with('/')
+            || id
+                .get(..3)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("COM"))
+                && id.len() > 3
+                && id[3..].bytes().all(|byte| byte.is_ascii_digit())
+    }
+
     pub fn file_name(&self) -> String {
         self.0
             .chars()
@@ -248,6 +258,16 @@ mod tests {
             }),
             port(usb_info("/dev/cu.usbserial-1", 0xBEEF, None)),
         ]
+    }
+
+    #[test]
+    fn an_id_without_a_serial_number_is_the_port_path() {
+        assert!(BoardId("/dev/cu.usbserial-0001".into()).is_path());
+        assert!(BoardId("COM3".into()).is_path());
+        assert!(!BoardId("C0:4E:30:37:1B:BC".into()).is_path());
+        assert!(!BoardId("COMET".into()).is_path());
+        let bridged = BoardId::of(&port(usb_info("/dev/cu.usbserial-0001", 0x10C4, None)));
+        assert!(bridged.is_path());
     }
 
     #[test]
