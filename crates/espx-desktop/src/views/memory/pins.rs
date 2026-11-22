@@ -188,7 +188,7 @@ impl MemoryView {
         });
         let grid = PinGrid::new("memory-grid")
             .columns(if popover.is_some() && header.is_none() {
-                3
+                2
             } else {
                 4
             })
