@@ -1862,11 +1862,17 @@ then the merged `tools.json`, and checks `/v1/tools.txt` and each archive
 on espx.dev (three minutes for the Worker's 60 s cache). The other tools in
 the index are left as they are, a tool already published at that version is
 skipped, and an archive already in the bucket with other bytes is refused,
-so a published checksum never changes. `--from <mirror>` copies every tool
-another mirror's `/v1/tools.txt` lists byte for byte, each archive checked
-against that mirror's sha256 and size; that is how the archives came over
-from esparc.arc1.io. `--staging` writes the `staging/` keys and `--dry-run`
-uploads nothing. The archives are checked by sha256 over HTTPS, not signed.
+so a published checksum never changes. Packing is reproducible (the binary
+alone in a ustar archive, owner root, a fixed 2000-01-01 time, no extended
+attributes, gzip without a timestamp), so a run that failed after some
+uploads can be run again: it finds the same bytes in the bucket and goes
+on. `--from <mirror>` copies every tool another mirror's `/v1/tools.txt`
+lists byte for byte, each archive checked against that mirror's sha256 and
+size, and never replaces a newer published version with an older one; that
+is how the archives came over from esparc.arc1.io. `--staging` writes the
+`staging/` keys, each one recorded in `~/.espx-release/staging-keys` so
+`scripts/release --staging --clean` deletes them, and `--dry-run` uploads
+nothing. The archives are checked by sha256 over HTTPS, not signed.
 `fetch::target_triple` lists the three targets the mirror ships (no Intel
 mac).
 
@@ -1988,7 +1994,11 @@ size is known only once espflash has reported it to this process. The app
 takes it from the board's flash read on the Flash tab
 (`FlashRead.flash_size`), its board info (`BoardInfo::flash_bytes`) and the
 `Flash size:` line of its own Run or Flash (`Flashed::board_flash`, kept
-as `RunSession.board_flash`), through `Store::flash_size_of`. The MCP server
+as `RunSession.board_flash`), through `Store::flash_size_of`. A flash's line
+counts only when espflash.toml sets no flash size or table and no extra
+arguments were passed, because espflash prints the size it was told, not
+the one it detected, and a 16 MB setting on an 8 MB board would otherwise
+pass images espflash then refuses. The MCP server
 remembers what its `board_info`, `board_firmware`, `flash_read`, `flash` and
 `run` saw per board for as long as it runs (`Shared::remember_flash`;
 `build` and `memory_map` look up the board the project would flash to,

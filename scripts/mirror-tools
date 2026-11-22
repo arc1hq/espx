@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const zlib = require("node:zlib");
 
 const BUCKET = "espx-releases";
 const TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
@@ -37,6 +38,9 @@ const UPSTREAM = {
   },
 };
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+const FILE = /^[0-9A-Za-z][0-9A-Za-z._+-]*$/;
+const PACKED_AT = new Date("2000-01-01T00:00:00Z");
+const STAGING_LEDGER = path.join(os.homedir(), ".espx-release", "staging-keys");
 const PUBLISHED_WAIT_MS = 3 * 60 * 1000;
 
 function say(message) {
@@ -116,7 +120,12 @@ function r2Get(work, key, out) {
   die(`could not read ${BUCKET}/${key}`);
 }
 
-function r2Put(work, key, file, type) {
+function r2Put(work, key, file, type, staging) {
+  if (staging) {
+    if (!key.startsWith("staging/")) die(`refusing to write ${key} in a staging run`);
+    fs.mkdirSync(path.dirname(STAGING_LEDGER), { recursive: true });
+    fs.appendFileSync(STAGING_LEDGER, `${key}\n`);
+  }
   say(`upload ${key}`);
   const result = wrangler(work, [
     "r2", "object", "put", `${BUCKET}/${key}`, "--file", file, "--content-type", type, "--remote",
@@ -125,6 +134,24 @@ function r2Put(work, key, file, type) {
     process.stderr.write(`${result.stdout}${result.stderr}`);
     die(`could not upload ${BUCKET}/${key}`);
   }
+}
+
+function split(version) {
+  const plain = version.replace(/^v/, "");
+  const cut = plain.search(/[-+]/);
+  const numbers = (cut === -1 ? plain : plain.slice(0, cut)).split(".").map((part) => Number(part) || 0);
+  return { numbers, prerelease: cut !== -1 };
+}
+
+function compareVersions(a, b) {
+  const left = split(a);
+  const right = split(b);
+  for (let index = 0; index < Math.max(left.numbers.length, right.numbers.length); index += 1) {
+    const difference = (left.numbers[index] ?? 0) - (right.numbers[index] ?? 0);
+    if (difference !== 0) return Math.sign(difference);
+  }
+  if (left.prerelease === right.prerelease) return 0;
+  return left.prerelease ? -1 : 1;
 }
 
 function sha256(bytes) {
@@ -218,6 +245,9 @@ async function copied(work, from, index) {
       if (!artifact.file || !artifact.sha256 || !artifact.url || !Number.isSafeInteger(artifact.size)) {
         die(`${from} lists ${name} for ${target} without a file, sha256, size and url`);
       }
+      if (!VERSION.test(found[key]) || !FILE.test(artifact.file) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) {
+        die(`${from} lists ${name} for ${target} with a version, file or sha256 espx cannot use`);
+      }
       listed[name] ??= { version: found[key], artifacts: {} };
       if (listed[name].version !== found[key]) {
         die(`${from} lists ${name} at ${listed[name].version} and ${found[key]}`);
@@ -232,6 +262,11 @@ async function copied(work, from, index) {
     if (!UPSTREAM[name]) die(`${from} lists ${name}, which espx does not know`);
     if (samePublished(index, name, tool.version, tool.artifacts)) {
       say(`${name} ${tool.version}: already published with the same archives`);
+      continue;
+    }
+    const published = index.tools[name]?.version;
+    if (published && compareVersions(published, tool.version) > 0) {
+      say(`${name}: ${from} lists ${tool.version}, older than the published ${published}; kept ${published}`);
       continue;
     }
     const archives = {};
@@ -293,10 +328,18 @@ async function repackaged(work, wanted, index, strip) {
       }
       const file = `${name}-${version}-${target}.tar.gz`;
       const archive = path.join(work, "files", file);
-      const packed = run("tar", ["-czf", archive, "-C", stage, name], {
-        env: { ...process.env, COPYFILE_DISABLE: "1" },
-      });
-      if (packed.status !== 0) die(`could not pack ${file}`);
+      const tarball = path.join(stage, `${name}.tar`);
+      fs.utimesSync(binary, PACKED_AT, PACKED_AT);
+      const packed = run(
+        "tar",
+        [
+          "--format", "ustar", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root",
+          "--no-xattrs", "--no-acls", "--no-mac-metadata", "-cf", tarball, "-C", stage, name,
+        ],
+        { env: { ...process.env, COPYFILE_DISABLE: "1" } },
+      );
+      if (packed.status !== 0) die(`could not pack ${file}: ${packed.stderr}`);
+      fs.writeFileSync(archive, zlib.gzipSync(fs.readFileSync(tarball), { level: 9 }));
       archives[target] = { file, path: archive };
     }
     tools.push({ name, version, archives });
@@ -317,7 +360,7 @@ function described(tool) {
   };
 }
 
-function upload(work, prefix, tool, entry) {
+function upload(work, prefix, tool, entry, staging) {
   for (const target of TARGETS) {
     const archive = tool.archives[target];
     const key = `${prefix}tools/${tool.name}/${tool.version}/${archive.file}`;
@@ -329,7 +372,7 @@ function upload(work, prefix, tool, entry) {
       }
       die(`${key} is in the bucket with other bytes; files never change once uploaded`);
     }
-    r2Put(work, key, archive.path, "application/gzip");
+    r2Put(work, key, archive.path, "application/gzip", staging);
   }
 }
 
@@ -406,8 +449,8 @@ async function main() {
     return;
   }
 
-  for (const tool of tools) upload(work, prefix, tool, changed[tool.name]);
-  r2Put(work, `${prefix}tools.json`, indexFile, "application/json");
+  for (const tool of tools) upload(work, prefix, tool, changed[tool.name], options.staging);
+  r2Put(work, `${prefix}tools.json`, indexFile, "application/json", options.staging);
   await verify(base, changed);
   fs.rmSync(work, { recursive: true, force: true });
   say(`published ${Object.entries(changed).map(([name, entry]) => `${name} ${entry.version}`).join(", ")}`);

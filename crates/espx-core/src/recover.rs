@@ -1,6 +1,7 @@
 use crate::error::Error;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 pub const RETRY_BAUD: u32 = 115_200;
 
@@ -75,8 +76,12 @@ impl Flashed {
         }
     }
 
-    pub fn board_flash(&self) -> Option<u64> {
-        crate::espflash::flash_bytes(&self.lines.join("\n"))
+    pub fn board_flash(&self, project_dir: &Path, extra: &[String]) -> Option<u64> {
+        let detected = extra.is_empty()
+            && crate::size::flash_config(project_dir) == crate::size::FlashConfig::Detected;
+        detected
+            .then(|| crate::espflash::flash_bytes(&self.lines.join("\n")))
+            .flatten()
     }
 }
 
@@ -177,6 +182,29 @@ pub fn diagnose(error: &Error, lines: &[String], retried: bool) -> Option<NeedsH
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flash_reports_the_board_s_flash_only_when_nothing_set_its_size() {
+        let dir = std::env::temp_dir().join(format!("espx-flashed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let flashed = Flashed {
+            result: Ok(()),
+            lines: include_str!("../../../tests/fixtures/flash-c6-progress.txt")
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            retried: false,
+        };
+        assert_eq!(flashed.board_flash(&dir, &[]), Some(8 * 1024 * 1024));
+        assert_eq!(
+            flashed.board_flash(&dir, &["--flash-size".to_string()]),
+            None
+        );
+        std::fs::write(dir.join("espflash.toml"), "[flash]\nsize = \"16MB\"\n").unwrap();
+        assert_eq!(flashed.board_flash(&dir, &[]), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(str::to_string).collect()

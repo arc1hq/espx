@@ -1281,7 +1281,7 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     let from = session.and_then(|session| call.hub(board.as_str()).end(session).ok());
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     call.shared
-        .remember_flash(&target.id, flashed.board_flash());
+        .remember_flash(&target.id, flashed.board_flash(&project.dir, &args.extra));
     if let Err(error) = &flashed.result {
         return flash_failure(error, &flashed, &target.port);
     }
@@ -1816,7 +1816,7 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
     let from = call.hub(board.as_str()).end(session)?;
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
     call.shared
-        .remember_flash(&target.id, flashed.board_flash());
+        .remember_flash(&target.id, flashed.board_flash(&project.dir, &args.extra));
     if let Err(error) = &flashed.result {
         return flash_failure(error, &flashed, &target.port);
     }

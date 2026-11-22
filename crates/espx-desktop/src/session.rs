@@ -423,7 +423,7 @@ fn flash(
         },
     );
     *needs = flashed.needs_human();
-    if let Some(size) = flashed.board_flash() {
+    if let Some(size) = flashed.board_flash(&project.dir, &[]) {
         send(updates, Update::BoardFlash(size));
     }
     flashed.result.map(|()| flashed.lines)
