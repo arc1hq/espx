@@ -1779,7 +1779,8 @@ CHANGELOG.md is what espx.dev's /changelog renders as a timeline, so each
 release keeps one shape: the `## <version> (<date>) <products>` heading
 (written by the script from `## Unreleased`), a `### ` title, a one-paragraph
 summary, an optional `![alt](/changelog/<version>-light.webp)` screenshot,
-then `#### Added`, `#### Changed` and `#### Fixed`, each a list of short items
+then the groups it needs (`#### Added`, `#### Changed`, `#### Breaking`,
+`#### Deprecated`, `#### Fixed`), each a list of short items
 that may link a doc on espx.dev by its root-relative path (`/docs/cli/monitor`).
 
 `scripts/release <version> [--only cli|desktop]` runs these steps, and
