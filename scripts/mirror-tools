@@ -1,0 +1,416 @@
+#!/usr/bin/env node
+"use strict";
+
+const { spawnSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const BUCKET = "espx-releases";
+const TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
+const WRANGLER = (process.env.ESPX_RELEASE_WRANGLER || "npx --yes wrangler@4.156.1").split(" ");
+const ESPFLASH = "https://github.com/esp-rs/espflash/releases/download";
+const UPSTREAM = {
+  espflash: {
+    repo: "esp-rs/espflash",
+    asset: (version, target) => `${ESPFLASH}/v${version}/espflash-${target}.zip`,
+  },
+  "cargo-espflash": {
+    repo: "esp-rs/espflash",
+    asset: (version, target) => `${ESPFLASH}/v${version}/cargo-espflash-${target}.zip`,
+  },
+  "esp-generate": {
+    repo: "esp-rs/esp-generate",
+    asset: (version, target) =>
+      `https://github.com/esp-rs/esp-generate/releases/download/v${version}/esp-generate-${target}`,
+  },
+  espup: {
+    repo: "esp-rs/espup",
+    asset: (version, target) =>
+      `https://github.com/esp-rs/espup/releases/download/v${version}/espup-${target}`,
+  },
+  "probe-rs": {
+    repo: "probe-rs/probe-rs",
+    asset: (version, target) =>
+      `https://github.com/probe-rs/probe-rs/releases/download/v${version}/probe-rs-tools-${target}.tar.xz`,
+  },
+};
+const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+const PUBLISHED_WAIT_MS = 3 * 60 * 1000;
+
+function say(message) {
+  process.stderr.write(`\u001b[36m=>\u001b[0m ${message}\n`);
+}
+
+function would(message) {
+  process.stderr.write(`\u001b[35mwould\u001b[0m ${message}\n`);
+}
+
+function die(message) {
+  process.stderr.write(`\u001b[31merror:\u001b[0m ${message}\n`);
+  process.exit(1);
+}
+
+function usage() {
+  process.stderr.write(`usage: scripts/mirror-tools [--staging] [--dry-run] [--from <mirror>] [<tool>=<version>...]
+
+Publishes the tool archives espx setup installs to the espx-releases bucket behind
+espx.dev: tools/<tool>/<version>/<file> and the tools.json index, archives first.
+  <tool>=<version>   mirror that version from upstream (${Object.keys(UPSTREAM).join(", ")});
+                     the other tools in tools.json stay as they are
+  --from <mirror>    copy every tool another mirror lists (its /v1/tools.txt), byte for
+                     byte, each archive checked against that mirror's sha256 and size
+  --staging          publish under the staging/ prefix
+  --dry-run          read and check everything, upload nothing
+
+ESPX_RELEASE_BASE_URL  where to verify the published tools
+                       (https://www.espx.dev, or https://www.espx.dev/staging with --staging)
+ESPX_RELEASE_WRANGLER  how to run wrangler (npx --yes wrangler@4.156.1)
+`);
+  process.exit(2);
+}
+
+function parseArguments(argv) {
+  const options = { staging: false, dryRun: false, from: undefined, wanted: [] };
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === "--staging") options.staging = true;
+    else if (argument === "--dry-run") options.dryRun = true;
+    else if (argument === "--from") {
+      options.from = argv[index + 1];
+      index += 1;
+      if (!options.from) usage();
+    } else if (argument.startsWith("--from=")) options.from = argument.slice("--from=".length);
+    else if (argument === "-h" || argument === "--help") usage();
+    else if (argument.startsWith("-")) die(`unknown option ${argument}`);
+    else {
+      const [name, version] = argument.split("=");
+      if (!UPSTREAM[name]) die(`unknown tool '${name}', mirror one of ${Object.keys(UPSTREAM).join(", ")}`);
+      if (!version || !VERSION.test(version)) die(`'${argument}' is not <tool>=<version> like probe-rs=0.32.0`);
+      if (options.wanted.some((wanted) => wanted.name === name)) die(`${name} is named twice`);
+      options.wanted.push({ name, version });
+    }
+  }
+  if (!options.from && options.wanted.length === 0) usage();
+  if (options.from) options.from = options.from.replace(/\/+$/, "");
+  return options;
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 << 20, ...options });
+  if (result.error) die(`could not run ${command}: ${result.error.message}`);
+  return result;
+}
+
+function wrangler(work, args) {
+  return run(WRANGLER[0], [...WRANGLER.slice(1), ...args], { cwd: work });
+}
+
+function r2Get(work, key, out) {
+  const result = wrangler(work, ["r2", "object", "get", `${BUCKET}/${key}`, "--remote", "--file", out]);
+  if (result.status === 0) return true;
+  fs.rmSync(out, { force: true });
+  if (`${result.stdout}${result.stderr}`.includes("The specified key does not exist")) return false;
+  process.stderr.write(`${result.stdout}${result.stderr}`);
+  die(`could not read ${BUCKET}/${key}`);
+}
+
+function r2Put(work, key, file, type) {
+  say(`upload ${key}`);
+  const result = wrangler(work, [
+    "r2", "object", "put", `${BUCKET}/${key}`, "--file", file, "--content-type", type, "--remote",
+  ]);
+  if (result.status !== 0) {
+    process.stderr.write(`${result.stdout}${result.stderr}`);
+    die(`could not upload ${BUCKET}/${key}`);
+  }
+}
+
+function sha256(bytes) {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+async function download(url) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url, { redirect: "follow" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt >= 3) die(`could not download ${url}: ${error.message}`);
+    }
+  }
+}
+
+async function text(url) {
+  return (await download(url)).toString("utf8");
+}
+
+function fields(body) {
+  const found = {};
+  for (const line of body.split("\n")) {
+    const cut = line.indexOf("=");
+    if (cut > 0) found[line.slice(0, cut).trim()] = line.slice(cut + 1).trim();
+  }
+  return found;
+}
+
+function stripTool() {
+  const sysroot = run("rustc", ["--print", "sysroot"]).stdout.trim();
+  const host = run("rustc", ["-vV"]).stdout.match(/^host: (.+)$/m)?.[1];
+  const strip = path.join(sysroot, "lib", "rustlib", host ?? "", "bin", "llvm-strip");
+  if (!fs.existsSync(strip)) {
+    die(`no llvm-strip in ${path.dirname(strip)}: run rustup component add llvm-tools`);
+  }
+  return strip;
+}
+
+function checkTools(work, options) {
+  for (const [command, args] of [["curl", ["--version"]], ["tar", ["--version"]], ["unzip", ["-v"]]]) {
+    if (run(command, args).status !== 0) die(`${command} is required`);
+  }
+  if (!options.dryRun) {
+    const whoami = wrangler(work, ["whoami"]);
+    if (!`${whoami.stdout}${whoami.stderr}`.includes("You are logged in")) {
+      die(`wrangler is not logged in: run ${WRANGLER.join(" ")} login`);
+    }
+  }
+}
+
+async function readIndex(work, prefix) {
+  const out = path.join(work, "published-tools.json");
+  if (!r2Get(work, `${prefix}tools.json`, out)) return { tools: {} };
+  let index;
+  try {
+    index = JSON.parse(fs.readFileSync(out, "utf8"));
+  } catch {
+    die(`${prefix}tools.json in ${BUCKET} is not valid JSON`);
+  }
+  if (typeof index.tools !== "object" || index.tools === null) {
+    die(`${prefix}tools.json in ${BUCKET} has no tools`);
+  }
+  return index;
+}
+
+function samePublished(index, name, version, artifacts) {
+  const published = index.tools[name];
+  if (!published || published.version !== version) return false;
+  return TARGETS.every(
+    (target) => published.artifacts?.[target]?.sha256 === artifacts?.[target]?.sha256,
+  );
+}
+
+async function copied(work, from, index) {
+  const listed = {};
+  for (const target of TARGETS) {
+    const found = fields(await text(`${from}/v1/tools.txt?target=${target}`));
+    if (found.error) die(`${from} answers for ${target}: ${found.error}`);
+    for (const key of Object.keys(found)) {
+      const [name, field] = key.split(".");
+      if (field !== "version") continue;
+      const artifact = {
+        file: found[`${name}.file`],
+        sha256: found[`${name}.sha256`]?.toLowerCase(),
+        size: Number(found[`${name}.size`]),
+        url: found[`${name}.url`],
+      };
+      if (!artifact.file || !artifact.sha256 || !artifact.url || !Number.isSafeInteger(artifact.size)) {
+        die(`${from} lists ${name} for ${target} without a file, sha256, size and url`);
+      }
+      listed[name] ??= { version: found[key], artifacts: {} };
+      if (listed[name].version !== found[key]) {
+        die(`${from} lists ${name} at ${listed[name].version} and ${found[key]}`);
+      }
+      listed[name].artifacts[target] = artifact;
+    }
+  }
+  const tools = [];
+  for (const [name, tool] of Object.entries(listed)) {
+    const missing = TARGETS.filter((target) => !tool.artifacts[target]);
+    if (missing.length) die(`${from} lists ${name} ${tool.version} without ${missing.join(", ")}`);
+    if (!UPSTREAM[name]) die(`${from} lists ${name}, which espx does not know`);
+    if (samePublished(index, name, tool.version, tool.artifacts)) {
+      say(`${name} ${tool.version}: already published with the same archives`);
+      continue;
+    }
+    const archives = {};
+    for (const target of TARGETS) {
+      const artifact = tool.artifacts[target];
+      const bytes = await download(artifact.url);
+      if (sha256(bytes) !== artifact.sha256 || bytes.length !== artifact.size) {
+        die(`${artifact.url} does not match the sha256 and size ${from} lists`);
+      }
+      const file = path.join(work, "files", artifact.file);
+      fs.writeFileSync(file, bytes);
+      archives[target] = { file: artifact.file, path: file };
+      say(`${artifact.file}: copied, sha256 ${artifact.sha256}`);
+    }
+    tools.push({ name, version: tool.version, archives });
+  }
+  return tools;
+}
+
+async function repackaged(work, wanted, index, strip) {
+  const tools = [];
+  for (const { name, version } of wanted) {
+    if (index.tools[name]?.version === version) {
+      say(`${name} ${version}: already published, kept as it is`);
+      continue;
+    }
+    const archives = {};
+    for (const target of TARGETS) {
+      const url = UPSTREAM[name].asset(version, target);
+      const stage = path.join(work, "stage", `${name}-${target}`);
+      fs.rmSync(stage, { recursive: true, force: true });
+      fs.mkdirSync(stage, { recursive: true });
+      say(`${name} ${version} ${target}: ${url}`);
+      const bytes = await download(url);
+      const binary = path.join(stage, name);
+      if (url.endsWith(".zip")) {
+        const zip = path.join(stage, "asset.zip");
+        fs.writeFileSync(zip, bytes);
+        if (run("unzip", ["-q", "-o", zip, "-d", stage]).status !== 0) die(`could not unzip ${url}`);
+      } else if (url.endsWith(".tar.xz")) {
+        const expected = (await text(`${url}.sha256`)).trim().split(/\s+/)[0]?.toLowerCase();
+        if (!expected || sha256(bytes) !== expected) {
+          die(`${url} does not match upstream's ${url}.sha256`);
+        }
+        const tarball = path.join(stage, "asset.tar.xz");
+        fs.writeFileSync(tarball, bytes);
+        if (run("tar", ["-xJf", tarball, "-C", stage]).status !== 0) die(`could not unpack ${url}`);
+        const inner = path.join(stage, path.basename(url, ".tar.xz"), name);
+        if (!fs.existsSync(inner)) die(`${url} holds no ${path.basename(url, ".tar.xz")}/${name}`);
+        fs.renameSync(inner, binary);
+      } else {
+        fs.writeFileSync(binary, bytes);
+      }
+      if (!fs.existsSync(binary)) die(`${url} did not yield a '${name}' binary`);
+      fs.chmodSync(binary, 0o755);
+      if (target.endsWith("-linux-gnu")) {
+        const stripped = run(strip(), ["--strip-debug", binary]);
+        if (stripped.status !== 0) die(`could not strip ${name} for ${target}: ${stripped.stderr}`);
+      }
+      const file = `${name}-${version}-${target}.tar.gz`;
+      const archive = path.join(work, "files", file);
+      const packed = run("tar", ["-czf", archive, "-C", stage, name], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+      if (packed.status !== 0) die(`could not pack ${file}`);
+      archives[target] = { file, path: archive };
+    }
+    tools.push({ name, version, archives });
+  }
+  return tools;
+}
+
+function described(tool) {
+  const artifacts = {};
+  for (const target of TARGETS) {
+    const bytes = fs.readFileSync(tool.archives[target].path);
+    artifacts[target] = { file: tool.archives[target].file, sha256: sha256(bytes), size: bytes.length };
+  }
+  return {
+    version: tool.version,
+    upstream: `https://github.com/${UPSTREAM[tool.name].repo}/releases/tag/v${tool.version}`,
+    artifacts,
+  };
+}
+
+function upload(work, prefix, tool, entry) {
+  for (const target of TARGETS) {
+    const archive = tool.archives[target];
+    const key = `${prefix}tools/${tool.name}/${tool.version}/${archive.file}`;
+    const existing = path.join(work, "remote", archive.file);
+    if (r2Get(work, key, existing)) {
+      if (sha256(fs.readFileSync(existing)) === entry.artifacts[target].sha256) {
+        say(`${key}: already in the bucket, the same bytes`);
+        continue;
+      }
+      die(`${key} is in the bucket with other bytes; files never change once uploaded`);
+    }
+    r2Put(work, key, archive.path, "application/gzip");
+  }
+}
+
+async function verify(base, changed) {
+  const deadline = Date.now() + PUBLISHED_WAIT_MS;
+  for (const target of TARGETS) {
+    for (;;) {
+      const found = fields(await text(`${base}/v1/tools.txt?target=${target}`));
+      const stale = Object.entries(changed).filter(
+        ([name, entry]) =>
+          found[`${name}.version`] !== entry.version ||
+          found[`${name}.sha256`] !== entry.artifacts[target].sha256,
+      );
+      if (stale.length === 0) {
+        for (const [name, entry] of Object.entries(changed)) {
+          const bytes = await download(found[`${name}.url`]);
+          if (sha256(bytes) !== entry.artifacts[target].sha256) {
+            die(`${found[`${name}.url`]} does not match the sha256 tools.json names`);
+          }
+          say(`${base}: ${name} ${entry.version} for ${target} verified`);
+        }
+        break;
+      }
+      if (Date.now() > deadline) {
+        die(`${base}/v1/tools.txt?target=${target} still lacks ${stale.map(([name]) => name).join(", ")}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+    }
+  }
+}
+
+async function main() {
+  const options = parseArguments(process.argv.slice(2));
+  const prefix = options.staging ? "staging/" : "";
+  const base = (
+    process.env.ESPX_RELEASE_BASE_URL ||
+    (options.staging ? "https://www.espx.dev/staging" : "https://www.espx.dev")
+  ).replace(/\/+$/, "");
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "espx-tools-"));
+  fs.mkdirSync(path.join(work, "files"));
+  fs.mkdirSync(path.join(work, "remote"));
+  let stripper;
+  const strip = () => (stripper ??= stripTool());
+
+  checkTools(work, options);
+  if (options.wanted.length && TARGETS.some((target) => target.endsWith("-linux-gnu"))) strip();
+  const index = await readIndex(work, prefix);
+  const tools = [
+    ...(options.from ? await copied(work, options.from, index) : []),
+    ...(await repackaged(work, options.wanted, index, strip)),
+  ];
+  const names = tools.map((tool) => tool.name);
+  const twice = names.find((name, at) => names.indexOf(name) !== at);
+  if (twice) die(`${twice} comes both from --from and from the command line; name it once`);
+  if (tools.length === 0) {
+    say("nothing to publish");
+    return;
+  }
+
+  const changed = Object.fromEntries(tools.map((tool) => [tool.name, described(tool)]));
+  const merged = { tools: { ...index.tools, ...changed } };
+  merged.tools = Object.fromEntries(Object.entries(merged.tools).toSorted(([a], [b]) => a.localeCompare(b)));
+  const indexFile = path.join(work, "tools.json");
+  fs.writeFileSync(indexFile, `${JSON.stringify(merged, null, 2)}\n`);
+
+  if (options.dryRun) {
+    for (const [name, entry] of Object.entries(changed)) {
+      for (const target of TARGETS) {
+        would(`upload ${prefix}tools/${name}/${entry.version}/${entry.artifacts[target].file} (sha256 ${entry.artifacts[target].sha256})`);
+      }
+    }
+    would(`upload ${prefix}tools.json naming ${Object.keys(merged.tools).join(", ")}`);
+    say(`work files are in ${work}`);
+    return;
+  }
+
+  for (const tool of tools) upload(work, prefix, tool, changed[tool.name]);
+  r2Put(work, `${prefix}tools.json`, indexFile, "application/json");
+  await verify(base, changed);
+  fs.rmSync(work, { recursive: true, force: true });
+  say(`published ${Object.entries(changed).map(([name, entry]) => `${name} ${entry.version}`).join(", ")}`);
+}
+
+main().catch((error) => die(error.stack || String(error)));

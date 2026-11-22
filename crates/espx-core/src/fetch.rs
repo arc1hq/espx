@@ -8,7 +8,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_BASE_URL: &str = "https://www.espx.dev";
-pub const DEFAULT_TOOLS_URL: &str = "https://esparc.arc1.io";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -25,9 +24,7 @@ pub fn base_url() -> String {
 }
 
 pub fn tools_url() -> String {
-    env_url("ESPX_TOOLS_URL")
-        .or_else(|| env_url("ESPX_BASE_URL"))
-        .unwrap_or_else(|| DEFAULT_TOOLS_URL.to_string())
+    env_url("ESPX_TOOLS_URL").unwrap_or_else(base_url)
 }
 
 fn env_url(name: &str) -> Option<String> {

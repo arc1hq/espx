@@ -13,8 +13,7 @@ holds the core (`espx-core`), the CLI and the desktop app
 (`espx-desktop`, a gpui window that shows the toolchain, attached boards,
 opened projects and agent activity, and can install the toolchain); the website is not
 built yet. espx was imported from esparc 1.3.0 (`arc1hq/esparc`)
-and renamed; `esparc` survives only where it names real external things: the
-tool mirror at esparc.arc1.io and paths recorded in test fixtures.
+and renamed; `esparc` survives only in paths recorded in test fixtures.
 
 Keep `espx-core` free of anything a CLI-only, desktop-only or web-only
 client would not want. It returns data and never prints; the binary owns
@@ -90,6 +89,8 @@ clippy.toml            disallowed-methods: which module may spawn, open ports, r
 scripts/check          the gate: fmt, clippy, tests; run by the hooks below
 scripts/release        publishes a release to espx.dev's bucket (see Releases and the mirror)
 scripts/release-index.mjs  the release indexes: version compare, check, add a release, list keys
+scripts/mirror-tools   publishes the tool archives espx setup installs to the same bucket
+                       (see Releases and the mirror)
 .github/workflows/release.yml  the tag-triggered release build of the CLI targets, artifacts only
 CHANGELOG.md           release notes; scripts/release dates `## Unreleased` into a release heading
 scripts/bundle-desktop builds espx.app around a given espx CLI, signs it ad hoc, and writes
@@ -1712,12 +1713,13 @@ one download path for tools and self-update: curl, SHA-256 with `sha2`,
 `tar`, copy to `<dest>.new`, chmod, rename. A checksum mismatch is fatal, no
 override flag. Never skip that step or make a mismatch non-fatal.
 
-**Updates.** There are two hosts. `fetch::base_url` (espx.dev,
-`ESPX_BASE_URL`) serves espx's own releases at `/v1/latest`;
-`fetch::tools_url` (the esparc.arc1.io mirror, `ESPX_TOOLS_URL`, falling back
-to `ESPX_BASE_URL`) serves `/v1/tools`. Never point self-update at the
-esparc host: its `/v1/latest` is esparc, and `update` would replace the espx
-binary with it. `update.rs` talks to both through `curl` (via `exec`),
+**Updates.** One host serves both: `fetch::base_url` (espx.dev,
+`ESPX_BASE_URL`) answers espx's own releases at `/v1/latest`, and
+`fetch::tools_url` (`ESPX_TOOLS_URL`, else the base URL) the tool mirror at
+`/v1/tools`. espx 0.1.1 and older read their tools from esparc.arc1.io, the
+mirror of the project espx was imported from; that host has to keep
+answering `/v1/tools` until those versions are gone, and its `/v1/latest`
+is esparc, so never point self-update at it. `update.rs` talks to both through `curl` (via `exec`),
 not an HTTP crate, and reads the `.txt` endpoints, which are flat `key=value`
 like the update cache, so there is no JSON parser in the CLI. If you add a
 field to the API, add it to both the server's response and `manifest.rs`.
@@ -1841,8 +1843,30 @@ set the release's `"yanked": true`, and put it back with `--content-type
 application/json`. The Worker then never offers it as the latest; its files
 stay, and the fix ships as a new version.
 
-The tool mirror and its manifest are built by esparc's `tools` workflow;
-tool versions are pinned there, not in this repository.
+The tool mirror lives in the same bucket: `tools/<tool>/<version>/<file>`,
+a `tar.gz` holding the one binary, and `tools.json`, each tool at the one
+version espx pins (version, upstream, artifacts by target: file, sha256,
+size), which the Worker serves as `/v1/tools[.txt]?target=` and
+`/v1/download/tools/...`. Tool versions are pinned in that index, so
+bumping a tool is a run of `scripts/mirror-tools <tool>=<version>`, not an
+espx release. It runs from the maintainer's Mac like `scripts/release`
+(wrangler logged in, the same pinned wrangler), and for each tool named:
+downloads the upstream release for the three targets (espflash and
+cargo-espflash ship `.zip` files, esp-generate and espup bare binaries,
+probe-rs a `.tar.xz` with the binary in a folder beside cargo-flash and
+cargo-embed, checked against its `.sha256`), strips the Linux builds' debug
+info with rustup's `llvm-strip` (`rustup component add llvm-tools`; most of
+probe-rs's 143 MB is debug info) and never the macOS one, whose code
+signature that would break, packs the binary alone, uploads the archives,
+then the merged `tools.json`, and checks `/v1/tools.txt` and each archive
+on espx.dev (three minutes for the Worker's 60 s cache). The other tools in
+the index are left as they are, a tool already published at that version is
+skipped, and an archive already in the bucket with other bytes is refused,
+so a published checksum never changes. `--from <mirror>` copies every tool
+another mirror's `/v1/tools.txt` lists byte for byte, each archive checked
+against that mirror's sha256 and size; that is how the archives came over
+from esparc.arc1.io. `--staging` writes the `staging/` keys and `--dry-run`
+uploads nothing. The archives are checked by sha256 over HTTPS, not signed.
 `fetch::target_triple` lists the three targets the mirror ships (no Intel
 mac).
 
@@ -3336,8 +3360,8 @@ table is exactly what esp-generate supports, so check `esp-generate --help`
 first; the P4 is omitted until it appears there. New chips also belong in the
 README's supported-chips list.
 
-**A new tool:** add a `Tool` variant, and get it onto the mirror (today
-esparc's `tools` workflow).
+**A new tool:** add a `Tool` variant, its upstream asset in
+`scripts/mirror-tools`'s `UPSTREAM`, and run that script for it.
 Capture its output into `tests/fixtures/` before writing a parser.
 
 **A new esp-generate option:** nothing. `espx new -o` passes options through.
