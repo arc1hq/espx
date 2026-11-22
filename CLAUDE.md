@@ -44,7 +44,7 @@ cargo clippy --workspace --all-targets -- -D warnings   # keep this clean
 cargo fmt --all
 cargo run -- <args>                                     # the CLI, e.g. cargo run -- devices
 cargo run -p espx-desktop                               # the desktop app
-scripts/check                                           # fmt --check, clippy -D warnings, test: the gate
+scripts/check                                           # fmt --check, clippy -D warnings, test, node --test: the gate
 
 # with a board attached (see tests/e2e.rs):
 ESPX_E2E_PORT=/dev/cu.usbmodem101 ESPX_E2E_CHIP=esp32c6 \
@@ -86,9 +86,10 @@ Cargo.toml             workspace: members = crates/*, default-members = espx-cli
                        [workspace.package] version, [workspace.dependencies], lints
 rust-toolchain.toml    the pinned Rust (and so clippy) every agent builds with
 clippy.toml            disallowed-methods: which module may spawn, open ports, read stdin
-scripts/check          the gate: fmt, clippy, tests; run by the hooks below
+scripts/check          the gate: fmt, clippy, tests, the release-index test; run by the hooks below
 scripts/release        publishes a release to espx.dev's bucket (see Releases and the mirror)
-scripts/release-index.mjs  the release indexes: version compare, check, add a release, list keys
+scripts/release-index.mjs  the release indexes: version compare, check, add a release, deprecate one, list keys
+scripts/release-index.test.mjs  node --test for it, run by scripts/check
 scripts/mirror-tools   publishes the tool archives espx setup installs to the same bucket
                        (see Releases and the mirror)
 .github/workflows/release.yml  the tag-triggered release build of the CLI targets, artifacts only
@@ -1842,6 +1843,38 @@ Yanking a release is an edit of its index: fetch `cli.json` or
 set the release's `"yanked": true`, and put it back with `--content-type
 application/json`. The Worker then never offers it as the latest; its files
 stay, and the fix ships as a new version.
+
+Deprecating a release is the same kind of edit, for a release that still
+works but should not be used: it stays installable and pinnable, and the
+Worker carries the reason as `deprecated` (`current_deprecated` in an answer
+whose `current` is deprecated), install.sh warns, and espx.dev's release page
+and changelog mark it. `scripts/release-index.mjs deprecate <index.json>
+<product> <version> <reason> <out.json>` sets the release's `"deprecated"` to
+the reason, one sentence that says why and what to do, and refuses a version
+the index does not have and a release with no newer one that is not yanked,
+so it can only run once the replacement is published. Do it for both
+products' indexes. espx 0.1.0 and 0.1.1 read their tools from
+esparc.arc1.io (see Updates), so once the release after 0.1.1 is published
+both are deprecated with this reason:
+
+```sh
+w="npx --yes wrangler@4.156.1"
+reason="It downloads its tools from esparc.arc1.io. Update to the latest release."
+for product in cli desktop; do
+  $w r2 object get "espx-releases/$product.json" --remote --file "$product.json"
+  cp "$product.json" "$product.deprecated.json"
+  for version in 0.1.0 0.1.1; do
+    node scripts/release-index.mjs deprecate "$product.deprecated.json" "$product" \
+      "$version" "$reason" "$product.deprecated.json"
+  done
+  $w r2 object put "espx-releases/$product.json" --remote \
+    --file "$product.deprecated.json" --content-type application/json
+done
+```
+
+Then `/v1/releases/<version>.txt?product=<product>` has a `deprecated=` line
+(the Worker caches for 60 s), and `/v1/latest.txt?current=0.1.1` a
+`current_deprecated=` line.
 
 The tool mirror lives in the same bucket: `tools/<tool>/<version>/<file>`,
 a `tar.gz` holding the one binary, and `tools.json`, each tool at the one

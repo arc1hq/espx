@@ -18,6 +18,7 @@ function usage() {
       "  release-index.mjs latest <index.json> <product>\n" +
       "  release-index.mjs check <index.json> <product> <version>\n" +
       "  release-index.mjs add <index.json> <product> <version> <date> <notes-url> <out.json> <file>...\n" +
+      "  release-index.mjs deprecate <index.json> <product> <version> <reason> <out.json>\n" +
       "  release-index.mjs keys <index.json> <product> <prefix>",
   );
 }
@@ -133,6 +134,31 @@ function add([path, name, wanted, date, notesUrl, out, ...files]) {
   console.log(`${name}.json: ${wanted} with ${entries.length} files, ${releases.length} releases in all`);
 }
 
+function deprecate([path, name, wanted, reason, out]) {
+  if (out === undefined) usage();
+  product(name);
+  version(wanted);
+  const why = reason.replace(/\s+/g, " ").trim();
+  if (why === "") {
+    fail("the reason is empty; say why the release is deprecated and what to do, such as 'Update to the latest release.'");
+  }
+  if (!existsSync(path)) fail(`${path} does not exist; fetch the ${name} index first`);
+  const index = read(path, name);
+  const release = index.releases.find((entry) => entry.version === wanted);
+  if (!release) fail(`${name} ${wanted} is not in the index`);
+  const newer = index.releases
+    .filter((entry) => !entry.yanked && compare(entry.version, wanted) > 0)
+    .map((entry) => entry.version)
+    .sort(compare)
+    .at(-1);
+  if (newer === undefined) {
+    fail(`${name} ${wanted} has no newer release that is not yanked; publish the release that replaces it first`);
+  }
+  const releases = index.releases.map((entry) => (entry === release ? { ...entry, deprecated: why } : entry));
+  writeFileSync(out, `${JSON.stringify({ ...index, releases }, null, 2)}\n`);
+  console.log(`${name}.json: ${wanted} deprecated (${newer} is newer): ${why}`);
+}
+
 function keys([path, name, prefix]) {
   if (prefix === undefined) usage();
   const index = read(path, product(name));
@@ -168,6 +194,9 @@ switch (mode) {
   }
   case "add":
     add(rest);
+    break;
+  case "deprecate":
+    deprecate(rest);
     break;
   case "keys":
     keys(rest);
