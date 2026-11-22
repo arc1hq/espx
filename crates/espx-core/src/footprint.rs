@@ -2,7 +2,7 @@ use crate::cargo::Project;
 use crate::chips::Chip;
 use crate::error::Error;
 use crate::memory::{self, reserved, Region, RegionKind, STACK};
-use crate::size;
+use crate::size::{self, AppPartition, PartitionBasis};
 use object::elf::{SHF_ALLOC, SHF_EXECINSTR};
 use object::{Object, ObjectSection, ObjectSymbol, SectionFlags, SectionIndex, SymbolKind};
 use schemars::JsonSchema;
@@ -49,11 +49,23 @@ pub struct RegionUse {
     pub used: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capacity: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<PartitionBasis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<u64>,
 }
 
 impl RegionUse {
+    #[must_use]
+    pub fn against(&self, partition: Option<AppPartition>) -> RegionUse {
+        let mut region = self.clone();
+        if region.kind == RegionKind::Flash {
+            region.capacity = partition.map(|partition| partition.size);
+            region.basis = partition.map(|partition| partition.basis);
+        }
+        region
+    }
+
     pub fn fraction(&self) -> Option<f64> {
         self.capacity
             .filter(|capacity| *capacity > 0)
@@ -182,7 +194,7 @@ fn demangled(name: &str) -> String {
     addr2line::demangle_auto(Cow::Borrowed(name), None).into_owned()
 }
 
-fn region_use(region: &Region, placed: &[Placed], partition: Option<u64>) -> RegionUse {
+fn region_use(region: &Region, placed: &[Placed], partition: Option<AppPartition>) -> RegionUse {
     let home = placed
         .iter()
         .filter(|section| std::ptr::eq(section.region, region));
@@ -207,15 +219,17 @@ fn region_use(region: &Region, placed: &[Placed], partition: Option<u64>) -> Reg
         }
         (used, stack)
     };
+    let flash = region.kind == RegionKind::Flash;
     RegionUse {
         name: region.name.to_string(),
         kind: region.kind,
         used,
-        capacity: if region.kind == RegionKind::Flash {
-            partition
+        capacity: if flash {
+            partition.map(|partition| partition.size)
         } else {
             region.usable
         },
+        basis: partition.filter(|_| flash).map(|partition| partition.basis),
         stack,
     }
 }
@@ -287,7 +301,11 @@ fn crates_of(symbols: &[(usize, SymbolUse)], placed: &[Placed], flash: &str) -> 
     }))
 }
 
-pub fn parse(elf: &[u8], chip: &Chip, partition: Option<u64>) -> Result<Footprint, String> {
+pub fn parse(
+    elf: &[u8],
+    chip: &Chip,
+    partition: Option<AppPartition>,
+) -> Result<Footprint, String> {
     let regions =
         memory::regions(chip.id).ok_or_else(|| format!("no memory map for {}", chip.id))?;
     let file = object::File::parse(elf).map_err(|e| e.to_string())?;
@@ -340,27 +358,32 @@ pub fn parse(elf: &[u8], chip: &Chip, partition: Option<u64>) -> Result<Footprin
     })
 }
 
-pub fn read(elf: &Path, chip: &Chip, project_dir: &Path) -> Result<Footprint, Error> {
+pub fn read(
+    elf: &Path,
+    chip: &Chip,
+    project_dir: &Path,
+    board_flash: Option<u64>,
+) -> Result<Footprint, Error> {
     let unreadable = |detail: String| Error::ElfUnreadable {
         path: elf.display().to_string(),
         detail,
     };
     let bytes = std::fs::read(elf).map_err(|e| unreadable(e.to_string()))?;
     let mut footprint =
-        parse(&bytes, chip, size::app_partition(project_dir)).map_err(unreadable)?;
+        parse(&bytes, chip, size::app_partition(project_dir, board_flash)).map_err(unreadable)?;
     footprint.elf = elf.display().to_string();
     footprint.sha256 = crate::fetch::sha256_bytes(&bytes);
     Ok(footprint)
 }
 
-pub fn of_project(project: &Project) -> Result<Footprint, Error> {
+pub fn of_project(project: &Project, board_flash: Option<u64>) -> Result<Footprint, Error> {
     let chip = project
         .chip
         .ok_or_else(|| Error::UnknownProjectChip(project.dir.display().to_string()))?;
     let elf = project
         .release_binary()
         .ok_or_else(|| Error::NotBuilt(project.name.clone()))?;
-    read(&elf, chip, &project.dir)
+    read(&elf, chip, &project.dir, board_flash)
 }
 
 fn tally<'a>(entries: impl Iterator<Item = (&'a SymbolUse, &'a str)>) -> Vec<CrateUse> {
@@ -570,6 +593,11 @@ mod tests {
     use super::*;
     use crate::chips;
 
+    const ASSUMED: Option<AppPartition> = Some(AppPartition {
+        size: 0x3f_0000,
+        basis: PartitionBasis::Assumed,
+    });
+
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -580,7 +608,7 @@ mod tests {
     }
 
     fn footprint(name: &str, chip: &str) -> Footprint {
-        parse(&fixture(name), chips::find(chip).unwrap(), Some(0x3f_0000)).unwrap()
+        parse(&fixture(name), chips::find(chip).unwrap(), ASSUMED).unwrap()
     }
 
     #[test]
@@ -606,9 +634,15 @@ mod tests {
         let flash = &footprint.regions[0];
         assert_eq!(flash.name, "Flash");
         assert_eq!(flash.capacity, Some(0x3f_0000));
+        assert_eq!(flash.basis, Some(PartitionBasis::Assumed));
         assert_eq!(flash.used, 0x51c + 0x6b0 + 0x3e0 + 0x100 + 0x2e80 + 0x7f82);
+        let board = flash.against(size::FlashConfig::Detected.partition(Some(8 << 20)));
+        assert_eq!(board.capacity, Some(0x7f_0000));
+        assert_eq!(board.basis, Some(PartitionBasis::BoardFlash));
+        assert_eq!(footprint.regions[1].against(ASSUMED), footprint.regions[1]);
         let ram = &footprint.regions[1];
         assert_eq!((ram.name.as_str(), ram.capacity), ("RAM", Some(0x6_E610)));
+        assert_eq!(ram.basis, None);
         assert_eq!(ram.used, 0x51c + 0x6b0 + 0x3e0 + 0x260);
         assert_eq!(ram.stack, Some(0x6_d400));
         assert_eq!(footprint.regions[2].used, 0);

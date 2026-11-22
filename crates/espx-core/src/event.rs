@@ -327,6 +327,7 @@ mod tests {
             flash: 1,
             ram: 2,
             app_partition: None,
+            partition_basis: None,
         });
         assert_eq!(
             serde_json::to_string(&size).unwrap(),

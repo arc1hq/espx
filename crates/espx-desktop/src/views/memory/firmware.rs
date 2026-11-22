@@ -1,8 +1,10 @@
 use super::MemoryView;
 use crate::live::{Now, ProjectId};
 use crate::store::Built;
+use crate::wording;
 use espx_core::footprint::{self, Footprint, Query, SymbolUse};
 use espx_core::memory::RegionKind;
+use espx_core::size::AppPartition;
 use espx_desktop::fuzzy;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
@@ -12,6 +14,11 @@ use espx_desktop::ui::{
 };
 use gpui::{Entity, Subscription};
 use std::rc::Rc;
+
+struct Measured {
+    partition: Option<AppPartition>,
+    note: Option<String>,
+}
 
 const CRATES: usize = 12;
 const ROWS: usize = 25;
@@ -207,12 +214,15 @@ impl MemoryView {
             .child(Label::new(facts).size(LabelSize::Small).color(Color::Muted))
             .child(div().flex_1())
             .child(rebuild.size(ButtonSize::Compact));
+        let measured = self.measured(built, cx);
         let bars: Vec<AnyElement> = footprint
             .regions
             .iter()
             .filter(|candidate| candidate.used > 0)
             .enumerate()
-            .map(|(index, candidate)| self.region_bar(footprint, index, &candidate.name, cx))
+            .map(|(index, candidate)| {
+                self.region_bar(footprint, index, &candidate.name, &measured, cx)
+            })
             .collect();
         PageLayout::new()
             .child(
@@ -232,16 +242,32 @@ impl MemoryView {
             .into_any_element()
     }
 
+    fn measured(&self, built: &Built, cx: &Context<MemoryView>) -> Measured {
+        let store = self.store.read(cx);
+        let board = self.board.as_deref();
+        let board_flash = board.and_then(|board| store.flash_size_of(board, cx));
+        let partition = built.partition(board_flash);
+        let label = board.map(|board| store.board_label(Some(board)));
+        Measured {
+            partition,
+            note: partition.map(|partition| {
+                wording::measured_against(partition, board_flash, label.as_deref())
+            }),
+        }
+    }
+
     fn region_bar(
         &self,
         footprint: &Footprint,
         index: usize,
         name: &str,
+        measured: &Measured,
         cx: &Context<MemoryView>,
     ) -> AnyElement {
         let Ok(region) = footprint.region_named(name) else {
             return div().into_any_element();
         };
+        let region = region.against(measured.partition);
         let flash = region.kind == RegionKind::Flash;
         let sections: Vec<String> = footprint
             .sections_in(&region.name)
@@ -288,13 +314,15 @@ impl MemoryView {
                 })
                 .ok();
             });
-        match region.stack {
-            Some(stack) => bar
-                .note(format!(
-                    "The rest, {}, goes to the stack.",
-                    bytes_text(stack)
-                ))
-                .into_any_element(),
+        let note = match region.stack {
+            Some(stack) => Some(format!(
+                "The rest, {}, goes to the stack.",
+                bytes_text(stack)
+            )),
+            None => measured.note.clone().filter(|_| flash),
+        };
+        match note {
+            Some(note) => bar.note(note).into_any_element(),
             None => bar.into_any_element(),
         }
     }

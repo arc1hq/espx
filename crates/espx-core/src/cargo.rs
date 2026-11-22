@@ -289,6 +289,7 @@ pub fn build(
     project: &Project,
     extra: &[String],
     color: bool,
+    board_flash: Option<u64>,
     sink: Sink,
     on_event: &mut dyn FnMut(&Event),
 ) -> Result<Option<Size>, Error> {
@@ -330,7 +331,7 @@ pub fn build(
     let (Some(elf), Some(target)) = (elf, project.target.as_deref()) else {
         return Ok(None);
     };
-    let size = match size::read(&elf, target, &project.dir) {
+    let size = match size::read(&elf, target, &project.dir, board_flash) {
         Ok(size) => size,
         Err(message) => {
             on_event(&Event::Warning { message });
@@ -338,10 +339,11 @@ pub fn build(
         }
     };
     on_event(&Event::Size(size));
-    match size.app_partition {
+    match size.partition() {
         Some(partition) if !size.fits() => Err(Error::ImageTooLarge {
             flash: size.flash,
-            partition,
+            partition: partition.size,
+            basis: partition.basis,
         }),
         _ => Ok(Some(size)),
     }

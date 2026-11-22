@@ -6,6 +6,7 @@ use espx_core::gpio::{self, PinState};
 use espx_core::image::{self, BoardFlash, Identity};
 use espx_core::memory::RegionKind;
 use espx_core::probe;
+use espx_core::size::FlashConfig;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     bytes_text, Banner, Button, ButtonSize, ButtonStyle, Callout, Direction, HexMark, HexView,
@@ -45,8 +46,9 @@ pub struct MemorySample {
 
 impl MemorySample {
     pub fn load() -> MemorySample {
-        let footprint = chips::find("esp32c6")
-            .and_then(|chip| footprint::parse(ELF, chip, Some(0x3f_0000)).ok());
+        let footprint = chips::find("esp32c6").and_then(|chip| {
+            footprint::parse(ELF, chip, FlashConfig::Detected.partition(Some(8 << 20))).ok()
+        });
         let sha = espx_core::fetch::sha256_bytes(ELF);
         let mut words = probe::parse_words(IO_MUX);
         words.extend(probe::parse_words(GPIO));

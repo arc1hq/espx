@@ -23,7 +23,7 @@ pub fn run(dir: &str, json: bool, extra: &[String]) -> Result<(), Error> {
 
 pub fn checked(project: &Project, json: bool, extra: &[String]) -> Result<(), Error> {
     let color = !json && std::io::stderr().is_terminal();
-    cargo::build(project, extra, color, sink(json), &mut |event| {
+    cargo::build(project, extra, color, None, sink(json), &mut |event| {
         if json {
             emit(event);
         } else {

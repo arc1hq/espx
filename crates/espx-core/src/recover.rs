@@ -74,6 +74,10 @@ impl Flashed {
             Err(error) => diagnose(error, &self.lines, self.retried),
         }
     }
+
+    pub fn board_flash(&self) -> Option<u64> {
+        crate::espflash::flash_bytes(&self.lines.join("\n"))
+    }
 }
 
 pub fn flash_with_retry(

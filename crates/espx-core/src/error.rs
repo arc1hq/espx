@@ -1,3 +1,4 @@
+use crate::size::{PartitionBasis, ASSUMED_FLASH};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 use std::io;
@@ -143,8 +144,12 @@ pub enum Error {
     #[error("{}", if *errors == 0 { format!("cargo build failed (exit code {code}); its output above says why") } else { format!("cargo build failed with {errors} error{}. Fix {} and build again.", if *errors == 1 { "" } else { "s" }, if *errors == 1 { "it" } else { "them" }) })]
     BuildFailed { errors: usize, code: i32 },
 
-    #[error("the image is {flash} bytes and the app partition holds {partition}. Shrink the firmware (opt-level = \"z\", fewer features), or give it a bigger partition with `[flash] size` or a partition table in espflash.toml.")]
-    ImageTooLarge { flash: u64, partition: u64 },
+    #[error("{}", too_large(*flash, *partition, *basis))]
+    ImageTooLarge {
+        flash: u64,
+        partition: u64,
+        basis: PartitionBasis,
+    },
 
     #[error(
         "could not read the firmware {path}: {detail}. Build the project again with `espx build`."
@@ -494,6 +499,16 @@ impl Serialize for Error {
     }
 }
 
+fn too_large(flash: u64, partition: u64, basis: PartitionBasis) -> String {
+    let shrink = "Shrink the firmware (opt-level = \"z\", fewer features)";
+    match basis {
+        PartitionBasis::ProjectTable => format!("the image is {flash} bytes and the app partition in espflash.toml's partition table holds {partition}. {shrink}, or give the app a bigger partition in that table."),
+        PartitionBasis::ProjectFlash => format!("the image is {flash} bytes and the app partition for the flash size in espflash.toml holds {partition}. {shrink}, or give it a partition table with a bigger app partition in espflash.toml."),
+        PartitionBasis::BoardFlash => format!("the image is {flash} bytes and the app partition espflash makes for the board's flash holds {partition}. {shrink}, or give it a partition table in espflash.toml that gives the app more of the flash."),
+        PartitionBasis::Assumed => format!("the image is {flash} bytes and the app partition holds {partition} on a {} MB flash, which espx assumes because espflash.toml names no flash size and the board's is not known. If the board's flash is bigger, set `[flash] size` in espflash.toml (`espx info` prints it); otherwise {}.", ASSUMED_FLASH / (1024 * 1024), shrink.to_lowercase()),
+    }
+}
+
 fn memory_range(chip: &str, address: u64, length: u64) -> String {
     if length > crate::probe::MAX_READ {
         return format!(
@@ -562,7 +577,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Error::ImageTooLarge {
                 flash: 2,
-                partition: 1
+                partition: 1,
+                basis: PartitionBasis::Assumed
             })
             .unwrap()["code"],
             "image_too_large"

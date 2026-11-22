@@ -360,7 +360,16 @@ pub fn check_range(address: u64, size: u64, flash: Option<u64>) -> Result<(), Er
 }
 
 pub fn flash_bytes(text: &str) -> Option<u64> {
-    let size = parse_board_info(text)?.flash_size?;
+    parse_board_info(text)?.flash_bytes()
+}
+
+impl BoardInfo {
+    pub fn flash_bytes(&self) -> Option<u64> {
+        size_bytes(self.flash_size.as_deref()?)
+    }
+}
+
+fn size_bytes(size: &str) -> Option<u64> {
     let digits: String = size.chars().take_while(char::is_ascii_digit).collect();
     let number: u64 = digits.parse().ok()?;
     let unit = size[digits.len()..].trim().to_ascii_uppercase();

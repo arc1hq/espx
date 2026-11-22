@@ -533,6 +533,7 @@ impl Store {
         let options = RunOptions {
             clear_output: settings.output.clear_on_run,
             monitor_baud: settings.boards.monitor_baud,
+            flash_sizes: self.flash_sizes(cx),
         };
         let session = self.session_for(id, cx);
         session.update(cx, |session, cx| {

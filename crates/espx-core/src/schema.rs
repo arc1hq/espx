@@ -39,6 +39,7 @@ pub fn document() -> Value {
     generator.subschema_for::<crate::boot::BootReason>();
     generator.subschema_for::<crate::cargo::Diagnostic>();
     generator.subschema_for::<crate::size::Size>();
+    generator.subschema_for::<crate::size::PartitionBasis>();
     generator.subschema_for::<Stamped>();
     generator.subschema_for::<ErrorReport>();
     generator.subschema_for::<Device>();

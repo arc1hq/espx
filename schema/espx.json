@@ -1477,6 +1477,15 @@
         "message"
       ]
     },
+    "PartitionBasis": {
+      "type": "string",
+      "enum": [
+        "project_table",
+        "project_flash",
+        "board_flash",
+        "assumed"
+      ]
+    },
     "Size": {
       "type": "object",
       "properties": {
@@ -1497,6 +1506,16 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "partition_basis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartitionBasis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3737,6 +3756,16 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "basis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartitionBasis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "stack": {
           "type": [

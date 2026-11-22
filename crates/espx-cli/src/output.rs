@@ -134,11 +134,12 @@ fn print_boot(reason: BootReason, raw: &str) {
 fn print_size(size: &Size) {
     let flash = bytes(size.flash);
     let ram = bytes(size.ram);
-    match size.app_partition {
-        Some(partition) if partition > 0 => step(&format!(
-            "image {flash} of a {} app partition ({}%), {ram} of static RAM",
-            bytes(partition),
-            size.flash * 100 / partition
+    match size.partition() {
+        Some(partition) if partition.size > 0 => step(&format!(
+            "image {flash} of a {} app partition {} ({}%), {ram} of static RAM",
+            bytes(partition.size),
+            partition.basis.describe(),
+            size.flash * 100 / partition.size
         )),
         _ => step(&format!("image {flash}, {ram} of static RAM")),
     }
@@ -617,6 +618,9 @@ fn region_line(region: &RegionUse) -> String {
             region.kind.capacity(),
             fraction * 100.0
         );
+        if let Some(basis) = region.basis {
+            let _ = write!(text, " {}", basis.describe());
+        }
     }
     if let Some(stack) = region.stack {
         let _ = write!(text, ", the rest ({}) goes to the stack", bytes(stack));

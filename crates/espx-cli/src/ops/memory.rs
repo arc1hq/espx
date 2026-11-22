@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub fn size(dir: &str, query: &Query, json: bool) -> Result<(), Error> {
     let project = Project::open(&resolve_dir(dir))?;
-    let narrowed = footprint::of_project(&project)?.narrow(query)?;
+    let narrowed = footprint::of_project(&project, None)?.narrow(query)?;
     if json {
         output::print_json(&narrowed);
     } else {
@@ -191,7 +191,7 @@ pub fn peek(
 ) -> Result<(), Error> {
     let probed = probed(live, "espx memory peek")?;
     let dir = probed.dir.clone();
-    let load = || footprint::of_project(&Project::open(&dir)?);
+    let load = || footprint::of_project(&Project::open(&dir)?, None);
     let mut target = peek::target(what, length, kind, load)?;
     let kind = kind.unwrap_or_else(|| ValueKind::guess(target.size));
     if let Some(width) = kind.width().filter(|width| *width > target.size) {
@@ -225,7 +225,7 @@ pub fn peek(
             let now = release_stamp(&dir);
             if resumed && target.mangled.is_some() && now != stamp {
                 stamp = now;
-                let footprint = footprint::of_project(&Project::open(&dir)?)?;
+                let footprint = footprint::of_project(&Project::open(&dir)?, None)?;
                 let moved = target
                     .again(&footprint)
                     .ok_or_else(|| Error::UnknownSymbol {

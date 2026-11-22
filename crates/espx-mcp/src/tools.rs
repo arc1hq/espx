@@ -60,6 +60,7 @@ pub struct Shared {
     pub jobs: Jobs,
     pub cwd: PathBuf,
     sessions: Mutex<HashMap<SessionId, Meta>>,
+    flash_sizes: Mutex<HashMap<String, u64>>,
 }
 
 impl Shared {
@@ -78,7 +79,30 @@ impl Shared {
             jobs: Jobs::default(),
             cwd,
             sessions: Mutex::new(HashMap::new()),
+            flash_sizes: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn remember_flash(&self, board: &str, size: Option<u64>) {
+        if let Some(size) = size {
+            self.flash_sizes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(board.to_ascii_lowercase(), size);
+        }
+    }
+
+    pub fn flash_of(&self, board: &str) -> Option<u64> {
+        self.flash_sizes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&board.to_ascii_lowercase())
+            .copied()
+    }
+
+    pub fn flash_for(&self, dir: &Path) -> Option<u64> {
+        let target = config::resolve_board(Some(dir), None).ok()?;
+        self.flash_of(&target.id)
     }
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, Meta>> {
@@ -417,6 +441,7 @@ pub fn board_info(call: &mut Call, args: &params::Board) -> Result<Reply, Error>
         .borrow(&key(&target), Some(&call.holder()), |port| {
             espflash::board_info(Some(&port.path))
         })?;
+    call.shared.remember_flash(&target.id, info.flash_bytes());
     let mut summary = format!("{} on {}", info.chip, target.port);
     for (label, item) in [
         ("revision", &info.revision),
@@ -444,6 +469,7 @@ pub fn board_firmware(call: &mut Call, args: &params::Board) -> Result<Reply, Er
         .borrow(&key(&target), Some(&call.holder()), |port| {
             image::read_board(&port.path)
         })?;
+    call.shared.remember_flash(&target.id, read.flash_size);
     let build = project.as_ref().map(image::build_of);
     let flash = read.flash(
         build
@@ -509,9 +535,10 @@ pub fn flash_read(call: &mut Call, args: &params::FlashRead) -> Result<Reply, Er
     let board = key(&target);
     if let Some(path) = &args.path {
         let path = dir.join(path);
-        hub.borrow(&board, Some(&holder), |port| {
+        let flash = hub.borrow(&board, Some(&holder), |port| {
             espflash::read_flash(&port.path, address, length, &path)
         })?;
+        call.shared.remember_flash(&target.id, flash);
         let sha256 = std::fs::read(&path)
             .map(|bytes| espx_core::fetch::sha256_bytes(&bytes))
             .unwrap_or_default();
@@ -523,9 +550,10 @@ pub fn flash_read(call: &mut Call, args: &params::FlashRead) -> Result<Reply, Er
             json!({ "board": target, "address": address, "length": length, "path": path, "sha256": sha256 }),
         ));
     }
-    let (bytes, _) = hub.borrow(&board, Some(&holder), |port| {
+    let (bytes, flash) = hub.borrow(&board, Some(&holder), |port| {
         espflash::read_flash_bytes(&port.path, address, length)
     })?;
+    call.shared.remember_flash(&target.id, flash);
     let erased = bytes.iter().all(|byte| *byte == 0xff);
     let mut summary = format!("Read {length} bytes of the board's flash from {address:#x}");
     if erased {
@@ -650,6 +678,9 @@ fn region_text(region: &footprint::RegionUse) -> String {
             region.kind.capacity(),
             fraction * 100.0
         );
+        if let Some(basis) = region.basis {
+            let _ = write!(text, " {}", basis.describe());
+        }
     }
     if let Some(stack) = region.stack {
         let _ = write!(text, ", the rest ({}) is the stack", kib(stack));
@@ -665,7 +696,8 @@ pub fn memory_map(call: &Call, args: &params::MemoryMap) -> Result<Reply, Error>
         krate: args.krate.clone(),
         top: Some(args.top.unwrap_or(MEMORY_TOP).clamp(1, MEMORY_TOP_LIMIT)),
     };
-    let map = footprint::of_project(&project)?.narrow(&query)?;
+    let map =
+        footprint::of_project(&project, call.shared.flash_for(&project.dir))?.narrow(&query)?;
     let regions: Vec<String> = map
         .regions
         .iter()
@@ -777,7 +809,7 @@ pub fn memory_read(call: &mut Call, args: &params::MemoryRead) -> Result<Reply, 
     )?;
     let dir = call.dir(args.dir.as_deref());
     let mut wanted = peek::target(&what, length, kind, || {
-        footprint::of_project(&Project::open(&dir)?)
+        footprint::of_project(&Project::open(&dir)?, None)
     })?;
     let kind = kind.unwrap_or_else(|| ValueKind::guess(wanted.size));
     if let Some(width) = kind.width().filter(|width| *width > wanted.size) {
@@ -988,12 +1020,13 @@ fn kib(bytes: u64) -> String {
 
 fn describe_size(size: &Size) -> String {
     let mut text = format!("flash {}", kib(size.flash));
-    if let Some(partition) = size.app_partition {
+    if let Some(partition) = size.partition() {
         let _ = write!(
             text,
-            " of the {} app partition ({:.0}%)",
-            kib(partition),
-            size.flash as f64 * 100.0 / partition.max(1) as f64
+            " of the {} app partition {} ({:.0}%)",
+            kib(partition.size),
+            partition.basis.describe(),
+            size.flash as f64 * 100.0 / partition.size.max(1) as f64
         );
     }
     let _ = write!(text, ", RAM {}", kib(size.ram));
@@ -1011,7 +1044,12 @@ pub enum Compiled {
     Failed(Box<Reply>),
 }
 
-pub fn compile(project: &Project, extra: &[String], job: &Job) -> Result<Compiled, Error> {
+pub fn compile(
+    project: &Project,
+    extra: &[String],
+    board_flash: Option<u64>,
+    job: &Job,
+) -> Result<Compiled, Error> {
     let started = Instant::now();
     let mut lines = Vec::new();
     let mut found: Vec<Diagnostic> = Vec::new();
@@ -1020,6 +1058,7 @@ pub fn compile(project: &Project, extra: &[String], job: &Job) -> Result<Compile
         project,
         extra,
         false,
+        board_flash,
         Sink::Cancellable(&mut |line| cargo_line(job, &mut lines, line), &job.cancel),
         &mut |event| match event {
             Event::Diagnostic(diagnostic) if !diagnostic.is_summary() => {
@@ -1083,7 +1122,8 @@ fn build_failure(
 
 pub fn build(call: &Call, args: &params::Build, job: &Job) -> Result<Reply, Error> {
     let project = call.project(args.dir.as_deref())?;
-    let built = match compile(&project, &args.extra, job)? {
+    let board_flash = call.shared.flash_for(&project.dir);
+    let built = match compile(&project, &args.extra, board_flash, job)? {
         Compiled::Built(built) => built,
         Compiled::Failed(reply) => return Ok(*reply),
     };
@@ -1226,7 +1266,7 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     let baud = project_baud(&project, args.baud)?;
     let started = Instant::now();
     let built = if args.extra.is_empty() {
-        match compile(&project, &[], job)? {
+        match compile(&project, &[], call.shared.flash_of(&target.id), job)? {
             Compiled::Built(built) => Some(built),
             Compiled::Failed(reply) => return Ok(*reply),
         }
@@ -1237,6 +1277,8 @@ pub fn flash(call: &mut Call, args: &params::Flash, job: &Job) -> Result<Reply, 
     let session = call.shared.session_for(board.as_str()).map(|(id, _)| id);
     let from = session.and_then(|session| call.hub(board.as_str()).end(session).ok());
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
+    call.shared
+        .remember_flash(&target.id, flashed.board_flash());
     if let Err(error) = &flashed.result {
         return flash_failure(error, &flashed, &target.port);
     }
@@ -1750,7 +1792,9 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
     Call::allow(Action::Flash, &target, Some(&project.dir))?;
     let baud = project_baud(&project, None)?;
     if args.extra.is_empty() {
-        if let Compiled::Failed(reply) = compile(&project, &[], job)? {
+        if let Compiled::Failed(reply) =
+            compile(&project, &[], call.shared.flash_of(&target.id), job)?
+        {
             return Ok(*reply);
         }
     }
@@ -1768,6 +1812,8 @@ pub fn run(call: &mut Call, args: &params::Run, job: &Job) -> Result<Reply, Erro
     .session;
     let from = call.hub(board.as_str()).end(session)?;
     let flashed = flash_with_retry(call, job, &project, &board, baud, &args.extra);
+    call.shared
+        .remember_flash(&target.id, flashed.board_flash());
     if let Err(error) = &flashed.result {
         return flash_failure(error, &flashed, &target.port);
     }

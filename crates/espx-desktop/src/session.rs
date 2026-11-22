@@ -14,6 +14,7 @@ use espx_core::tools::{self, Tool};
 use espx_core::Error;
 use espx_desktop::ui::bytes_text;
 use gpui::{AppContext, Context, Entity, Task};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -123,14 +124,16 @@ impl Problem {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RunOptions {
     pub clear_output: bool,
     pub monitor_baud: u32,
+    pub flash_sizes: HashMap<String, u64>,
 }
 
 enum Update {
     Board(String),
+    BoardFlash(u64),
     Phase(Phase),
     Entry(Entry),
     Problem(Problem),
@@ -140,6 +143,7 @@ pub struct RunSession {
     pub mode: Mode,
     pub phase: Phase,
     pub board: Option<String>,
+    pub board_flash: Option<u64>,
     pub console: Entity<Console>,
     pub problems: Vec<Problem>,
     cancel: Arc<AtomicBool>,
@@ -152,6 +156,7 @@ impl RunSession {
             mode: Mode::Run,
             phase: Phase::Idle,
             board: None,
+            board_flash: None,
             console: cx.new(|_| Console::new()),
             problems: Vec::new(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -192,7 +197,7 @@ impl RunSession {
                 mode.verb().to_lowercase(),
                 project.name
             ))
-            .spawn(move || work(mode, &project, &hub, options.monitor_baud, &cancel, &sender));
+            .spawn(move || work(mode, &project, &hub, &options, &cancel, &sender));
         if let Err(error) = spawned {
             self.phase = Phase::Failed {
                 message: format!("Could not start: {error}"),
@@ -255,7 +260,14 @@ impl RunSession {
         for update in updates {
             match update {
                 Update::Board(board) => {
+                    if self.board.as_deref() != Some(board.as_str()) {
+                        self.board_flash = None;
+                    }
                     self.board = Some(board);
+                    changed = true;
+                }
+                Update::BoardFlash(size) => {
+                    self.board_flash = Some(size);
                     changed = true;
                 }
                 Update::Phase(phase) => {
@@ -296,15 +308,39 @@ fn work(
     mode: Mode,
     project: &Project,
     hub: &Arc<Hub>,
-    monitor_baud: u32,
+    options: &RunOptions,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
 ) {
     let mut needs = None;
+    let known = |board: &str| {
+        options
+            .flash_sizes
+            .get(&board.to_ascii_lowercase())
+            .copied()
+    };
     let result = match mode {
-        Mode::Run => run(project, hub, monitor_baud, cancel, updates, &mut needs).map(|()| None),
-        Mode::Build => build(project, cancel, updates).map(Some),
-        Mode::Flash => flash_only(project, hub, cancel, updates, &mut needs).map(Some),
+        Mode::Run => run(
+            project,
+            hub,
+            options.monitor_baud,
+            &known,
+            cancel,
+            updates,
+            &mut needs,
+        )
+        .map(|()| None),
+        Mode::Build => {
+            let board = config::resolve_board(Some(&project.dir), None).ok();
+            build(
+                project,
+                board.and_then(|board| known(&board.id)),
+                cancel,
+                updates,
+            )
+            .map(Some)
+        }
+        Mode::Flash => flash_only(project, hub, &known, cancel, updates, &mut needs).map(Some),
         Mode::Clean => clean(project, cancel, updates).map(Some),
     };
     match result {
@@ -387,6 +423,9 @@ fn flash(
         },
     );
     *needs = flashed.needs_human();
+    if let Some(size) = flashed.board_flash() {
+        send(updates, Update::BoardFlash(size));
+    }
     flashed.result.map(|()| flashed.lines)
 }
 
@@ -402,12 +441,13 @@ fn run(
     project: &Project,
     hub: &Arc<Hub>,
     monitor_baud: u32,
+    known: &dyn Fn(&str) -> Option<u64>,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
     needs: &mut Option<NeedsHuman>,
 ) -> Result<(), Error> {
     let target = target(project, updates)?;
-    build(project, cancel, updates)?;
+    build(project, known(&target.board.0), cancel, updates)?;
     flashing(cancel, updates)?;
     let attachment = hub.share(
         &target.board,
@@ -429,12 +469,13 @@ fn run(
 fn flash_only(
     project: &Project,
     hub: &Hub,
+    known: &dyn Fn(&str) -> Option<u64>,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
     needs: &mut Option<NeedsHuman>,
 ) -> Result<String, Error> {
     let target = target(project, updates)?;
-    build(project, cancel, updates)?;
+    build(project, known(&target.board.0), cancel, updates)?;
     flashing(cancel, updates)?;
     let started = Instant::now();
     let lines = flash(project, hub, &target, cancel, updates, needs)?;
@@ -473,6 +514,7 @@ fn clean(
 
 fn build(
     project: &Project,
+    board_flash: Option<u64>,
     cancel: &AtomicBool,
     updates: &Sender<Update>,
 ) -> Result<String, Error> {
@@ -483,6 +525,7 @@ fn build(
         project,
         &[],
         false,
+        board_flash,
         Sink::Cancellable(
             &mut |line| {
                 if let Some(rest) = line.trim_start().strip_prefix("Compiling ") {
@@ -546,8 +589,8 @@ fn crash(message: String, frames: &[Frame]) -> Update {
 }
 
 fn describe_size(size: &Size) -> String {
-    match size.app_partition {
-        Some(partition) => format!("{} of {}", bytes_text(size.flash), bytes_text(partition)),
+    match size.partition() {
+        Some(partition) => wording::partition_size(size.flash, partition),
         None => bytes_text(size.flash),
     }
 }

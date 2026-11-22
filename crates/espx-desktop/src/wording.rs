@@ -1,5 +1,6 @@
 use espx_core::error::{ErrorCode, ErrorReport};
 use espx_core::recover::HumanAction;
+use espx_core::size::{AppPartition, PartitionBasis, ASSUMED_FLASH};
 use espx_core::Error;
 use espx_desktop::ui::bytes_text;
 
@@ -56,11 +57,11 @@ pub fn error(error: &Error) -> String {
         ),
         Error::Timeout { after, .. } => format!("Timed out after {after}."),
         Error::BuildFailed { errors, .. } => build_failed(*errors),
-        Error::ImageTooLarge { flash, partition } => format!(
-            "The firmware is {} and the app partition holds only {}. Make the firmware smaller, with opt-level = \"z\" or fewer features, or give it a bigger partition in espflash.toml.",
-            bytes_text(*flash),
-            bytes_text(*partition)
-        ),
+        Error::ImageTooLarge {
+            flash,
+            partition,
+            basis,
+        } => too_large(*flash, *partition, *basis),
         Error::BoardLeased { holder, .. } => format!(
             "The board is in use by {}. Try again once it is done.",
             holder_name(holder).unwrap_or_else(|| "this app".to_string())
@@ -100,6 +101,73 @@ pub fn error(error: &Error) -> String {
         ),
         Error::Remote(report) => said(report),
         _ => worded(error.code(), &error.to_string()),
+    }
+}
+
+fn too_large(flash: u64, partition: u64, basis: PartitionBasis) -> String {
+    let sizes = format!(
+        "The firmware is {} and the app partition holds only {}",
+        bytes_text(flash),
+        bytes_text(partition)
+    );
+    let smaller = "Make the firmware smaller, with opt-level = \"z\" or fewer features";
+    match basis {
+        PartitionBasis::ProjectTable => format!(
+            "{sizes}, in the project's partition table. {smaller}, or give the app a bigger partition in that table."
+        ),
+        PartitionBasis::ProjectFlash | PartitionBasis::BoardFlash => format!(
+            "{sizes}. {smaller}, or give it a partition table in espflash.toml that leaves the app more of the flash."
+        ),
+        PartitionBasis::Assumed => format!(
+            "{sizes} if the board has {} of flash, which the app assumes until it knows the board's. If the board's flash is bigger, read the board on the Memory page's Flash tab or set its flash size in espflash.toml, then build again. Otherwise make the firmware smaller, with opt-level = \"z\" or fewer features.",
+            bytes_text(ASSUMED_FLASH)
+        ),
+    }
+}
+
+pub fn partition_size(flash: u64, partition: AppPartition) -> String {
+    let sizes = format!("{} of {}", bytes_text(flash), bytes_text(partition.size));
+    match partition.basis {
+        PartitionBasis::Assumed => format!(
+            "{sizes}, if the board has {} of flash",
+            bytes_text(ASSUMED_FLASH)
+        ),
+        PartitionBasis::ProjectTable
+        | PartitionBasis::ProjectFlash
+        | PartitionBasis::BoardFlash => sizes,
+    }
+}
+
+pub fn measured_against(
+    partition: AppPartition,
+    board_flash: Option<u64>,
+    board: Option<&str>,
+) -> String {
+    match partition.basis {
+        PartitionBasis::ProjectTable => {
+            "The app partition comes from the partition table in the project's espflash.toml."
+                .to_string()
+        }
+        PartitionBasis::ProjectFlash => {
+            "The app partition follows the flash size set in the project's espflash.toml."
+                .to_string()
+        }
+        PartitionBasis::BoardFlash => match (board_flash, board) {
+            (Some(flash), Some(board)) => format!(
+                "The app partition is the one espflash makes for the {} of flash on {board}.",
+                bytes_text(flash)
+            ),
+            _ => "The app partition is the one espflash makes for the board's flash.".to_string(),
+        },
+        PartitionBasis::Assumed => format!(
+            "The board's flash size is not known yet, so this assumes {}. {}",
+            bytes_text(ASSUMED_FLASH),
+            if board.is_some() {
+                "Read the board on the Flash tab to measure against its own."
+            } else {
+                "Plug in the board and read it on the Flash tab to measure against its own."
+            }
+        ),
     }
 }
 
@@ -303,9 +371,10 @@ pub fn holder_name(holder: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{error, holder_name, said};
+    use super::{error, holder_name, measured_against, partition_size, said};
     use espx_core::error::{ErrorCode, ErrorReport};
     use espx_core::recover::{self, HumanAction, NeedsHuman};
+    use espx_core::size::{AppPartition, FlashConfig, PartitionBasis};
     use espx_core::Error;
 
     fn plain(text: &str) {
@@ -340,6 +409,12 @@ mod tests {
             Error::ImageTooLarge {
                 flash: 2_000_000,
                 partition: 1_000_000,
+                basis: PartitionBasis::Assumed,
+            },
+            Error::ImageTooLarge {
+                flash: 2_000_000,
+                partition: 1_000_000,
+                basis: PartitionBasis::BoardFlash,
             },
             Error::BoardLeased {
                 board: "x".into(),
@@ -403,6 +478,34 @@ mod tests {
         }
         let missing = recover::diagnose(&Error::BoardNotAttached("x".into()), &[], false);
         assert_eq!(missing.map(|needs| needs.action), Some(HumanAction::Replug));
+    }
+
+    #[test]
+    fn the_app_partition_says_what_it_is_measured_against() {
+        let assumed = FlashConfig::Detected.partition(None).unwrap();
+        let board = FlashConfig::Detected.partition(Some(8 << 20)).unwrap();
+        assert_eq!(partition_size(98_256, board), "96 KB of 7.9 MB");
+        assert_eq!(
+            partition_size(98_256, assumed),
+            "96 KB of 3.9 MB, if the board has 4.0 MB of flash"
+        );
+        assert_eq!(
+            measured_against(board, Some(8 << 20), Some("ESP32-C6-DevKitC-1")),
+            "The app partition is the one espflash makes for the 8.0 MB of flash on ESP32-C6-DevKitC-1."
+        );
+        let table = AppPartition {
+            size: 1 << 20,
+            basis: PartitionBasis::ProjectTable,
+        };
+        for (partition, board) in [
+            (assumed, None),
+            (assumed, Some("lab")),
+            (board, None),
+            (table, None),
+        ] {
+            plain(&measured_against(partition, None, board));
+        }
+        assert!(measured_against(assumed, None, None).contains("assumes 4.0 MB"));
     }
 
     #[test]

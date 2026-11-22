@@ -129,7 +129,8 @@ crates/espx-core/
     context.rs     Context (project, chip, board, bound board, crates, features, the examples link, attached), gather,
                    examples_url, markdown
     recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD,
-                   flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose)
+                   flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose;
+                   board_flash, the flash size espflash reported)
     env.rs         the process environment every cargo/rustup call gets
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status / spawn_guarded
                    (Piped: a long-lived child with its pipes in its own process group, under a
@@ -142,14 +143,17 @@ crates/espx-core/
     cargo.rs       Project (open, chip, release binary), build (JSON messages -> Diagnostic, Size)/clean/flash,
                    flash_logged (piped, with espflash's connection log for progress)
     size.rs        Size: image and static RAM from the ELF sections (flash per memory::flash_windows),
-                   the app partition from espflash.toml;
+                   the app partition and its PartitionBasis; FlashConfig (flash_config: what
+                   espflash.toml says) and its partition (AppPartition: espflash.toml's table or
+                   flash size, else the board's flash, else ASSUMED_FLASH), app_partition;
                    Partition (name, kind, subtype, offset, size, encrypted) from a CSV or binary table
     memory.rs      the memory map per chip, transcribed from esp-hal's ld/<chip>/memory.x: Region
                    (name, RegionKind flash, RAM or RTC and its capacity wording, its address
                    windows, its usable size), regions, flash_windows (every chip of a Rust target),
                    region_of, readable (a live read that stays inside one RAM or RTC window),
                    STACK and reserved (the sections neither size nor footprint counts)
-    footprint.rs   Footprint: an ELF's use of each Region (RegionUse: used, capacity, the stack),
+    footprint.rs   Footprint: an ELF's use of each Region (RegionUse: used, capacity and its basis,
+                   the stack; against, the flash measured against another partition),
                    its sections (SectionUse, the bytes no symbol covers), its symbols (SymbolUse:
                    demangled name, mangled, address, size, section, region, crate, Kind code or
                    data) and crates (CrateUse per region); parse, read (with the ELF's sha256),
@@ -442,14 +446,16 @@ crates/espx-desktop/
                    day: Today, Yesterday, a weekday or a date; day_and_time, hour_of), uptime,
                    ago and length ("2 min 13 s")
     session.rs     RunSession: one project's run, build, flash or clean (Mode, Phase,
-                   Problem, its Console, the board it resolved, what it needs from a person): a
+                   Problem, its Console, the board it resolved and the flash size its flash
+                   reported, what it needs from a person; RunOptions with the known flash sizes): a
                    worker thread resolves the board, builds, shares the board's hub session
                    (Run only), flashes (recover::flash_with_retry) and reads its events, or
                    stops after the build or the flash, or runs cargo clean; stream::pump
                    drains the worker's channel into the entity
     wording.rs     the app's own words for what the core reports: error (an Error, by variant
                    and code), said (an ErrorReport, by code), need (a HumanAction), holder_name
-                   (a lease holder as a person reads it); the core's messages stay the CLI's
+                   (a lease holder as a person reads it), partition_size and measured_against
+                   (an app partition and what it is measured against); the core's messages stay the CLI's
     console.rs     Console: the entries one stream shows (Entry, Note), capped at
                    output.max_lines (or unbounded, for a replay), each with a sequence number (first, end, get), with a
                    revision, a generation (each clear) and a start time; Entry::shows and Entry::of turn a hub event into an entry
@@ -507,7 +513,9 @@ crates/espx-desktop/
                    rename_recording, delete_recording, saved_recording, saved_board
       memory.rs    the store's firmware reads for the Memory page: Firmware (NotBuilt,
                    Reading with the last Built, Ready, Failed), Built (the Footprint, the
-                   ELF's modification time, the esp-hal version), inspect (watch the one
+                   project's FlashConfig and partition, the ELF's modification time, the
+                   esp-hal version), flash_size_of and flash_sizes (each board's flash size
+                   as far as the app has seen espflash report it), inspect (watch the one
                    project the page shows), stop_inspecting, firmware, check_firmware (the
                    poll: the watched ELF's modification time, read again only when it
                    changed), forget_firmware; BoardRead (a board's FlashRead, when it was
@@ -1653,10 +1661,11 @@ so the two never disagree) except `.stack` (esp-hal's linker gives the stack all
 DRAM that is left). `app_partition` follows espflash 4.5's rules: the
 `partition_table` in `[idf_format_args]`/`[idf]` of `espflash.toml` (CSV or
 `.bin`, `target_app_partition` or `factory` or the first app), else the
-default table's factory partition, `[flash] size` (4 MB default) minus
-`0x10000`, capped at 16,000 KiB. `Event::Size` is emitted, and an image
-larger than the partition fails with `Error::ImageTooLarge` before anything
-is flashed. `flash` and `run` build through `ops::build::checked` first when
+default table's factory partition: the flash size (`[flash] size`, else the
+board's when the caller knows it, else an assumed 4 MB) minus `0x10000`,
+capped at 16,000 KiB, with `Size.partition_basis` saying which (see The app
+partition). `Event::Size` is emitted, and an image larger than the partition
+fails with `Error::ImageTooLarge` before anything is flashed. `flash` and `run` build through `ops::build::checked` first when
 nothing follows `--`, so diagnostics and the size check apply there too; with
 trailing arguments they skip it, because those arguments are for `cargo
 espflash`, not `cargo build`, and a build without them could fail or be wasted
@@ -1929,13 +1938,55 @@ body, or writes any length to `path`, with its sha256. Both say the read
 reset the board. Address and length are numbers or strings in decimal or
 `0x` hex (`params::Number`, `image::parse_number`), as on the command line.
 
-`size::app_partition` assumes a 4 MB flash when no espflash.toml says
-otherwise, but espflash 4.5 writes a default table sized for the flash it
-detects: the C6 here has an 8 MB flash and a 7.9 MB factory partition, and
-espflash itself reports `App/part. size: 98,256/8,323,072`. The Firmware tab
-and `ImageTooLarge` still measure against the 4 MB assumption, which is
-smaller, so they never pass an image espflash would refuse; the Flash tab
-shows the board's real table.
+**The app partition.** espflash writes a partition table with every image:
+the one espflash.toml names, else its default table sized for the flash it
+detects (the C6 here has an 8 MB flash, and espflash reports `App/part.
+size: 98,256/8,323,072`, the flash less `0x10000`). So the table a board
+holds now is not what the next flash is measured against, and espx never
+takes the partition from it; the flash size is what counts.
+`size::flash_config` reads what the project's espflash.toml says
+(`FlashConfig`), and `FlashConfig::partition(board_flash)` is the one
+decision the CLI, the MCP server and the app make: a partition table in
+espflash.toml (`PartitionBasis::ProjectTable`), else its `[flash] size`
+(`ProjectFlash`), else the board's flash size when the caller knows it
+(`BoardFlash`), else the default table of a 4 MB flash
+(`size::ASSUMED_FLASH`, `Assumed`). `size::app_partition(dir, board_flash)`
+is both in one call. `Size.partition_basis` and the flash
+`RegionUse.basis` carry the basis beside the number, so every interface
+says what it measured against (`PartitionBasis::describe` in the CLI and
+the MCP replies, "on an assumed 4 MB flash"; `wording::partition_size` and
+`wording::measured_against` in the app).
+
+espx never reads a board to learn its flash size for this: board-info and
+read-flash reset the board, and a build must work with nothing attached. A
+size is known only once espflash has reported it to this process. The app
+takes it from the board's flash read on the Flash tab
+(`FlashRead.flash_size`), its board info (`BoardInfo::flash_bytes`) and the
+`Flash size:` line of its own Run or Flash (`Flashed::board_flash`, kept
+as `RunSession.board_flash`), through `Store::flash_size_of`. The MCP server
+remembers what its `board_info`, `board_firmware`, `flash_read`, `flash` and
+`run` saw per board for as long as it runs (`Shared::remember_flash`;
+`build` and `memory_map` look up the board the project would flash to,
+`flash_for`, which never fails a call). The CLI keeps nothing between runs,
+so `espx build`, `espx memory size` and the CLI's flash gate use
+espflash.toml or the assumption, and say so.
+
+`ImageTooLarge` measures against the same partition, the assumption
+included. With a known partition it refuses exactly what espflash would.
+With nothing known it keeps the 4 MB: refusing early touches no board and
+the message says the 4 MB is assumed and to set `[flash] size` in
+espflash.toml, while dropping the check would send every oversized image to
+espflash. The cost is an image between 3.9 MB and a bigger flash's real
+partition refused until the size is known, and on a smaller flash (2 MB
+modules exist) an image espflash then refuses itself. The app's Run and
+Flash pass the resolved board's known size and its Build the size of the
+board `config::resolve_board` picks, when one resolves, so a board read
+once in the app no longer has its builds measured against 4 MB. The
+Firmware tab applies the partition at render (`Built::partition` with the
+aimed board's `flash_size_of`, then `RegionUse::against`), not when it
+reads the ELF, so reading the board, its board info or a Run or Flash
+changes the bar at once; the note under the flash bar says what it is
+measured against. The Flash tab shows the board's real table.
 
 `core::gpio` decodes a read of the IO_MUX and GPIO blocks
 (`GpioMap::spans`: on the C6 one span, `0x60090000` for 1396 words, because

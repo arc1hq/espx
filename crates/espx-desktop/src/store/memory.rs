@@ -11,10 +11,12 @@ use espx_core::espflash;
 use espx_core::event::now_ms;
 use espx_core::footprint::{self, Footprint};
 use espx_core::image::{self, FlashRead};
+use espx_core::size::{self, AppPartition, FlashConfig};
 use espx_core::tools::{self, Tool};
 use espx_core::Error;
 use espx_desktop::ui::bytes_text;
 use gpui::{AppContext, Context, Entity};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -29,8 +31,15 @@ pub struct BoardRead {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Built {
     pub footprint: Footprint,
+    pub config: FlashConfig,
     pub modified: u64,
     pub hal: Option<String>,
+}
+
+impl Built {
+    pub fn partition(&self, board_flash: Option<u64>) -> Option<AppPartition> {
+        self.config.partition(board_flash)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,10 +74,11 @@ fn stamp_of(project: &Project) -> Option<u64> {
 }
 
 fn read(project: &Project, modified: u64) -> Result<Built, Error> {
-    let footprint = footprint::of_project(project)?;
+    let footprint = footprint::of_project(project, None)?;
     let hal = deps::hal(project).ok().map(|dependency| dependency.version);
     Ok(Built {
         footprint,
+        config: size::flash_config(&project.dir),
         modified,
         hal,
     })
@@ -210,6 +220,48 @@ impl Store {
             }
             self.project(*id).map(|opened| opened.project.name.clone())
         })
+    }
+
+    pub fn flash_size_of(&self, board: &str, cx: &gpui::App) -> Option<u64> {
+        let key = board.to_ascii_lowercase();
+        self.board_flash
+            .get(&key)
+            .and_then(|read| read.as_ref().ok())
+            .and_then(|read| read.read.flash_size)
+            .or_else(|| {
+                self.board_info
+                    .get(&key)
+                    .and_then(|info| info.as_ref().ok())
+                    .and_then(espflash::BoardInfo::flash_bytes)
+            })
+            .or_else(|| {
+                self.sessions.values().find_map(|running| {
+                    let session = running.session.read(cx);
+                    session
+                        .board
+                        .as_deref()
+                        .is_some_and(|known| known.eq_ignore_ascii_case(board))
+                        .then_some(session.board_flash)
+                        .flatten()
+                })
+            })
+    }
+
+    pub fn flash_sizes(&self, cx: &gpui::App) -> HashMap<String, u64> {
+        let sessions = self
+            .sessions
+            .values()
+            .filter_map(|running| running.session.read(cx).board.clone());
+        self.board_flash
+            .keys()
+            .chain(self.board_info.keys())
+            .cloned()
+            .chain(sessions)
+            .filter_map(|board| {
+                let size = self.flash_size_of(&board, cx)?;
+                Some((board.to_ascii_lowercase(), size))
+            })
+            .collect()
     }
 
     pub fn flash_of(&self, board: &str) -> Option<&Result<BoardRead, String>> {

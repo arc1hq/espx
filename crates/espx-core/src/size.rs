@@ -10,15 +10,90 @@ const APP_OFFSET: u64 = 0x1_0000;
 const DEFAULT_FLASH: u64 = 4 * 1024 * 1024;
 const LARGEST_PARTITION: u64 = 16 * 1000 * 1024;
 
+pub const ASSUMED_FLASH: u64 = DEFAULT_FLASH;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartitionBasis {
+    ProjectTable,
+    ProjectFlash,
+    BoardFlash,
+    Assumed,
+}
+
+impl PartitionBasis {
+    pub fn is_known(self) -> bool {
+        match self {
+            PartitionBasis::ProjectTable
+            | PartitionBasis::ProjectFlash
+            | PartitionBasis::BoardFlash => true,
+            PartitionBasis::Assumed => false,
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            PartitionBasis::ProjectTable => "in espflash.toml's partition table",
+            PartitionBasis::ProjectFlash => "for the flash size in espflash.toml",
+            PartitionBasis::BoardFlash => "for the board's flash",
+            PartitionBasis::Assumed => "on an assumed 4 MB flash",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppPartition {
+    pub size: u64,
+    pub basis: PartitionBasis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlashConfig {
+    Table(Option<u64>),
+    Flash(u64),
+    Detected,
+}
+
+impl FlashConfig {
+    pub fn partition(&self, board_flash: Option<u64>) -> Option<AppPartition> {
+        let (size, basis) = match (self, board_flash) {
+            (FlashConfig::Table(size), _) => ((*size)?, PartitionBasis::ProjectTable),
+            (FlashConfig::Flash(flash), _) => {
+                (default_partition(*flash), PartitionBasis::ProjectFlash)
+            }
+            (FlashConfig::Detected, Some(flash)) => {
+                (default_partition(flash), PartitionBasis::BoardFlash)
+            }
+            (FlashConfig::Detected, None) => {
+                (default_partition(DEFAULT_FLASH), PartitionBasis::Assumed)
+            }
+        };
+        Some(AppPartition { size, basis })
+    }
+}
+
+pub fn default_partition(flash: u64) -> u64 {
+    flash.saturating_sub(APP_OFFSET).min(LARGEST_PARTITION)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub struct Size {
     pub flash: u64,
     pub ram: u64,
     pub app_partition: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partition_basis: Option<PartitionBasis>,
 }
 
 impl Size {
+    pub fn partition(&self) -> Option<AppPartition> {
+        Some(AppPartition {
+            size: self.app_partition?,
+            basis: self.partition_basis.unwrap_or(PartitionBasis::Assumed),
+        })
+    }
+
     pub fn fits(&self) -> bool {
         self.app_partition
             .is_none_or(|partition| self.flash <= partition)
@@ -55,7 +130,7 @@ pub fn measure(elf: &[u8], target: &str) -> Result<(u64, u64), String> {
     Ok((flash, ram))
 }
 
-pub fn app_partition(dir: &Path) -> Option<u64> {
+pub fn flash_config(dir: &Path) -> FlashConfig {
     let config = std::fs::read_to_string(dir.join("espflash.toml")).unwrap_or_default();
     let table = ["idf_format_args", "idf"]
         .iter()
@@ -64,18 +139,23 @@ pub fn app_partition(dir: &Path) -> Option<u64> {
         .iter()
         .find_map(|section| toml_string(&config, section, "target_app_partition"));
     let Some(table) = table else {
-        let flash = toml_string(&config, "flash", "size")
+        return toml_string(&config, "flash", "size")
             .and_then(|size| parse_size(&size))
-            .unwrap_or(DEFAULT_FLASH);
-        return Some(flash.saturating_sub(APP_OFFSET).min(LARGEST_PARTITION));
+            .map_or(FlashConfig::Detected, FlashConfig::Flash);
     };
     let path = dir.join(table);
     let partitions = if path.extension().is_some_and(|e| e == "bin") {
-        binary_table(&std::fs::read(path).ok()?)
+        std::fs::read(path).ok().map(|bytes| binary_table(&bytes))
     } else {
-        csv_table(&std::fs::read_to_string(path).ok()?)
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| csv_table(&text))
     };
-    pick(&partitions, label.as_deref())
+    FlashConfig::Table(partitions.and_then(|partitions| pick(&partitions, label.as_deref())))
+}
+
+pub fn app_partition(dir: &Path, board_flash: Option<u64>) -> Option<AppPartition> {
+    flash_config(dir).partition(board_flash)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -197,14 +277,21 @@ pub fn parse_size(text: &str) -> Option<u64> {
     number.trim().parse::<u64>().ok().map(|n| n * scale)
 }
 
-pub fn read(elf: &Path, target: &str, dir: &Path) -> Result<Size, String> {
+pub fn read(
+    elf: &Path,
+    target: &str,
+    dir: &Path,
+    board_flash: Option<u64>,
+) -> Result<Size, String> {
     let bytes = std::fs::read(elf).map_err(|e| format!("could not read {}: {e}", elf.display()))?;
     let (flash, ram) =
         measure(&bytes, target).map_err(|e| format!("could not size {}: {e}", elf.display()))?;
+    let partition = app_partition(dir, board_flash);
     Ok(Size {
         flash,
         ram,
-        app_partition: app_partition(dir),
+        app_partition: partition.map(|partition| partition.size),
+        partition_basis: partition.map(|partition| partition.basis),
     })
 }
 
@@ -227,16 +314,37 @@ mod tests {
         assert!(measure(b"not an elf", "riscv32imac-unknown-none-elf").is_err());
     }
 
+    fn sized(dir: &Path, board_flash: Option<u64>) -> Option<(u64, PartitionBasis)> {
+        app_partition(dir, board_flash).map(|partition| (partition.size, partition.basis))
+    }
+
     #[test]
     fn the_default_app_partition_follows_the_flash_size() {
         let dir = std::env::temp_dir().join(format!("espx-size-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(app_partition(&dir), Some(0x3f_0000));
+        assert_eq!(
+            sized(&dir, None),
+            Some((0x3f_0000, PartitionBasis::Assumed))
+        );
+        assert_eq!(
+            sized(&dir, Some(8 * 1024 * 1024)),
+            Some((0x7f_0000, PartitionBasis::BoardFlash))
+        );
+        assert_eq!(
+            sized(&dir, Some(2 * 1024 * 1024)),
+            Some((0x1f_0000, PartitionBasis::BoardFlash))
+        );
         std::fs::write(dir.join("espflash.toml"), "[flash]\nsize = \"8MB\"\n").unwrap();
-        assert_eq!(app_partition(&dir), Some(0x7f_0000));
+        assert_eq!(
+            sized(&dir, Some(4 * 1024 * 1024)),
+            Some((0x7f_0000, PartitionBasis::ProjectFlash))
+        );
         std::fs::write(dir.join("espflash.toml"), "[flash]\nsize = \"32MB\"\n").unwrap();
-        assert_eq!(app_partition(&dir), Some(LARGEST_PARTITION));
+        assert_eq!(
+            sized(&dir, None),
+            Some((LARGEST_PARTITION, PartitionBasis::ProjectFlash))
+        );
         std::fs::write(
             dir.join("espflash.toml"),
             "[idf_format_args]\npartition_table = \"partitions.csv\"\n",
@@ -247,20 +355,46 @@ mod tests {
             "# Name, Type, SubType, Offset, Size, Flags\nnvs, data, nvs, 0x9000, 0x6000,\nota_0, app, ota_0, 0x10000, 1M,\nota_1, app, ota_1, , 1M,\n",
         )
         .unwrap();
-        assert_eq!(app_partition(&dir), Some(0x10_0000));
+        assert_eq!(
+            sized(&dir, Some(8 * 1024 * 1024)),
+            Some((0x10_0000, PartitionBasis::ProjectTable))
+        );
         std::fs::write(
             dir.join("espflash.toml"),
             "[idf]\npartition_table = \"partitions.csv\"\ntarget_app_partition = \"ota_1\"\n",
         )
         .unwrap();
-        assert_eq!(app_partition(&dir), Some(0x10_0000));
+        assert_eq!(
+            sized(&dir, None),
+            Some((0x10_0000, PartitionBasis::ProjectTable))
+        );
         std::fs::write(
             dir.join("espflash.toml"),
             "[idf]\npartition_table = \"missing.csv\"\n",
         )
         .unwrap();
-        assert_eq!(app_partition(&dir), None);
+        assert_eq!(sized(&dir, Some(8 * 1024 * 1024)), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_board_s_flash_size_gives_the_partition_espflash_flashed() {
+        let output = include_str!("../../../tests/fixtures/flash-c6-progress.txt");
+        let flash = crate::espflash::flash_bytes(output).unwrap();
+        let reported = output
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("App/part. size:"))
+            .and_then(|rest| rest.split('/').nth(1))
+            .and_then(|rest| rest.split_whitespace().next())
+            .map(|partition| partition.replace(',', "").parse::<u64>().unwrap());
+        assert_eq!(reported, Some(8_323_072));
+        assert_eq!(
+            FlashConfig::Detected.partition(Some(flash)),
+            Some(AppPartition {
+                size: 8_323_072,
+                basis: PartitionBasis::BoardFlash
+            })
+        );
     }
 
     #[test]
@@ -288,6 +422,7 @@ mod tests {
             flash: 10,
             ram: 1,
             app_partition: Some(9),
+            partition_basis: Some(PartitionBasis::Assumed),
         };
         assert!(!size.fits());
         assert!(Size {
