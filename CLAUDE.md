@@ -84,7 +84,7 @@ allowed only in `espx-desktop` (`tidy.rs` checks it, like tokio in
 ```
 Cargo.toml             workspace: members = crates/*, default-members = espx-cli,
                        [workspace.package] version, [workspace.dependencies], lints
-.cargo/config.toml     the main thread's stack on Windows (see Windows)
+.cargo/config.toml     the main thread's stack and the static C runtime on Windows (see Windows)
 .gitattributes         LF in every checkout; tests/fixtures byte for byte
 rust-toolchain.toml    the pinned Rust (and so clippy) every agent builds with
 clippy.toml            disallowed-methods: which module may spawn, open ports, read stdin
@@ -1820,7 +1820,8 @@ of espx's own and no `unsafe`. What differs lives in the module that owns it:
   std searches System32 before PATH, and Git's `tar` cannot read `C:` paths.
 - MCP clients installed by npm are `.cmd` files, which `program_in` finds.
 - The main thread has 1 MB of stack on Windows and clap's debug build needs
-  more, so `.cargo/config.toml` links with 8 MB.
+  more, so `.cargo/config.toml` links with 8 MB. It also links the C runtime
+  statically, so the executables need no Visual C++ runtime.
 - The desktop app draws its own title bar (`ui::TitleBar`): gpui hides the
   system's when the titlebar is transparent. A `WindowControlArea::Drag`
   takes the clicks of everything inside it there, so only the empty part of
