@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-11-23) cli, desktop
+
 ### Windows
 
 The espx command, the desktop app and the MCP server run on 64-bit Windows.
