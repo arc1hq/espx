@@ -94,7 +94,7 @@ scripts/release-index.mjs  the release indexes: version compare, check, add a re
 scripts/release-index.test.mjs  node --test for it, run by scripts/check
 scripts/mirror-tools   publishes the tool archives espx setup installs to the same bucket
                        (see Releases and the mirror)
-.github/workflows/release.yml  the tag-triggered release build of the CLI targets, artifacts only
+.github/workflows/release.yml  the tag-triggered release build of the CLI targets and the Windows app, artifacts only
 CHANGELOG.md           release notes; scripts/release dates `## Unreleased` into a release heading
 scripts/bundle-desktop builds espx.app around a given espx CLI, signs it ad hoc, and writes
                        the release zip and dmg (see The app bundle)
@@ -874,8 +874,8 @@ check are checked, in three places that agree:
   `core.hooksPath` to `.githooks`, whose `pre-push` runs `scripts/check` for
   every agent and every human; there is no CI, by decision, so this is the
   last gate. `.github/workflows/release.yml` is a tag-triggered release
-  build that only builds and tests the CLI targets and uploads them as
-  workflow artifacts, not a CI gate. `rust-toolchain.toml` pins the toolchain so every machine runs
+  build that only builds and tests the CLI targets, bundles the Windows app
+  and uploads them as workflow artifacts, not a CI gate. `rust-toolchain.toml` pins the toolchain so every machine runs
   the same lints.
 
 When a check fails, fix the code, not the check. `main` is always clean, so
@@ -1793,7 +1793,7 @@ cache; the app keeps its own schedule. For the same reason `espx uninstall
 --self` never deletes a file inside an app bundle: for the app's CLI it
 removes the `~/.espx/bin/espx` link, and the copy goes with the app.
 
-**Windows.** x86_64 MSVC, from source: the same crates, no extra dependency
+**Windows.** x86_64 MSVC: the same crates, no extra dependency
 of espx's own and no `unsafe`. What differs lives in the module that owns it:
 
 - `exec.rs`: there are no process groups, so a cancelled child is killed with
@@ -1845,9 +1845,9 @@ SmartScreen warns about a fresh download.
 `espup` 0.17 writes the user's `Path` back as a plain `REG_SZ`, so a `%VAR%`
 in it stops expanding; that is espup's, and espx does not touch the registry.
 espx.dev's mirror lists the Windows tools at the pinned versions, so `espx
-setup` works on Windows. There is no Windows release yet: `scripts/release`
-publishes
-the Windows CLI and app with the rest, from the release workflow's artifacts.
+setup` works on Windows. `scripts/release` publishes the Windows CLI and app
+with the rest, from the release workflow's artifacts; releases after 0.2.0
+have them.
 The e2e suite passes on Windows with a C6; run it without `CARGO_TARGET_DIR`,
 which moves its projects' builds away. Git Bash runs `scripts/check`.
 
@@ -1857,9 +1857,11 @@ espx.dev Worker serves: `releases/<version>/<file>` and `<file>.minisig`
 beside it, the indexes `cli.json` and `desktop.json`, and `changelog.md`.
 One version covers both products, `[workspace.package] version`, tagged
 `v<version>`. The files are `espx-<version>-<target>.tar.gz` for the four
-CLI targets (`espx` alone at the archive root) and
-`espx-<version>-macos-arm64.zip` and `.dmg` for the app, which
-`scripts/bundle-desktop` builds around the CLI of the same commit. Each file
+CLI targets (`espx`, or `espx.exe` for Windows, alone at the archive root),
+`espx-<version>-macos-arm64.zip` and `.dmg` for the app on macOS, which
+`scripts/bundle-desktop` builds around the CLI of the same commit, and
+`espx-<version>-windows-x64.zip`, which the release workflow builds with
+`scripts/bundle-desktop-windows`. Each file
 is signed with minisign under the trusted comment `espx <version> <file>`,
 exactly, and clients check that comment as well as the signature and the
 sha256, so an older signed file cannot be passed off as this one. The secret
@@ -1895,9 +1897,9 @@ stops at the first failure:
    gate again).
 3. The tag starts `.github/workflows/release.yml`, which checks the tag
    against the workspace version and Cargo.lock, then builds, tests, strips
-   and packs each CLI target. The script finds that run, `gh run watch`es it,
-   downloads the tarballs and checks that the macOS `espx` reports the
-   version.
+   and packs each CLI target, and bundles the Windows app. The script finds
+   that run, `gh run watch`es it, downloads the tarballs and the Windows app's
+   zip and checks that the macOS `espx` reports the version.
 4. Unless `--only cli`: `scripts/bundle-desktop --cli <that espx> --out
    <work dir>`.
 5. Signs every file and verifies each signature and its trusted comment
