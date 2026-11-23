@@ -100,7 +100,6 @@ scripts/bundle-desktop builds espx.app around a given espx CLI, signs it ad hoc,
                        the release zip and dmg (see The app bundle)
 scripts/bundle-desktop-windows  builds the Windows app's zip around a given espx.exe, in Git Bash
                        (see Windows)
-scripts/install.ps1    installs espx on Windows from espx.dev (see Windows)
 scripts/make-icon-windows  regenerates crates/espx-desktop/resources/espx.res, the .exe icon, from
                        espx.icns
 scripts/make-icon      regenerates crates/espx-desktop/resources/espx.icns from espx.dev's mark
@@ -1832,8 +1831,8 @@ The app on Windows is a folder, `espx-desktop.exe`, `espx.exe` and
 `espx-app.txt` (`bundle::MARKER`, which tells an installed folder from
 `target/`). `scripts/bundle-desktop-windows --cli <espx.exe> --out <dir>` zips
 it as `espx-<version>-windows-x64.zip` with `espx/` at its root, and
-`scripts/install.ps1` (for espx.dev to serve) puts the CLI in `~/.espx/bin`,
-on the user's PATH (kept `REG_EXPAND_SZ`), and with `-Desktop` the folder in
+espx.dev's `install.ps1` puts the CLI in `~/.espx/bin`,
+on the user's PATH (kept `REG_EXPAND_SZ`), and the folder in
 `%LOCALAPPDATA%\Programs\espx` with a Start menu entry. `bundle::install`
 unpacks an update with Windows' `tar` beside the running files and replaces
 each through `fetch::install`; `bundle::relaunch` is a hidden PowerShell that
@@ -1844,9 +1843,9 @@ SmartScreen warns about a fresh download.
 
 `espup` 0.17 writes the user's `Path` back as a plain `REG_SZ`, so a `%VAR%`
 in it stops expanding; that is espup's, and espx does not touch the registry.
-espx.dev does not list the Windows tools yet: run `scripts/mirror-tools` for
-each pinned tool at its published version, which adds only the missing
-target, before the first Windows release. `scripts/release` then publishes
+espx.dev's mirror lists the Windows tools at the pinned versions, so `espx
+setup` works on Windows. There is no Windows release yet: `scripts/release`
+publishes
 the Windows CLI and app with the rest, from the release workflow's artifacts.
 The e2e suite passes on Windows with a C6; run it without `CARGO_TARGET_DIR`,
 which moves its projects' builds away. Git Bash runs `scripts/check`.

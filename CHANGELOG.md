@@ -4,14 +4,19 @@
 
 ### Windows
 
-espx builds and runs on Windows (x86_64).
+The espx command, the desktop app and the MCP server run on 64-bit Windows.
 
 #### Added
 
-- The CLI, the MCP server and the desktop app on Windows: boards on COM ports, the monitor with resets, live memory over USB-JTAG and one board shared between processes
-- `espx setup` and the app know the Windows tools, and the app updates itself in place
-- The desktop app draws its own title bar, menus and window buttons on Windows, and its shortcuts use Ctrl outside macOS
+- [An installer for Windows](/docs/installation#windows), `irm https://www.espx.dev/install.ps1 | iex`, and an app that updates itself in place
+- Boards on COM ports: build, flash, the monitor with resets, live memory and pins over USB-JTAG, and one board shared between processes
+- `espx setup` installs the Windows tools, and `espx setup --chip esp32s3` [Espressif's Rust fork](/docs/reference/xtensa#windows)
+- [A title bar, menus and window buttons](/docs/desktop#on-windows) in the app on Windows
 - `espx env` prints PowerShell lines in PowerShell and Git Bash lines in Git Bash
+
+#### Changed
+
+- The app's shortcuts use [Ctrl instead of Cmd](/docs/desktop/settings#key-bindings) on Windows and Linux
 
 ## 0.2.0 (2026-11-22) cli, desktop
 
