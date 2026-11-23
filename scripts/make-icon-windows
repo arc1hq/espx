@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const resources = path.join(__dirname, "..", "crates", "espx-desktop", "resources");
+const SIZES = [32, 64, 128, 256];
+const RT_ICON = 3;
+const RT_GROUP_ICON = 14;
+const ENGLISH = 0x0409;
+
+function pngs(icns) {
+  const found = new Map();
+  for (let at = 8; at < icns.length; ) {
+    const length = icns.readUInt32BE(at + 4);
+    const body = icns.subarray(at + 8, at + length);
+    if (body.readUInt32BE(0) === 0x89504e47) found.set(body.readUInt32BE(16), body);
+    at += length;
+  }
+  return found;
+}
+
+function resource(type, name, flags, data) {
+  const header = Buffer.alloc(32);
+  header.writeUInt32LE(data.length, 0);
+  header.writeUInt32LE(32, 4);
+  header.writeUInt16LE(0xffff, 8);
+  header.writeUInt16LE(type, 10);
+  header.writeUInt16LE(0xffff, 12);
+  header.writeUInt16LE(name, 14);
+  header.writeUInt16LE(flags, 20);
+  header.writeUInt16LE(type ? ENGLISH : 0, 22);
+  return Buffer.concat([header, data, Buffer.alloc((4 - (data.length % 4)) % 4)]);
+}
+
+const images = pngs(fs.readFileSync(path.join(resources, "espx.icns")));
+const group = Buffer.alloc(6 + 14 * SIZES.length);
+group.writeUInt16LE(1, 2);
+group.writeUInt16LE(SIZES.length, 4);
+const parts = [resource(0, 0, 0, Buffer.alloc(0))];
+SIZES.forEach((size, index) => {
+  const png = images.get(size);
+  if (!png) throw new Error(`espx.icns holds no ${size} px image`);
+  const at = 6 + 14 * index;
+  group.writeUInt8(size % 256, at);
+  group.writeUInt8(size % 256, at + 1);
+  group.writeUInt16LE(1, at + 4);
+  group.writeUInt16LE(32, at + 6);
+  group.writeUInt32LE(png.length, at + 8);
+  group.writeUInt16LE(index + 1, at + 12);
+  parts.push(resource(RT_ICON, index + 1, 0x1010, png));
+});
+parts.push(resource(RT_GROUP_ICON, 1, 0x1030, group));
+fs.writeFileSync(path.join(resources, "espx.res"), Buffer.concat(parts));

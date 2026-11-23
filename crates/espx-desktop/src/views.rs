@@ -33,12 +33,13 @@ use espx_desktop::settings::{self, SettingsStore, SidebarPosition, DEFAULT_SIDEB
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, FocusToasts, Icon, IconButton, IconName,
-    IconSize, KeyHint, Label, LabelSize, MenuEntry, Modal, SplitButton,
+    drag_area, Banner, Button, ButtonLike, ButtonSize, ButtonStyle, FocusToasts, Icon, IconButton,
+    IconName, IconSize, KeyHint, Label, LabelSize, MenuBar, MenuEntry, Modal, OpenMenu,
+    SplitButton, TitleBar, DRAWN_TITLE_BAR,
 };
 use gpui::{
     actions, deferred, Action, DismissEvent, DragMoveEvent, Entity, FocusHandle, Focusable,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription, WindowControlArea,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription,
 };
 use new_project::NewProjectDialog;
 use std::collections::HashMap;
@@ -68,10 +69,23 @@ impl Render for DraggedSidebar {
 }
 
 fn crumb_inset(sidebar_left: bool) -> Pixels {
-    if sidebar_left {
+    if DRAWN_TITLE_BAR {
+        Spacing::Medium.px()
+    } else if sidebar_left {
         espx_desktop::ui::Page::MARGIN.px()
     } else {
         px(80.)
+    }
+}
+
+fn menu_bar(cx: &mut Context<Workspace>) -> Option<Entity<MenuBar>> {
+    let menus = cx.get_menus().filter(|_| DRAWN_TITLE_BAR)?;
+    Some(cx.new(|cx| MenuBar::new(menus, cx)))
+}
+
+fn zoom_on_double_click(event: &MouseUpEvent, window: &mut Window, _: &mut App) {
+    if event.click_count == 2 {
+        window.titlebar_double_click();
     }
 }
 
@@ -353,6 +367,7 @@ pub struct Workspace {
     command_palette: Option<PaletteLayer>,
     new_project: Option<NewProjectLayer>,
     toasts: Toasts,
+    menu_bar: Option<Entity<MenuBar>>,
     projects: HashMap<ProjectId, Entity<project::ProjectView>>,
     boards: HashMap<String, Entity<board::BoardView>>,
     recordings: HashMap<ReplayId, Entity<recording::RecordingView>>,
@@ -408,11 +423,23 @@ impl Workspace {
             command_palette: None,
             new_project: None,
             toasts,
+            menu_bar: menu_bar(cx),
             projects: HashMap::new(),
             boards: HashMap::new(),
             recordings: HashMap::new(),
             memory: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn title_bar(&self) -> Option<TitleBar> {
+        let menus = self.menu_bar.clone()?;
+        Some(TitleBar::new().menus(menus))
+    }
+
+    fn open_menu(&mut self, menu: &OpenMenu, window: &mut Window, cx: &mut Context<Workspace>) {
+        if let Some(bar) = &self.menu_bar {
+            bar.update(cx, |bar, cx| bar.open(menu.index, window, cx));
         }
     }
 
@@ -1552,19 +1579,16 @@ impl Render for Workspace {
         let dialog = self.dialog_layer(cx);
         let palette = self.palette_layer(cx);
         let mut travel = Some(self.travel_buttons(cx));
-        let sidebar_travel = if sidebar_left { travel.take() } else { None };
+        let strip = sidebar_left && !DRAWN_TITLE_BAR;
+        let sidebar_travel = if strip { travel.take() } else { None };
         let needs = self.needs_layer(cx);
         let search = self.search_field(window);
+        let title_bar = self.title_bar();
         let root = div().track_focus(&self.focus).key_context("Workspace");
-        Workspace::register_actions(root, cx)
-            .on_drag_move(cx.listener(Workspace::resize_sidebar))
-            .on_drop(cx.listener(Workspace::finish_sidebar_resize))
+        let body = v_flex()
             .relative()
-            .size_full()
-            .v_flex()
-            .bg(colors.background)
-            .font_family(UI_FONT)
-            .text_color(colors.text)
+            .flex_1()
+            .min_h_0()
             .child(
                 div()
                     .flex()
@@ -1583,7 +1607,7 @@ impl Render for Workspace {
                             .when(sidebar_right, Styled::border_r_1)
                             .overflow_hidden()
                             .child(
-                                h_flex()
+                                drag_area(h_flex())
                                     .h(px(40.))
                                     .flex_none()
                                     .gap(px(7.))
@@ -1592,15 +1616,7 @@ impl Render for Workspace {
                                     .border_b_1()
                                     .border_color(colors.border)
                                     .whitespace_nowrap()
-                                    .window_control_area(WindowControlArea::Drag)
-                                    .on_mouse_up(
-                                        MouseButton::Left,
-                                        |event: &MouseUpEvent, window, _| {
-                                            if event.click_count == 2 {
-                                                window.titlebar_double_click();
-                                            }
-                                        },
-                                    )
+                                    .on_mouse_up(MouseButton::Left, zoom_on_double_click)
                                     .children(travel)
                                     .child(
                                         h_flex()
@@ -1638,7 +1654,18 @@ impl Render for Workspace {
             .children(dialog)
             .children(self.new_project.as_ref().map(|layer| layer.dialog.clone()))
             .children(palette)
-            .child(self.toast_layer(layout.status_bar))
+            .child(self.toast_layer(layout.status_bar));
+        Workspace::register_actions(root, cx)
+            .on_action(cx.listener(Workspace::open_menu))
+            .on_drag_move(cx.listener(Workspace::resize_sidebar))
+            .on_drop(cx.listener(Workspace::finish_sidebar_resize))
+            .size_full()
+            .v_flex()
+            .bg(colors.background)
+            .font_family(UI_FONT)
+            .text_color(colors.text)
+            .children(title_bar)
+            .child(body)
     }
 }
 

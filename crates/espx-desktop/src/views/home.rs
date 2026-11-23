@@ -7,7 +7,7 @@ use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Card, Checklist, ChecklistItem, DropdownMenu,
     Headline, Icon, IconName, IconSize, Indicator, KeyHint, Label, LabelSize, List, ListItem,
-    MenuEntry, Page as PageLayout, Section, SegmentedControl, StepState, Tag,
+    MenuEntry, Page as PageLayout, Section, SegmentedControl, StepState, Tag, REVEAL,
 };
 use gpui::{Action, Entity};
 
@@ -180,12 +180,6 @@ fn run_state(session: &RunSession, store: &Store) -> (AnyElement, String) {
         ),
     }
 }
-
-const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else {
-    "Show in file manager"
-};
 
 fn project_menu(opened: &Opened, handle: &Entity<Store>) -> DropdownMenu {
     let dir = opened.project.dir.clone();

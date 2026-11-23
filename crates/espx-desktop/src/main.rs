@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod connections;
 mod console;
 mod creation;
@@ -15,7 +17,8 @@ mod views;
 mod watcher;
 mod wording;
 
-use espx_desktop::{settings, theme, ui};
+use espx_core::exec;
+use espx_desktop::{primary, settings, theme, ui};
 use gpui::{
     point, px, size, App, AppContext, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions,
     WindowBounds, WindowOptions,
@@ -28,6 +31,18 @@ use views::{
     OpenRecording, OpenSettings, Page, Quit, RestartToUpdate, RunAndRecord, RunProject,
     SelectTheme, ShowKeyBindings, ShowRecordingSettings, StopProject, ToggleCommandPalette,
     ToggleRecord, ToggleSidebar, ToggleTheme, Workspace,
+};
+
+const BACK: &str = if cfg!(target_os = "macos") {
+    "cmd-left"
+} else {
+    "alt-left"
+};
+
+const FORWARD: &str = if cfg!(target_os = "macos") {
+    "cmd-right"
+} else {
+    "alt-right"
 };
 
 fn open(cx: &mut App) -> gpui::Result<()> {
@@ -46,6 +61,28 @@ fn open(cx: &mut App) -> gpui::Result<()> {
         cx.new(|cx| Workspace::new(window, cx))
     })?;
     Ok(())
+}
+
+fn app_menu() -> Menu {
+    let mut items = vec![MenuItem::action("Check for Updates…", CheckForUpdates)];
+    if !cfg!(windows) {
+        items.push(MenuItem::action(
+            "Install Command Line Tool",
+            InstallCommandLineTool,
+        ));
+    }
+    items.extend([
+        MenuItem::separator(),
+        MenuItem::action("Settings…", OpenSettings),
+        MenuItem::action("Key Bindings", ShowKeyBindings),
+        MenuItem::separator(),
+        MenuItem::action("Quit espx", Quit),
+    ]);
+    Menu {
+        name: "espx".into(),
+        disabled: false,
+        items,
+    }
 }
 
 fn view_menu() -> Menu {
@@ -130,6 +167,7 @@ fn on_updater(cx: &mut App, change: impl FnOnce(&mut Updater, &mut gpui::Context
 }
 
 fn main() {
+    exec::hide_console_windows();
     gpui_platform::application()
         .with_assets(ui::Assets)
         .run(|cx: &mut App| {
@@ -139,6 +177,7 @@ fn main() {
             ui::bind_input_keys(cx);
             ui::bind_picker_keys(cx);
             ui::bind_menu_keys(cx);
+            ui::bind_menu_bar_keys(cx);
             ui::bind_toast_keys(cx);
             settings_ui::bind_keys(cx);
             views::bind_board_keys(cx);
@@ -161,40 +200,28 @@ fn main() {
             cx.on_action(|_: &RestartToUpdate, cx| on_updater(cx, Updater::restart));
             cx.on_action(|_: &InstallCommandLineTool, cx| on_updater(cx, Updater::link_cli));
             cx.bind_keys([
-                KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("cmd-b", ToggleSidebar, None),
-                KeyBinding::new("cmd-shift-d", ToggleTheme, None),
-                KeyBinding::new("cmd-shift-t", SelectTheme, None),
-                KeyBinding::new("cmd-n", NewProject, None),
-                KeyBinding::new("cmd-o", OpenFolder, None),
-                KeyBinding::new("cmd-r", RunProject, None),
-                KeyBinding::new("cmd-.", StopProject, None),
-                KeyBinding::new("cmd-shift-b", BuildProject, None),
-                KeyBinding::new("cmd-u", FlashProject, None),
-                KeyBinding::new("cmd-shift-k", CleanProject, None),
-                KeyBinding::new("cmd-shift-r", ToggleRecord, None),
-                KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
-                KeyBinding::new("cmd-k", ToggleCommandPalette, None),
-                KeyBinding::new("cmd-left", GoBack, Some("Workspace")),
-                KeyBinding::new("cmd-[", GoBack, Some("Workspace")),
-                KeyBinding::new("cmd-right", GoForward, Some("Workspace")),
-                KeyBinding::new("cmd-]", GoForward, Some("Workspace")),
+                KeyBinding::new(primary!("q"), Quit, None),
+                KeyBinding::new(primary!("b"), ToggleSidebar, None),
+                KeyBinding::new(primary!("shift-d"), ToggleTheme, None),
+                KeyBinding::new(primary!("shift-t"), SelectTheme, None),
+                KeyBinding::new(primary!("n"), NewProject, None),
+                KeyBinding::new(primary!("o"), OpenFolder, None),
+                KeyBinding::new(primary!("r"), RunProject, None),
+                KeyBinding::new(primary!("."), StopProject, None),
+                KeyBinding::new(primary!("shift-b"), BuildProject, None),
+                KeyBinding::new(primary!("u"), FlashProject, None),
+                KeyBinding::new(primary!("shift-k"), CleanProject, None),
+                KeyBinding::new(primary!("shift-r"), ToggleRecord, None),
+                KeyBinding::new(primary!("shift-p"), ToggleCommandPalette, None),
+                KeyBinding::new(primary!("k"), ToggleCommandPalette, None),
+                KeyBinding::new(BACK, GoBack, Some("Workspace")),
+                KeyBinding::new(primary!("["), GoBack, Some("Workspace")),
+                KeyBinding::new(FORWARD, GoForward, Some("Workspace")),
+                KeyBinding::new(primary!("]"), GoForward, Some("Workspace")),
                 KeyBinding::new("escape", Dismiss, Some("Workspace")),
             ]);
             cx.set_menus(vec![
-                Menu {
-                    name: "espx".into(),
-                    disabled: false,
-                    items: vec![
-                        MenuItem::action("Check for Updates…", CheckForUpdates),
-                        MenuItem::action("Install Command Line Tool", InstallCommandLineTool),
-                        MenuItem::separator(),
-                        MenuItem::action("Settings…", OpenSettings),
-                        MenuItem::action("Key Bindings", ShowKeyBindings),
-                        MenuItem::separator(),
-                        MenuItem::action("Quit espx", Quit),
-                    ],
-                },
+                app_menu(),
                 Menu {
                     name: "File".into(),
                     disabled: false,

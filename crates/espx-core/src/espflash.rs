@@ -331,9 +331,7 @@ pub fn board_info(port: Option<&str>) -> Result<BoardInfo, Error> {
     port_args(port, &mut args);
     let output = exec::capture(Tool::Espflash.path(), &args, None, None)?;
     if !output.status.success() {
-        if output.status.code().is_none() {
-            return Err(Error::Interrupted);
-        }
+        exec::exit_code(output.status)?;
         return Err(board_error(port, &output));
     }
     let text = format!(
@@ -404,9 +402,7 @@ pub fn read_flash(port: &str, address: u64, size: u64, file: &Path) -> Result<Op
     if output.status.success() {
         return Ok(flash);
     }
-    if output.status.code().is_none() {
-        return Err(Error::Interrupted);
-    }
+    exec::exit_code(output.status)?;
     if flash.is_some() {
         check_range(address, size, flash)?;
     }

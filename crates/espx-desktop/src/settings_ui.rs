@@ -3,18 +3,18 @@ mod page_data;
 use crate::live::Now;
 use crate::updater::{CliLink, Status, Trigger, Updater};
 use crate::views::{InstallCommandLineTool, OpenSettings, Workspace};
+use espx_desktop::primary;
 use espx_desktop::settings::{self, Settings, SettingsStore};
 use espx_desktop::theme::{self, UI_FONT};
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    Banner, Button, ButtonLike, ButtonSize, ButtonStyle, EmptyState, Headline, IconName,
+    drag_area, Banner, Button, ButtonLike, ButtonSize, ButtonStyle, EmptyState, Headline, IconName,
     InputEvent, InputField, KeyHint, Label, LabelSize, Select, SettingGroup, SettingRow, Switch,
-    TextInput, Tooltip,
+    TextInput, TitleBar, Tooltip, DRAWN_TITLE_BAR,
 };
 use gpui::{
     actions, point, size, Action, Bounds, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
-    Pixels, ScrollHandle, Subscription, TitlebarOptions, WindowBounds, WindowControlArea,
-    WindowOptions,
+    Pixels, ScrollHandle, Subscription, TitlebarOptions, WindowBounds, WindowOptions,
 };
 use page_data::{Category, Control, SettingItem};
 use std::path::Path;
@@ -36,16 +36,16 @@ actions!(
 const CONTEXT: &str = "SettingsWindow";
 const NAVIGATION: &str = "SettingsNavigation";
 const NAV_WIDTH: Pixels = px(208.);
-const CHROME: Pixels = px(40.);
+const NAV_TOP: Pixels = if DRAWN_TITLE_BAR { px(12.) } else { px(40.) };
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        KeyBinding::new("cmd-f", FocusSearch, Some(CONTEXT)),
+        KeyBinding::new(primary!(","), OpenSettings, None),
+        KeyBinding::new(primary!("f"), FocusSearch, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSearch, Some(CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(CONTEXT)),
         KeyBinding::new("shift-tab", FocusPrevious, Some(CONTEXT)),
-        KeyBinding::new("cmd-w", CloseWindow, Some(CONTEXT)),
+        KeyBinding::new(primary!("w"), CloseWindow, Some(CONTEXT)),
         KeyBinding::new("down", NextCategory, Some(NAVIGATION)),
         KeyBinding::new("up", PreviousCategory, Some(NAVIGATION)),
     ]);
@@ -321,12 +321,7 @@ impl SettingsWindow {
             .bg(colors.background)
             .border_r_1()
             .border_color(colors.border_chrome)
-            .child(
-                div()
-                    .h(CHROME)
-                    .flex_none()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(drag_area(div()).h(NAV_TOP).flex_none())
             .child(
                 div()
                     .key_context(NAVIGATION)
@@ -347,14 +342,13 @@ impl SettingsWindow {
                 }),
             )
         };
-        h_flex()
+        drag_area(h_flex())
             .h(px(56.))
             .flex_none()
             .px(Spacing::XXLarge.px())
             .gap(Spacing::Medium.px())
             .items_end()
             .pb(Spacing::Small.px())
-            .window_control_area(WindowControlArea::Drag)
             .child(Headline::new(title))
             .when_some(detail, |header, detail| {
                 header.child(
@@ -647,34 +641,44 @@ impl Render for SettingsWindow {
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .size_full()
-            .items_start()
+            .items_stretch()
+            .flex_col()
             .bg(colors.surface)
             .font_family(UI_FONT)
             .text_color(colors.text)
-            .child(self.sidebar(&query, cx))
+            .when(DRAWN_TITLE_BAR, |root| {
+                root.child(TitleBar::new().title("espx settings"))
+            })
             .child(
-                v_flex()
+                h_flex()
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(self.header(&query, matches))
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.sidebar(&query, cx))
                     .child(
                         v_flex()
-                            .flex_none()
-                            .px(Spacing::XXLarge.px())
-                            .children(SettingsWindow::problems(cx)),
-                    )
-                    .child(
-                        div()
-                            .id("settings-page")
                             .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .px(Spacing::XXLarge.px())
-                            .pt(Spacing::Small.px())
-                            .pb(Spacing::Huge.px())
-                            .children(body),
+                            .min_w_0()
+                            .h_full()
+                            .child(self.header(&query, matches))
+                            .child(
+                                v_flex()
+                                    .flex_none()
+                                    .px(Spacing::XXLarge.px())
+                                    .children(SettingsWindow::problems(cx)),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-page")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .px(Spacing::XXLarge.px())
+                                    .pt(Spacing::Small.px())
+                                    .pb(Spacing::Huge.px())
+                                    .children(body),
+                            ),
                     ),
             )
     }

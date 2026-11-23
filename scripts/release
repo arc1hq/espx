@@ -11,7 +11,7 @@ public_key=$release_home/minisign.pub
 keychain_account=espx-release
 keychain_service=espx-release-minisign
 staging_ledger=$release_home/staging-keys
-cli_targets=(aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu)
+cli_targets=(aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-msvc)
 index_tool=$root/scripts/release-index.mjs
 
 version=
@@ -398,6 +398,12 @@ download_ci_builds() {
     [[ -f $work/ci/$target/$archive ]] || die "the $target artifact of run $run holds no $archive"
     cp "$work/ci/$target/$archive" "$work/files/$archive"
   done
+  if ships desktop; then
+    archive=espx-$version-windows-x64.zip
+    gh run download "$run" -R "$repository" -n windows-app -D "$work/ci/windows-app"
+    [[ -f $work/ci/windows-app/$archive ]] || die "the windows-app artifact of run $run holds no $archive"
+    cp "$work/ci/windows-app/$archive" "$work/files/$archive"
+  fi
 }
 
 extract_darwin_cli() {
@@ -483,6 +489,9 @@ product_files() {
     desktop)
       echo "espx-$version-macos-arm64.zip"
       echo "espx-$version-macos-arm64.dmg"
+      if ! $staging; then
+        echo "espx-$version-windows-x64.zip"
+      fi
       ;;
   esac
 }
@@ -550,6 +559,10 @@ verify_endpoint() {
       format=tar.gz
       target=${name#espx-"$version"-}
       target=${target%.tar.gz}
+      ;;
+    *-windows-x64.zip)
+      format=zip
+      target=x86_64-pc-windows-msvc
       ;;
     *.zip) format=zip ;;
     *.dmg) format=dmg ;;

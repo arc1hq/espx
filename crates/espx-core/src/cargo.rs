@@ -316,10 +316,9 @@ pub fn build(
         },
         sink,
     )?;
-    match status.code() {
-        None => return Err(Error::Interrupted),
-        Some(code) if code != 0 => return Err(Error::BuildFailed { errors, code }),
-        Some(_) => {}
+    let code = exec::exit_code(status)?;
+    if code != 0 {
+        return Err(Error::BuildFailed { errors, code });
     }
     let elf = executables
         .iter()

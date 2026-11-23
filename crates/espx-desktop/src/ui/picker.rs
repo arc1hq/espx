@@ -1,4 +1,5 @@
 use super::{prelude::*, IconName, InputEvent, InputField, Label, TextInput};
+use crate::primary;
 use gpui::{
     actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     MouseMoveEvent, Pixels, ScrollHandle, Subscription,
@@ -19,8 +20,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-n", SelectNext, Some(CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(CONTEXT)),
         KeyBinding::new("ctrl-p", SelectPrevious, Some(CONTEXT)),
-        KeyBinding::new("cmd-up", SelectFirst, Some(CONTEXT)),
-        KeyBinding::new("cmd-down", SelectLast, Some(CONTEXT)),
+        KeyBinding::new(primary!("up"), SelectFirst, Some(CONTEXT)),
+        KeyBinding::new(primary!("down"), SelectLast, Some(CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
     ]);
 }

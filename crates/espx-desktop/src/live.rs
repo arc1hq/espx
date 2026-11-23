@@ -19,7 +19,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +166,7 @@ pub fn arguments(entry: &Entry) -> Option<String> {
         .arguments()
         .into_iter()
         .map(|(key, value)| {
-            let value = if value.starts_with('/') {
+            let value = if Path::new(&value).is_absolute() {
                 abbreviate(Path::new(&value))
             } else {
                 value
@@ -666,7 +666,7 @@ impl Opened {
 pub fn abbreviate(path: &Path) -> String {
     match paths::user_home().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
+        Some(rest) => format!("~{MAIN_SEPARATOR}{}", rest.display()),
         None => path.display().to_string(),
     }
 }

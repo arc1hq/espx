@@ -1,4 +1,4 @@
-use crate::env::is_executable;
+use crate::env::{self, program_in};
 use crate::error::Error;
 use crate::exec::{self, EnvMap};
 use crate::paths;
@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 pub const SERVER: &str = "espx";
 
 const USER_BINS: &[&str] = &[
+    "AppData/Roaming/npm",
+    "AppData/Local/pnpm",
+    "scoop/shims",
     ".local/bin",
     ".claude/local",
     ".npm-global/bin",
@@ -19,7 +22,11 @@ const USER_BINS: &[&str] = &[
     ".cargo/bin",
 ];
 
-const SYSTEM_BINS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+const SYSTEM_BINS: &[&str] = if cfg!(windows) {
+    &[]
+} else {
+    &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -164,18 +171,15 @@ impl Machine {
     }
 
     pub fn find(&self, program: &str) -> Option<PathBuf> {
-        self.search
-            .iter()
-            .map(|dir| dir.join(program))
-            .find(|candidate| is_executable(candidate))
+        self.search.iter().find_map(|dir| program_in(dir, program))
     }
 
     pub fn espx(&self) -> Result<PathBuf, Error> {
-        std::iter::once(self.espx_bin.join(SERVER))
-            .chain(self.beside.iter().map(|dir| dir.join(SERVER)))
-            .find(|candidate| is_executable(candidate))
+        std::iter::once(&self.espx_bin)
+            .chain(self.beside.iter())
+            .find_map(|dir| program_in(dir, SERVER))
             .or_else(|| self.find(SERVER))
-            .map(|found| found.canonicalize().unwrap_or(found))
+            .map(paths::canonical_or)
             .ok_or_else(|| Error::EspxNotFound {
                 bin: self.espx_bin.display().to_string(),
             })
@@ -223,7 +227,8 @@ impl Machine {
             .chain(self.search.iter().map(PathBuf::as_path))
             .map(|dir| dir.display().to_string())
             .collect();
-        env.insert("PATH".to_string(), dirs.join(":"));
+        env::take(&mut env, "PATH");
+        env.insert("PATH".to_string(), env::join(&dirs));
         env
     }
 }
@@ -375,6 +380,8 @@ fn quote(text: &str) -> String {
             .all(|c| c.is_ascii_alphanumeric() || "/._-+:@".contains(c));
     if plain {
         text.to_string()
+    } else if cfg!(windows) {
+        format!("\"{text}\"")
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
     }
@@ -472,9 +479,7 @@ fn run(machine: &Machine, program: &str, args: &[String], dir: Option<&Path>) ->
     if output.status.success() {
         return Ok(());
     }
-    let Some(code) = output.status.code() else {
-        return Err(Error::Interrupted);
-    };
+    let code = exec::exit_code(output.status)?;
     let detail = [&output.stderr, &output.stdout]
         .into_iter()
         .find_map(|stream| {
@@ -610,7 +615,6 @@ fn pretty(root: &Value, path: &Path) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
 
@@ -673,19 +677,34 @@ mod tests {
                 "clients-claude-desktop.json",
                 &machine.config_file(Client::ClaudeDesktop, &Scope::User),
             );
-            scratch.program("claude", "echo \"$@\" >> \"$0.log\"");
+            scratch.program(
+                "claude",
+                "echo \"$@\" >> \"$0.log\"",
+                ">> \"%~dpn0.log\" echo %*",
+            );
             scratch.program(
                 "codex",
                 "echo 'Error: no MCP server named espx' >&2; exit 2",
+                "echo Error: no MCP server named espx>&2& exit /b 2",
             );
             scratch
         }
 
-        fn program(&self, name: &str, body: &str) -> PathBuf {
+        #[cfg(unix)]
+        fn program(&self, name: &str, body: &str, _windows: &str) -> PathBuf {
+            use std::os::unix::fs::PermissionsExt;
             let path = self.root.join("bin").join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        #[cfg(windows)]
+        fn program(&self, name: &str, _unix: &str, body: &str) -> PathBuf {
+            let path = self.root.join("bin").join(format!("{name}.cmd"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).unwrap();
             path
         }
 
@@ -724,7 +743,7 @@ mod tests {
         );
         assert_eq!(
             states[0].found,
-            Some(scratch.root.join("bin").join("claude"))
+            program_in(&scratch.root.join("bin"), "claude")
         );
         assert_eq!(
             states[1].server.as_ref().unwrap().command,
@@ -885,9 +904,13 @@ mod tests {
         apply(&scratch.machine, &user).unwrap();
         let removal = disconnect(&scratch.machine, Client::ClaudeCode, &Scope::User).unwrap();
         apply(&scratch.machine, &removal).unwrap();
+        let log = std::fs::read_to_string(scratch.root.join("bin/claude.log")).unwrap();
         assert_eq!(
-            std::fs::read_to_string(scratch.root.join("bin/claude.log")).unwrap(),
-            "mcp add --scope user espx -- /Users/me/.espx/bin/espx mcp\nmcp remove --scope user espx\n"
+            log.replace('"', "").lines().collect::<Vec<_>>(),
+            [
+                "mcp add --scope user espx -- /Users/me/.espx/bin/espx mcp",
+                "mcp remove --scope user espx"
+            ]
         );
 
         let project = connect(
@@ -916,14 +939,19 @@ mod tests {
         let Change::Command { program, args, .. } = &codex else {
             panic!("{codex:?}");
         };
+        let quoted = if cfg!(windows) {
+            "\"/Apps/My Tools/espx\""
+        } else {
+            "'/Apps/My Tools/espx'"
+        };
         assert_eq!(
             shell_line(program, args),
-            "codex mcp add espx -- '/Apps/My Tools/espx' mcp"
+            format!("codex mcp add espx -- {quoted} mcp")
         );
         let failed = apply(&scratch.machine, &codex).unwrap_err();
         assert_eq!(
             failed.to_string(),
-            "`codex mcp add espx -- '/Apps/My Tools/espx' mcp` failed: Error: no MCP server named espx. Run it in a terminal to see why."
+            format!("`codex mcp add espx -- {quoted} mcp` failed: Error: no MCP server named espx. Run it in a terminal to see why.")
         );
 
         let bare = Scratch::new("bare");
@@ -952,7 +980,7 @@ mod tests {
         std::fs::create_dir_all(scratch.root.join("Applications/Claude.app")).unwrap();
         assert!(scratch.state(Client::ClaudeDesktop).installed);
         assert!(!scratch.state(Client::Vscode).installed);
-        scratch.program("code", "exit 0");
+        scratch.program("code", "exit 0", "exit /b 0");
         assert!(scratch.state(Client::Vscode).installed);
         assert!(!scratch.state(Client::Cursor).installed);
         std::fs::create_dir_all(scratch.machine.home.join(".cursor")).unwrap();
@@ -964,29 +992,24 @@ mod tests {
         let mut scratch = Scratch::new("espx");
         let error = scratch.machine.espx().unwrap_err();
         assert!(matches!(error, Error::EspxNotFound { .. }), "{error:?}");
-        let on_path = scratch.program("espx", "exit 0");
+        let found = |dir: &Path| paths::canonical_or(program_in(dir, "espx").unwrap());
+        let on_path = scratch.program("espx", "exit 0", "exit /b 0");
+        let copy = |dir: &Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::copy(&on_path, dir.join(on_path.file_name().unwrap())).unwrap();
+        };
         assert_eq!(
             scratch.machine.espx().unwrap(),
-            on_path.canonicalize().unwrap()
+            found(&scratch.root.join("bin"))
         );
         let beside = scratch.root.join("app");
-        std::fs::create_dir_all(&beside).unwrap();
-        std::fs::copy(&on_path, beside.join("espx")).unwrap();
+        copy(&beside);
         scratch.machine.beside = Some(beside.clone());
+        assert_eq!(scratch.machine.espx().unwrap(), found(&beside));
+        copy(&scratch.machine.espx_bin);
         assert_eq!(
             scratch.machine.espx().unwrap(),
-            beside.join("espx").canonicalize().unwrap()
-        );
-        std::fs::create_dir_all(&scratch.machine.espx_bin).unwrap();
-        std::fs::copy(&on_path, scratch.machine.espx_bin.join("espx")).unwrap();
-        assert_eq!(
-            scratch.machine.espx().unwrap(),
-            scratch
-                .machine
-                .espx_bin
-                .join("espx")
-                .canonicalize()
-                .unwrap()
+            found(&scratch.machine.espx_bin)
         );
     }
 

@@ -4,8 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-const tool = new URL("./release-index.mjs", import.meta.url).pathname;
+const tool = fileURLToPath(new URL("./release-index.mjs", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "release-index-"));
 after(() => rmSync(work, { recursive: true, force: true }));
 

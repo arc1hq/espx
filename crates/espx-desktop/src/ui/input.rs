@@ -1,4 +1,5 @@
 use super::{prelude::*, rems_from_px, Icon, IconName, IconSize};
+use crate::primary;
 use gpui::{
     actions, fill, point, size, App, Bounds, ClipboardItem, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
@@ -41,25 +42,35 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
         KeyBinding::new("delete", Delete, Some(CONTEXT)),
-        KeyBinding::new("alt-backspace", DeleteWordLeft, Some(CONTEXT)),
-        KeyBinding::new("cmd-backspace", DeleteToStart, Some(CONTEXT)),
         KeyBinding::new("left", Left, Some(CONTEXT)),
         KeyBinding::new("right", Right, Some(CONTEXT)),
-        KeyBinding::new("alt-left", WordLeft, Some(CONTEXT)),
-        KeyBinding::new("alt-right", WordRight, Some(CONTEXT)),
         KeyBinding::new("shift-left", SelectLeft, Some(CONTEXT)),
         KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
-        KeyBinding::new("cmd-a", SelectAll, Some(CONTEXT)),
-        KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
-        KeyBinding::new("cmd-right", End, Some(CONTEXT)),
+        KeyBinding::new(primary!("a"), SelectAll, Some(CONTEXT)),
         KeyBinding::new("home", Home, Some(CONTEXT)),
         KeyBinding::new("end", End, Some(CONTEXT)),
-        KeyBinding::new("cmd-v", Paste, Some(CONTEXT)),
-        KeyBinding::new("cmd-x", Cut, Some(CONTEXT)),
-        KeyBinding::new("cmd-c", Copy, Some(CONTEXT)),
+        KeyBinding::new(primary!("v"), Paste, Some(CONTEXT)),
+        KeyBinding::new(primary!("x"), Cut, Some(CONTEXT)),
+        KeyBinding::new(primary!("c"), Copy, Some(CONTEXT)),
         KeyBinding::new("enter", Submit, Some(CONTEXT)),
-        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some(CONTEXT)),
     ]);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("alt-backspace", DeleteWordLeft, Some(CONTEXT)),
+            KeyBinding::new("cmd-backspace", DeleteToStart, Some(CONTEXT)),
+            KeyBinding::new("alt-left", WordLeft, Some(CONTEXT)),
+            KeyBinding::new("alt-right", WordRight, Some(CONTEXT)),
+            KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
+            KeyBinding::new("cmd-right", End, Some(CONTEXT)),
+            KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some(CONTEXT)),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some(CONTEXT)),
+            KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
+            KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
+        ]);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

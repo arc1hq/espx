@@ -10,7 +10,7 @@ use espx_core::Error;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Banner, Button, ButtonSize, ButtonStyle, Details, EmptyState, Icon, IconName, IconSize,
-    Indicator, Label, LabelSize, Page as PageLayout, Section, StatusStrip, Tab, TabBar,
+    Indicator, Label, LabelSize, Page as PageLayout, Section, StatusStrip, Tab, TabBar, REVEAL,
 };
 use gpui::{ClipboardItem, Entity, Subscription, Task};
 use std::path::PathBuf;
@@ -331,7 +331,7 @@ impl ProjectView {
                         h_flex()
                             .gap(px(8.))
                             .child(
-                                Button::new("reveal", "Show in Finder")
+                                Button::new("reveal", REVEAL)
                                     .icon(IconName::Folder)
                                     .on_click(move |_, _, cx| cx.reveal_path(&dir)),
                             )

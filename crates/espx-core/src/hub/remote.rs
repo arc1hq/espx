@@ -1,3 +1,4 @@
+use super::socket::{self, Stream};
 use super::wire::{self, Attached, Filtering, Request, Response};
 use super::{
     Batch, BoardState, Cursor, Filter, FlashOptions, MonitorOptions, Sequenced, SessionId, Since,
@@ -9,7 +10,6 @@ use crate::espflash::{FlashOutput, Port};
 use crate::event::{hex, unhex};
 use crate::probe::Span;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 const IDLE: usize = 4;
 
 struct Connection {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<Stream>,
+    writer: Stream,
 }
 
 pub struct Remote {
@@ -54,7 +54,7 @@ impl Remote {
     }
 
     fn open(path: &Path) -> Result<Connection, Error> {
-        let writer = UnixStream::connect(path).map_err(|e| gone(path, &e.to_string()))?;
+        let writer = socket::connect(path).map_err(|e| gone(path, &e.to_string()))?;
         let reader = writer.try_clone().map_err(|e| gone(path, &e.to_string()))?;
         Ok(Connection {
             reader: BufReader::new(reader),

@@ -5,7 +5,7 @@ use super::{
 };
 use gpui::{
     actions, anchored, deferred, point, relative, Action, Anchor, AnyElement, Entity, FocusHandle,
-    KeyBinding, MouseButton, Pixels, Point, WeakEntity,
+    Hsla, KeyBinding, MouseButton, Pixels, Point, WeakEntity,
 };
 use std::rc::Rc;
 
@@ -41,6 +41,7 @@ pub struct MenuEntry {
     leading: Option<Leading>,
     color: Color,
     disabled: bool,
+    divided: bool,
     binding: Option<Box<dyn Action>>,
     on_select: EntryHandler,
 }
@@ -55,13 +56,17 @@ impl MenuEntry {
             leading: None,
             color: Color::Default,
             disabled: false,
+            divided: false,
             binding: None,
             on_select: Rc::new(on_select),
         }
     }
 
     pub fn action(label: impl Into<SharedString>, action: impl Action) -> MenuEntry {
-        let action: Box<dyn Action> = Box::new(action);
+        MenuEntry::boxed(label, Box::new(action))
+    }
+
+    pub(super) fn boxed(label: impl Into<SharedString>, action: Box<dyn Action>) -> MenuEntry {
         let binding = Some(action.boxed_clone());
         let mut entry = MenuEntry::new(label, move |window, cx| {
             window.dispatch_action(action.boxed_clone(), cx);
@@ -74,6 +79,17 @@ impl MenuEntry {
     pub fn disabled(mut self, disabled: bool) -> MenuEntry {
         self.disabled = disabled;
         self
+    }
+
+    #[must_use]
+    pub fn divided(mut self, divided: bool) -> MenuEntry {
+        self.divided = divided;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_divided(&self) -> bool {
+        self.divided
     }
 
     #[must_use]
@@ -240,6 +256,20 @@ fn leading(leading: Option<Leading>, aligned: bool) -> Option<AnyElement> {
     }
 }
 
+fn divider(entry: &MenuEntry, color: Hsla) -> Option<Div> {
+    entry.divided.then(|| div().h(px(1.)).my(px(4.)).bg(color))
+}
+
+fn hint(entry: &MenuEntry, window: &Window) -> Option<KeyHint> {
+    let action = entry.binding.as_ref()?;
+    let binding = window.highest_precedence_binding_for_action(action.as_ref())?;
+    Some(
+        KeyHint::for_binding(&binding)
+            .size(LabelSize::Small)
+            .color(Color::Placeholder),
+    )
+}
+
 fn surface(
     state: &Entity<MenuState>,
     entries: &Rc<[MenuEntry]>,
@@ -298,16 +328,8 @@ fn surface(
             let click = weak.clone();
             let entries = Rc::clone(entries);
             let enabled = !entry.disabled;
-            let hint = entry
-                .binding
-                .as_ref()
-                .and_then(|action| window.highest_precedence_binding_for_action(action.as_ref()))
-                .map(|binding| {
-                    KeyHint::for_binding(&binding)
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder)
-                });
-            h_flex()
+            let hint = hint(entry, window);
+            let row = h_flex()
                 .id(index)
                 .h(px(26.))
                 .pl(Spacing::Small.px())
@@ -342,20 +364,21 @@ fn surface(
                         })
                         .grow(),
                 )
-                .children(hint.map(|hint| div().pl(Spacing::XLarge.px()).child(hint)))
+                .children(hint.map(|hint| div().pl(Spacing::XLarge.px()).child(hint)));
+            v_flex().children(divider(entry, colors.border)).child(row)
         }))
 }
 
-fn backdrop(state: &Entity<MenuState>, window: &Window) -> AnyElement {
+fn backdrop(state: &Entity<MenuState>, top: Pixels, window: &Window) -> AnyElement {
     let viewport = window.viewport_size();
     let left = state.downgrade();
     let right = state.downgrade();
     deferred(
-        anchored().position(point(px(0.), px(0.))).child(
+        anchored().position(point(px(0.), top)).child(
             div()
                 .id("backdrop")
                 .w(viewport.width)
-                .h(viewport.height)
+                .h(viewport.height - top)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     left.update(cx, |state, cx| state.hide(window, cx)).ok();
@@ -385,7 +408,26 @@ pub(super) fn overlay(
         )
         .with_priority(2),
     );
-    [backdrop(state, window), menu.into_any_element()]
+    [backdrop(state, px(0.), window), menu.into_any_element()]
+}
+
+pub(super) fn under(
+    state: &Entity<MenuState>,
+    entries: &Rc<[MenuEntry]>,
+    top: Pixels,
+    window: &Window,
+    cx: &App,
+) -> [AnyElement; 2] {
+    let menu = div().absolute().top(relative(1.)).left_0().child(
+        deferred(
+            anchored()
+                .offset(point(px(0.), px(4.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(surface(state, entries, window, cx)),
+        )
+        .with_priority(2),
+    );
+    [backdrop(state, top, window), menu.into_any_element()]
 }
 
 fn at_pointer(
@@ -402,7 +444,7 @@ fn at_pointer(
             .child(surface(state, entries, window, cx)),
     )
     .with_priority(2);
-    [backdrop(state, window), menu.into_any_element()]
+    [backdrop(state, px(0.), window), menu.into_any_element()]
 }
 
 pub(super) fn on_open(

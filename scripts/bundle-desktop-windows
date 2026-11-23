@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/bundle-desktop-windows --cli <path to an espx.exe> --out <dir>" >&2
+  exit 2
+}
+
+fail() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+cli=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cli)
+      [ $# -ge 2 ] || usage
+      cli=$2
+      shift 2
+      ;;
+    --out)
+      [ $# -ge 2 ] || usage
+      out=$2
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+[ -n "$cli" ] && [ -n "$out" ] || usage
+
+case "$(uname -s)" in
+  MINGW* | MSYS*) ;;
+  *) fail "the Windows app is built on Windows, in Git Bash; this is $(uname -s)" ;;
+esac
+[ -f "$cli" ] || fail "$cli is not a file"
+
+cli="$(cd "$(dirname "$cli")" && pwd)/$(basename "$cli")"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+cd "$(dirname "$0")/.."
+
+version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+[ -n "$version" ] || fail "could not read [workspace.package] version from Cargo.toml"
+cli_version=$("$cli" --version | awk '{print $2}' | tr -d '\r')
+[ "$cli_version" = "$version" ] ||
+  fail "$cli is espx $cli_version, but this checkout is $version; build the CLI from the same commit"
+
+target=x86_64-pc-windows-msvc
+cargo build --release --locked -p espx-desktop --target "$target"
+
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+app="$staging/espx"
+mkdir -p "$app"
+cp "${CARGO_TARGET_DIR:-target}/$target/release/espx-desktop.exe" "$app/espx-desktop.exe"
+cp "$cli" "$app/espx.exe"
+echo "This folder is the espx app. It updates itself." >"$app/espx-app.txt"
+
+zip="$out/espx-$version-windows-x64.zip"
+rm -f "$zip"
+"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -cf "$(cygpath -w "$zip")" -C "$(cygpath -w "$staging")" espx
+echo "$zip"

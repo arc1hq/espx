@@ -9,7 +9,14 @@ const path = require("node:path");
 const zlib = require("node:zlib");
 
 const BUCKET = "espx-releases";
-const TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
+const WINDOWS = "x86_64-pc-windows-msvc";
+const TARGETS = [
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu",
+  WINDOWS,
+];
+const exe = (target) => (target === WINDOWS ? ".exe" : "");
 const WRANGLER = (process.env.ESPX_RELEASE_WRANGLER || "npx --yes wrangler@4.156.1").split(" ");
 const ESPFLASH = "https://github.com/esp-rs/espflash/releases/download";
 const UPSTREAM = {
@@ -24,17 +31,17 @@ const UPSTREAM = {
   "esp-generate": {
     repo: "esp-rs/esp-generate",
     asset: (version, target) =>
-      `https://github.com/esp-rs/esp-generate/releases/download/v${version}/esp-generate-${target}`,
+      `https://github.com/esp-rs/esp-generate/releases/download/v${version}/esp-generate-${target}${exe(target)}`,
   },
   espup: {
     repo: "esp-rs/espup",
     asset: (version, target) =>
-      `https://github.com/esp-rs/espup/releases/download/v${version}/espup-${target}`,
+      `https://github.com/esp-rs/espup/releases/download/v${version}/espup-${target}${exe(target)}`,
   },
   "probe-rs": {
     repo: "probe-rs/probe-rs",
     asset: (version, target) =>
-      `https://github.com/probe-rs/probe-rs/releases/download/v${version}/probe-rs-tools-${target}.tar.xz`,
+      `https://github.com/probe-rs/probe-rs/releases/download/v${version}/probe-rs-tools-${target}${target === WINDOWS ? ".zip" : ".tar.xz"}`,
   },
 };
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
@@ -220,6 +227,30 @@ async function readIndex(work, prefix) {
   return index;
 }
 
+function unpublished(index, name, version) {
+  const published = index.tools[name];
+  if (!published || published.version !== version) return TARGETS;
+  return TARGETS.filter((target) => !published.artifacts?.[target]);
+}
+
+async function checksum(url, bytes) {
+  const expected = (await text(`${url}.sha256`)).trim().split(/\s+/)[0]?.toLowerCase();
+  if (!expected || sha256(bytes) !== expected) {
+    die(`${url} does not match upstream's ${url}.sha256`);
+  }
+}
+
+function findFile(dir, name) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const found = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const inner = findFile(found, name);
+      if (inner) return inner;
+    } else if (entry.name === name) return found;
+  }
+  return undefined;
+}
+
 function samePublished(index, name, version, artifacts) {
   const published = index.tools[name];
   if (!published || published.version !== version) return false;
@@ -230,9 +261,14 @@ function samePublished(index, name, version, artifacts) {
 
 async function copied(work, from, index) {
   const listed = {};
+  const answered = [];
   for (const target of TARGETS) {
     const found = fields(await text(`${from}/v1/tools.txt?target=${target}`));
-    if (found.error) die(`${from} answers for ${target}: ${found.error}`);
+    if (found.error) {
+      say(`${from} has no tools for ${target}: ${found.error}`);
+      continue;
+    }
+    answered.push(target);
     for (const key of Object.keys(found)) {
       const [name, field] = key.split(".");
       if (field !== "version") continue;
@@ -257,7 +293,7 @@ async function copied(work, from, index) {
   }
   const tools = [];
   for (const [name, tool] of Object.entries(listed)) {
-    const missing = TARGETS.filter((target) => !tool.artifacts[target]);
+    const missing = answered.filter((target) => !tool.artifacts[target]);
     if (missing.length) die(`${from} lists ${name} ${tool.version} without ${missing.join(", ")}`);
     if (!UPSTREAM[name]) die(`${from} lists ${name}, which espx does not know`);
     if (samePublished(index, name, tool.version, tool.artifacts)) {
@@ -270,7 +306,7 @@ async function copied(work, from, index) {
       continue;
     }
     const archives = {};
-    for (const target of TARGETS) {
+    for (const target of answered) {
       const artifact = tool.artifacts[target];
       const bytes = await download(artifact.url);
       if (sha256(bytes) !== artifact.sha256 || bytes.length !== artifact.size) {
@@ -289,28 +325,33 @@ async function copied(work, from, index) {
 async function repackaged(work, wanted, index, strip) {
   const tools = [];
   for (const { name, version } of wanted) {
-    if (index.tools[name]?.version === version) {
+    const missing = unpublished(index, name, version);
+    if (missing.length === 0) {
       say(`${name} ${version}: already published, kept as it is`);
       continue;
     }
+    if (missing.length < TARGETS.length) {
+      say(`${name} ${version}: already published, adding ${missing.join(", ")}`);
+    }
     const archives = {};
-    for (const target of TARGETS) {
+    for (const target of missing) {
+      const program = `${name}${exe(target)}`;
       const url = UPSTREAM[name].asset(version, target);
       const stage = path.join(work, "stage", `${name}-${target}`);
       fs.rmSync(stage, { recursive: true, force: true });
       fs.mkdirSync(stage, { recursive: true });
       say(`${name} ${version} ${target}: ${url}`);
       const bytes = await download(url);
-      const binary = path.join(stage, name);
+      const binary = path.join(stage, program);
       if (url.endsWith(".zip")) {
         const zip = path.join(stage, "asset.zip");
         fs.writeFileSync(zip, bytes);
+        if (name === "probe-rs") await checksum(url, bytes);
         if (run("unzip", ["-q", "-o", zip, "-d", stage]).status !== 0) die(`could not unzip ${url}`);
+        const inner = findFile(stage, program);
+        if (inner && inner !== binary) fs.renameSync(inner, binary);
       } else if (url.endsWith(".tar.xz")) {
-        const expected = (await text(`${url}.sha256`)).trim().split(/\s+/)[0]?.toLowerCase();
-        if (!expected || sha256(bytes) !== expected) {
-          die(`${url} does not match upstream's ${url}.sha256`);
-        }
+        await checksum(url, bytes);
         const tarball = path.join(stage, "asset.tar.xz");
         fs.writeFileSync(tarball, bytes);
         if (run("tar", ["-xJf", tarball, "-C", stage]).status !== 0) die(`could not unpack ${url}`);
@@ -320,7 +361,7 @@ async function repackaged(work, wanted, index, strip) {
       } else {
         fs.writeFileSync(binary, bytes);
       }
-      if (!fs.existsSync(binary)) die(`${url} did not yield a '${name}' binary`);
+      if (!fs.existsSync(binary)) die(`${url} did not yield a '${program}' binary`);
       fs.chmodSync(binary, 0o755);
       if (target.endsWith("-linux-gnu")) {
         const stripped = run(strip(), ["--strip-debug", binary]);
@@ -334,7 +375,7 @@ async function repackaged(work, wanted, index, strip) {
         "tar",
         [
           "--format", "ustar", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root",
-          "--no-xattrs", "--no-acls", "--no-mac-metadata", "-cf", tarball, "-C", stage, name,
+          "--no-xattrs", "--no-acls", "--no-mac-metadata", "-cf", tarball, "-C", stage, program,
         ],
         { env: { ...process.env, COPYFILE_DISABLE: "1" } },
       );
@@ -347,9 +388,9 @@ async function repackaged(work, wanted, index, strip) {
   return tools;
 }
 
-function described(tool) {
-  const artifacts = {};
-  for (const target of TARGETS) {
+function described(tool, published) {
+  const artifacts = published?.version === tool.version ? { ...published.artifacts } : {};
+  for (const target of Object.keys(tool.archives)) {
     const bytes = fs.readFileSync(tool.archives[target].path);
     artifacts[target] = { file: tool.archives[target].file, sha256: sha256(bytes), size: bytes.length };
   }
@@ -361,7 +402,7 @@ function described(tool) {
 }
 
 function upload(work, prefix, tool, entry, staging) {
-  for (const target of TARGETS) {
+  for (const target of Object.keys(tool.archives)) {
     const archive = tool.archives[target];
     const key = `${prefix}tools/${tool.name}/${tool.version}/${archive.file}`;
     const existing = path.join(work, "remote", archive.file);
@@ -383,11 +424,13 @@ async function verify(base, changed) {
       const found = fields(await text(`${base}/v1/tools.txt?target=${target}`));
       const stale = Object.entries(changed).filter(
         ([name, entry]) =>
-          found[`${name}.version`] !== entry.version ||
-          found[`${name}.sha256`] !== entry.artifacts[target].sha256,
+          entry.artifacts[target] &&
+          (found[`${name}.version`] !== entry.version ||
+            found[`${name}.sha256`] !== entry.artifacts[target].sha256),
       );
       if (stale.length === 0) {
         for (const [name, entry] of Object.entries(changed)) {
+          if (!entry.artifacts[target]) continue;
           const bytes = await download(found[`${name}.url`]);
           if (sha256(bytes) !== entry.artifacts[target].sha256) {
             die(`${found[`${name}.url`]} does not match the sha256 tools.json names`);
@@ -432,7 +475,7 @@ async function main() {
     return;
   }
 
-  const changed = Object.fromEntries(tools.map((tool) => [tool.name, described(tool)]));
+  const changed = Object.fromEntries(tools.map((tool) => [tool.name, described(tool, index.tools[tool.name])]));
   const merged = { tools: { ...index.tools, ...changed } };
   merged.tools = Object.fromEntries(Object.entries(merged.tools).toSorted(([a], [b]) => a.localeCompare(b)));
   const indexFile = path.join(work, "tools.json");
@@ -440,7 +483,8 @@ async function main() {
 
   if (options.dryRun) {
     for (const [name, entry] of Object.entries(changed)) {
-      for (const target of TARGETS) {
+      const tool = tools.find((tool) => tool.name === name);
+      for (const target of Object.keys(tool.archives)) {
         would(`upload ${prefix}tools/${name}/${entry.version}/${entry.artifacts[target].file} (sha256 ${entry.artifacts[target].sha256})`);
       }
     }

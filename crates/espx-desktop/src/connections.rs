@@ -2,7 +2,7 @@ use espx_core::clients::{self, Change, Client, Machine, Scope, State};
 use espx_core::Error;
 use gpui::{Context, EventEmitter, Task};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -263,7 +263,7 @@ impl Connections {
 
     pub fn tilde(&self, path: &Path) -> String {
         match path.strip_prefix(self.home()) {
-            Ok(rest) => format!("~/{}", rest.display()),
+            Ok(rest) => format!("~{MAIN_SEPARATOR}{}", rest.display()),
             Err(_) => path.display().to_string(),
         }
     }

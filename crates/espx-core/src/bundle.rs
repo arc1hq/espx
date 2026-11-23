@@ -1,5 +1,6 @@
 use crate::error::Error;
 use crate::exec;
+use crate::fetch;
 use crate::paths;
 use std::ffi::OsStr;
 use std::fs;
@@ -11,7 +12,18 @@ pub const APP_EXECUTABLE: &str = "espx-desktop";
 
 pub const BUNDLED_CLI: &str = "espx";
 
+pub const MARKER: &str = "espx-app.txt";
+
 pub fn app_of(exe: &Path) -> Option<PathBuf> {
+    bundle_of(exe).or_else(|| folder_of(exe))
+}
+
+fn folder_of(exe: &Path) -> Option<PathBuf> {
+    let folder = exe.parent()?;
+    (cfg!(windows) && folder.join(MARKER).is_file()).then(|| folder.to_path_buf())
+}
+
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
     let app = contents.parent()?;
@@ -23,14 +35,71 @@ pub fn app_of(exe: &Path) -> Option<PathBuf> {
 
 pub fn running_app() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    app_of(&exe.canonicalize().unwrap_or(exe))
+    app_of(&paths::canonical_or(exe))
 }
 
 pub fn bundled_cli(app: &Path) -> PathBuf {
-    app.join("Contents").join("MacOS").join(BUNDLED_CLI)
+    if cfg!(windows) {
+        app.join(paths::program(BUNDLED_CLI))
+    } else {
+        app.join("Contents").join("MacOS").join(BUNDLED_CLI)
+    }
 }
 
 pub fn install(zip: &Path, app: &Path) -> Result<(), Error> {
+    if cfg!(windows) {
+        install_folder(zip, app)
+    } else {
+        install_bundle(zip, app)
+    }
+}
+
+const FOLDER: &str = "espx";
+
+fn install_folder(zip: &Path, app: &Path) -> Result<(), Error> {
+    let staging = app.join(format!(".espx-update-{}", std::process::id()));
+    let result = unpack_folder(zip, &staging).and_then(|staged| {
+        [
+            paths::program(BUNDLED_CLI),
+            MARKER.to_string(),
+            paths::program(APP_EXECUTABLE),
+        ]
+        .iter()
+        .try_for_each(|name| fetch::install(&staged.join(name), &app.join(name)))
+    });
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+fn unpack_folder(zip: &Path, staging: &Path) -> Result<PathBuf, Error> {
+    let _ = fs::remove_dir_all(staging);
+    fs::create_dir_all(staging).map_err(|source| Error::InstallFailed {
+        path: staging.display().to_string(),
+        source,
+    })?;
+    let zip_arg = zip.to_string_lossy().into_owned();
+    let staging_arg = staging.to_string_lossy().into_owned();
+    let output = exec::capture("tar", &["-xf", &zip_arg, "-C", &staging_arg], None, None)?;
+    if !output.status.success() {
+        return Err(invalid(zip, &output.stderr, "it does not unpack"));
+    }
+    let staged = staging.join(FOLDER);
+    for required in [
+        paths::program(BUNDLED_CLI),
+        MARKER.to_string(),
+        paths::program(APP_EXECUTABLE),
+    ] {
+        if !staged.join(&required).is_file() {
+            return Err(Error::BundleInvalid {
+                path: zip.display().to_string(),
+                detail: format!("it holds no {FOLDER}/{required}"),
+            });
+        }
+    }
+    Ok(staged)
+}
+
+fn install_bundle(zip: &Path, app: &Path) -> Result<(), Error> {
     let parent = app
         .parent()
         .ok_or_else(|| Error::NotBundled(app.display().to_string()))?;
@@ -141,6 +210,14 @@ pub fn relaunch_args(pid: u32, app: &Path, env: &[(String, String)]) -> Vec<Stri
 }
 
 pub fn relaunch(app: &Path) {
+    if cfg!(windows) {
+        exec::start_after_exit(&app.join(paths::program(APP_EXECUTABLE)));
+    } else {
+        reopen(app);
+    }
+}
+
+fn reopen(app: &Path) {
     let env: Vec<(String, String)> = RELAUNCH_ENV
         .iter()
         .filter_map(|name| {
@@ -178,12 +255,22 @@ pub fn link_cli(app: &Path) -> Result<PathBuf, Error> {
     }
     let staged = link.with_file_name(format!("{BUNDLED_CLI}.new"));
     let _ = fs::remove_file(&staged);
-    std::os::unix::fs::symlink(&target, &staged).map_err(fail)?;
+    symlink(&target, &staged).map_err(fail)?;
     if let Err(error) = fs::rename(&staged, &link) {
         let _ = fs::remove_file(&staged);
         return Err(fail(error));
     }
     Ok(link)
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, staged: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, staged)
+}
+
+#[cfg(windows)]
+fn symlink(target: &Path, staged: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, staged)
 }
 
 #[cfg(test)]
@@ -232,6 +319,75 @@ mod tests {
         assert_eq!(relaunch_args(42, Path::new("/A/espx.app"), &[]).len(), 5);
     }
 
+    #[cfg(windows)]
+    mod windows {
+        use super::super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("espx-bundle-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn zip(dir: &Path, files: &[&str]) -> PathBuf {
+            let folder = dir.join(FOLDER);
+            fs::create_dir_all(&folder).unwrap();
+            for name in files {
+                fs::write(folder.join(name), format!("new {name}")).unwrap();
+            }
+            let zip = dir.join("app.zip");
+            let (zip_arg, dir_arg) = (zip.display().to_string(), dir.display().to_string());
+            let args = ["-a", "-cf", &zip_arg, "-C", &dir_arg, FOLDER];
+            assert!(exec::capture("tar", &args, None, None)
+                .unwrap()
+                .status
+                .success());
+            zip
+        }
+
+        #[test]
+        fn an_app_folder_is_known_by_its_marker_and_updated_in_place() {
+            let dir = scratch("folder");
+            let app = dir.join("installed");
+            fs::create_dir_all(&app).unwrap();
+            let exe = app.join("espx-desktop.exe");
+            fs::write(&exe, "old").unwrap();
+            assert_eq!(app_of(&exe), None);
+            fs::write(app.join(MARKER), "old").unwrap();
+            assert_eq!(app_of(&exe), Some(app.clone()));
+            let zip = zip(&dir, &["espx.exe", "espx-desktop.exe", MARKER]);
+            install(&zip, &app).unwrap();
+            assert_eq!(fs::read_to_string(&exe).unwrap(), "new espx-desktop.exe");
+            assert_eq!(
+                fs::read_to_string(bundled_cli(&app)).unwrap(),
+                "new espx.exe"
+            );
+            let mut names: Vec<_> = fs::read_dir(&app)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            assert_eq!(names, [MARKER, "espx-desktop.exe", "espx.exe"]);
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_zip_without_the_app_changes_nothing() {
+            let dir = scratch("incomplete");
+            let app = dir.join("installed");
+            fs::create_dir_all(&app).unwrap();
+            fs::write(app.join("espx.exe"), "old").unwrap();
+            let zip = zip(&dir, &["espx.exe", MARKER]);
+            let error = install(&zip, &app).unwrap_err();
+            assert!(matches!(error, Error::BundleInvalid { .. }), "{error}");
+            assert_eq!(fs::read_to_string(app.join("espx.exe")).unwrap(), "old");
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_bundled_cli_sits_beside_the_app() {
         assert_eq!(

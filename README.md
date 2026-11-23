@@ -26,6 +26,10 @@ standalone `espx`. Every file is signed with the espx release key
 SHA-256 before it installs anything. [espx.dev/download](https://www.espx.dev/download)
 has the disk image and every file with its checksum.
 
+On Windows (x86_64) espx builds and runs from source with the MSVC
+toolchain; it is not released for Windows yet, so `espx setup` finds no tools
+on espx.dev there.
+
 To build from source you need [rustup](https://rustup.rs) with a stable
 toolchain:
 

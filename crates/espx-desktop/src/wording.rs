@@ -53,7 +53,7 @@ pub fn error(error: &Error) -> String {
         ),
         Error::InstallFailed { path, source } => format!("Could not replace {path}: {source}."),
         Error::DeleteFailed { path, source } => format!(
-            "Could not delete {path}: {source}. Check that you may change that folder in Finder."
+            "Could not delete {path}: {source}. Check that you may change that folder."
         ),
         Error::Timeout { after, .. } => format!("Timed out after {after}."),
         Error::BuildFailed { errors, .. } => build_failed(*errors),

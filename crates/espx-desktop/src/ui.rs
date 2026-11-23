@@ -13,6 +13,7 @@ mod overlay;
 mod picker;
 mod pins;
 mod select;
+mod titlebar;
 mod toast;
 mod toggle;
 mod usage;
@@ -40,6 +41,10 @@ pub use overlay::{Modal, ModalSize, Popover, Tooltip};
 pub use picker::{bind_keys as bind_picker_keys, Picker, PickerDelegate};
 pub use pins::{Direction, PinGrid, PinHeader, PinKind, PinView};
 pub use select::Select;
+pub use titlebar::{
+    bind_keys as bind_menu_bar_keys, drag_area, MenuBar, OpenMenu, TitleBar, WindowControls,
+    DRAWN as DRAWN_TITLE_BAR,
+};
 pub use toast::{
     bind_keys as bind_toast_keys, CloseToast, Expiry, FocusToasts, Toast, ToastAction, ToastId,
     ToastManager, TOAST_WIDTH,
@@ -49,6 +54,25 @@ pub use usage::{
     bytes_text, percent_text, squarify, SizeRow, Tone, Treemap, TreemapItem, UsageBar, UsageSegment,
 };
 pub use watch::WatchRow;
+
+#[macro_export]
+macro_rules! primary {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $keys)
+        } else {
+            concat!("ctrl-", $keys)
+        }
+    };
+}
+
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in file manager"
+};
 
 use crate::theme::ActiveTheme;
 use gpui::{div, px, rems, App, ClickEvent, Div, Hsla, Pixels, Rems, Styled, Window};

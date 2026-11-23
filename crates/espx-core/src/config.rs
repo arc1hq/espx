@@ -384,7 +384,7 @@ fn target(id: &str, port: &str, by: Selection, names: &Names) -> BoardTarget {
 }
 
 fn is_path(value: &str) -> bool {
-    value.starts_with('/')
+    BoardId::from(value).is_path()
 }
 
 fn same(a: &str, b: &str) -> bool {

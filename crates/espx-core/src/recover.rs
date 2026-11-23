@@ -21,7 +21,11 @@ const GONE: &[&str] = &[
     "espflash::no_serial",
 ];
 
-const BUSY: &[&str] = &["Device or resource busy", "Resource busy"];
+const BUSY: &[&str] = &[
+    "Device or resource busy",
+    "Resource busy",
+    "Access is denied",
+];
 
 const REJECTED: &str = "The bootloader returned an error";
 
@@ -262,6 +266,16 @@ mod tests {
         assert_eq!(flashed.needs_human(), None);
         let flashed = flash_with_retry(None, || true, |_, _| Ok(()));
         assert!(flashed.result.is_ok() && flashed.needs_human().is_none());
+    }
+
+    #[test]
+    fn a_port_held_on_windows_is_busy_and_not_missing() {
+        let output = lines(include_str!(
+            "../../../tests/fixtures/board-info-busy-windows-c6.txt"
+        ));
+        assert!(port_busy(&output));
+        assert!(!connection_failed(&output));
+        assert!(busy_port(&output, "COM3").is_some());
     }
 
     #[test]

@@ -52,7 +52,7 @@ pub enum Error {
     #[error("could not delete {path}: {source}. Check that you may change that folder, or delete the file yourself.")]
     DeleteFailed { path: String, source: io::Error },
 
-    #[error("unsupported shell '{0}': add `eval \"$(espx env)\"` (or the lines `espx env` prints) to your shell config yourself")]
+    #[error("{}", shell_unsupported(.0))]
     ShellUnsupported(String),
 
     #[error("`{0}` is not installed. Run `espx setup`.")]
@@ -497,6 +497,13 @@ impl Serialize for Error {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.report().serialize(serializer)
     }
+}
+
+fn shell_unsupported(shell: &str) -> String {
+    if cfg!(windows) && shell.is_empty() {
+        return "espx does not edit PowerShell profiles: add the lines `espx env` prints to yours, or add espx's bin folder to your PATH in Windows Settings".to_string();
+    }
+    format!("unsupported shell '{shell}': add `eval \"$(espx env)\"` (or the lines `espx env` prints) to your shell config yourself")
 }
 
 fn too_large(flash: u64, partition: u64, basis: PartitionBasis) -> String {

@@ -46,7 +46,12 @@ jobs:
             os: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -63,24 +68,39 @@ jobs:
         env:
           COPYFILE_DISABLE: "1"
         run: |
-          binary="target/$TARGET/release/espx"
-          strip "$binary"
+          program=espx
+          if [ "$RUNNER_OS" = Windows ]; then
+            program=espx.exe
+          fi
+          binary="target/$TARGET/release/$program"
+          if [ "$RUNNER_OS" != Windows ]; then
+            strip "$binary"
+          fi
           reported="$("$binary" --version)"
           case "$reported" in
             *" $VERSION") ;;
             *) echo "::error::$binary --version says '$reported', not $VERSION"; exit 1 ;;
           esac
           archive="espx-$VERSION-$TARGET.tar.gz"
-          tar -czf "$archive" -C "target/$TARGET/release" espx
-          if [ "$(tar -tzf "$archive")" != "espx" ]; then
-            echo "::error::$archive holds more than espx:"
+          tar -czf "$archive" -C "target/$TARGET/release" "$program"
+          if [ "$(tar -tzf "$archive")" != "$program" ]; then
+            echo "::error::$archive holds more than $program:"
             tar -tzf "$archive"
             exit 1
           fi
-          shasum -a 256 "$archive"
+          openssl dgst -sha256 "$archive"
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
           path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+      - name: Bundle the Windows app
+        if: runner.os == 'Windows'
+        run: scripts/bundle-desktop-windows --cli "target/$TARGET/release/espx.exe" --out windows-app
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-app
+          path: windows-app/*.zip
           if-no-files-found: error

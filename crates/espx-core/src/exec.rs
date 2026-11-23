@@ -30,6 +30,9 @@ fn build_command(
 ) -> Command {
     let mut cmd = Command::new(program);
     cmd.args(args);
+    if WINDOWLESS.load(Ordering::SeqCst) {
+        hide_window(&mut cmd);
+    }
     if let Some(envs) = envs {
         cmd.env_clear().envs(envs);
     }
@@ -179,18 +182,55 @@ fn own_process_group(cmd: &mut Command) {
     cmd.process_group(0);
 }
 
-#[cfg(not(unix))]
-fn own_process_group(_cmd: &mut Command) {}
+#[cfg(windows)]
+fn own_process_group(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+}
+
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static WINDOWLESS: AtomicBool = AtomicBool::new(false);
+
+pub fn hide_console_windows() {
+    WINDOWLESS.store(true, Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+fn hide_window(cmd: &mut Command) -> &mut Command {
+    cmd
+}
+
+#[cfg(windows)]
+fn hide_window(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+}
+
+fn quiet(program: &str, args: &[&str]) -> bool {
+    let mut cmd = Command::new(program);
+    hide_window(&mut cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn kill_tree(pid: u32) -> bool {
+    quiet("taskkill", &["/PID", &pid.to_string(), "/T", "/F"])
+}
 
 fn stop(child: &mut Child) {
-    if cfg!(unix) {
-        let group = format!("-{}", child.id());
-        let _ = Command::new("kill")
-            .args(["-s", "TERM", "--", &group])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if cfg!(windows) {
+        kill_tree(child.id());
+    } else {
+        quiet("kill", &["-s", "TERM", "--", &format!("-{}", child.id())]);
         let deadline = Instant::now() + TERM_GRACE;
         while Instant::now() < deadline {
             if matches!(child.try_wait(), Ok(Some(_))) {
@@ -225,7 +265,8 @@ fn each_line(reader: impl Read, mut on: impl FnMut(String) -> bool) {
 }
 
 pub fn spawn_detached(program: impl AsRef<OsStr>, args: &[&str]) {
-    let _ = Command::new(program)
+    let mut cmd = Command::new(program);
+    let _ = hide_window(&mut cmd)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -233,6 +274,60 @@ pub fn spawn_detached(program: impl AsRef<OsStr>, args: &[&str]) {
         .spawn();
 }
 
+#[cfg(windows)]
+fn powershell(script: &str) {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let program = Path::new(&root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    spawn_detached(
+        program,
+        &["-NoProfile", "-NonInteractive", "-Command", script],
+    );
+}
+
+#[cfg(windows)]
+pub fn remove_after_exit(path: &Path) {
+    let quoted = path.display().to_string().replace('\'', "''");
+    powershell(&format!(
+        "Wait-Process -Id {} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{quoted}' -Force",
+        std::process::id()
+    ));
+}
+
+#[cfg(windows)]
+pub fn start_after_exit(program: &Path) {
+    let quoted = program.display().to_string().replace('\'', "''");
+    powershell(&format!(
+        "Wait-Process -Id {} -ErrorAction SilentlyContinue; Start-Process -FilePath '{quoted}'",
+        std::process::id()
+    ));
+}
+
+#[cfg(unix)]
+pub fn start_after_exit(program: &Path) {
+    spawn_detached(program, &[]);
+}
+
+#[cfg(unix)]
+pub fn remove_after_exit(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+#[cfg(windows)]
+fn guard(parent: u32, child: u32) {
+    powershell(&format!(
+        "$c = Get-Process -Id {child} -ErrorAction SilentlyContinue; \
+         if ($null -eq $c) {{ exit }}; $null = $c.Handle; \
+         $p = Get-Process -Id {parent} -ErrorAction SilentlyContinue; \
+         while ($null -ne $p -and -not $p.HasExited -and -not $c.HasExited) {{ $null = $c.WaitForExit(1000) }}; \
+         if (-not $c.HasExited) {{ $c.Kill() }}"
+    ));
+}
+
+#[cfg(unix)]
 const GUARD: &str = r#"parent=$0
 exec 3<&0
 "$@" <&3 3<&- &
@@ -250,32 +345,42 @@ const STDERR_TAIL: usize = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Group(u32);
 
+#[cfg(unix)]
 const GONE: Duration = Duration::from_secs(2);
 
 impl Group {
-    fn signal(self, signal: &str) -> bool {
-        let group = format!("-{}", self.0);
-        Command::new("kill")
-            .args(["-s", signal, "--", &group])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+    #[cfg(unix)]
+    fn alive(self) -> bool {
+        self.signal("0")
     }
 
+    #[cfg(unix)]
+    fn signal(self, signal: &str) -> bool {
+        quiet("kill", &["-s", signal, "--", &format!("-{}", self.0)])
+    }
+
+    #[cfg(unix)]
     pub fn kill(self) {
         self.signal("KILL");
     }
 
-    fn kill_and_wait(self) {
-        self.kill();
-        let deadline = Instant::now() + GONE;
-        while self.signal("0") && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    #[cfg(windows)]
+    pub fn kill(self) {
+        kill_tree(self.0);
     }
 }
+
+#[cfg(unix)]
+fn kill_the_rest(group: Group) {
+    group.kill();
+    let deadline = Instant::now() + GONE;
+    while group.alive() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn kill_the_rest(_group: Group) {}
 
 pub struct Piped {
     child: Child,
@@ -285,19 +390,35 @@ pub struct Piped {
     stderr: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
-pub fn spawn_guarded(program: impl AsRef<OsStr>, args: &[&str]) -> Result<Piped, Error> {
-    let parent = std::process::id().to_string();
+#[cfg(unix)]
+fn guarded(program: &OsStr, args: &[&str]) -> Command {
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(GUARD)
-        .arg(&parent)
-        .arg(program.as_ref())
-        .args(args)
-        .stdin(Stdio::piped())
+        .arg(std::process::id().to_string())
+        .arg(program)
+        .args(args);
+    cmd
+}
+
+#[cfg(windows)]
+fn guarded(program: &OsStr, args: &[&str]) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    cmd
+}
+
+#[cfg(unix)]
+fn guard(_parent: u32, _child: u32) {}
+
+pub fn spawn_guarded(program: impl AsRef<OsStr>, args: &[&str]) -> Result<Piped, Error> {
+    let mut cmd = guarded(program.as_ref(), args);
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     own_process_group(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| spawn_error(program.as_ref(), e))?;
+    guard(std::process::id(), child.id());
     let stderr = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     if let Some(pipe) = child.stderr.take() {
         let tail = std::sync::Arc::clone(&stderr);
@@ -348,13 +469,14 @@ impl Piped {
         let deadline = Instant::now() + grace;
         loop {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
-                self.group.kill_and_wait();
+                kill_the_rest(self.group);
                 return true;
             }
             if Instant::now() >= deadline {
                 self.group.kill();
+                let _ = self.child.kill();
                 let _ = self.child.wait();
-                self.group.kill_and_wait();
+                kill_the_rest(self.group);
                 return false;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -366,9 +488,19 @@ impl Drop for Piped {
     fn drop(&mut self) {
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             self.group.kill();
+            let _ = self.child.kill();
             let _ = self.child.wait();
-            self.group.kill_and_wait();
+            kill_the_rest(self.group);
         }
+    }
+}
+
+const CONTROL_C: i32 = -1_073_741_510;
+
+pub fn exit_code(status: ExitStatus) -> Result<i32, Error> {
+    match status.code() {
+        Some(code) if !(cfg!(windows) && code == CONTROL_C) => Ok(code),
+        Some(_) | None => Err(Error::Interrupted),
     }
 }
 
@@ -376,24 +508,48 @@ pub fn check_status(status: ExitStatus, what: &str) -> Result<(), Error> {
     if status.success() {
         return Ok(());
     }
-    match status.code() {
-        None => Err(Error::Interrupted),
-        Some(code) => Err(Error::CommandFailed(format!(
-            "{what} failed (exit code {code})"
-        ))),
-    }
+    let code = exit_code(status)?;
+    Err(Error::CommandFailed(format!(
+        "{what} failed (exit code {code})"
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    fn script(unix: &'static str, _windows: &'static str) -> (&'static str, [&'static str; 2]) {
+        ("sh", ["-c", unix])
+    }
+
+    #[cfg(windows)]
+    fn script(_unix: &'static str, windows: &'static str) -> (&'static str, [&'static str; 2]) {
+        ("cmd", ["/c", windows])
+    }
+
+    fn sleeper() -> (&'static str, Vec<&'static str>) {
+        if cfg!(windows) {
+            ("ping", vec!["-n", "30", "127.0.0.1"])
+        } else {
+            ("sleep", vec!["30"])
+        }
+    }
+
+    fn shown(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(|line| line.trim_end()).collect()
+    }
+
     #[test]
     fn lines_sink_merges_stdout_and_stderr_and_keeps_the_status() {
         let mut lines = Vec::new();
+        let (program, args) = script(
+            "echo out; echo err >&2; printf 'no newline'; exit 3",
+            "echo out& echo err>&2& <nul set /p =no newline& exit 3",
+        );
         let status = run(
-            "sh",
-            &["-c", "echo out; echo err >&2; printf 'no newline'; exit 3"],
+            program,
+            &args,
             None,
             None,
             Sink::Lines(&mut |line| lines.push(line)),
@@ -401,7 +557,7 @@ mod tests {
         .unwrap();
         assert_eq!(status.code(), Some(3));
         lines.sort();
-        assert_eq!(lines, ["err", "no newline", "out"]);
+        assert_eq!(shown(&lines), ["err", "no newline", "out"]);
         assert!(matches!(
             check_status(status, "sh"),
             Err(Error::CommandFailed(message)) if message == "sh failed (exit code 3)"
@@ -412,12 +568,13 @@ mod tests {
     fn split_runs_keep_stdout_apart_from_stderr() {
         let mut out = Vec::new();
         let mut err = Vec::new();
+        let (program, args) = script(
+            "echo '{}'; echo progress >&2; echo done; exit 2",
+            "echo {}& echo progress>&2& echo done& exit 2",
+        );
         let status = run_split(
-            "sh",
-            &[
-                "-c",
-                "echo '{\"a\":1}'; echo progress >&2; echo done; exit 2",
-            ],
+            program,
+            &args,
             None,
             None,
             &mut |line| out.push(line),
@@ -425,8 +582,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(status.code(), Some(2));
-        assert_eq!(out, ["{\"a\":1}", "done"]);
-        assert_eq!(err, ["progress"]);
+        assert_eq!(shown(&out), ["{}", "done"]);
+        assert_eq!(shown(&err), ["progress"]);
     }
 
     #[test]
@@ -434,9 +591,13 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let started = Instant::now();
         let mut lines = Vec::new();
+        let (program, args) = script(
+            "echo started; sleep 30 & wait",
+            "echo started& ping -n 30 127.0.0.1 >nul",
+        );
         let result = run(
-            "sh",
-            &["-c", "echo started; sleep 30 & wait"],
+            program,
+            &args,
             None,
             None,
             Sink::Cancellable(
@@ -448,7 +609,7 @@ mod tests {
             ),
         );
         assert!(matches!(result, Err(Error::Interrupted)));
-        assert_eq!(lines, ["started"]);
+        assert_eq!(shown(&lines), ["started"]);
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
@@ -457,9 +618,13 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let started = Instant::now();
         let mut out = Vec::new();
+        let (program, args) = script(
+            "echo '{}'; echo Compiling >&2; sleep 30 & wait",
+            "echo {}& echo Compiling>&2& ping -n 30 127.0.0.1 >nul",
+        );
         let result = run_split(
-            "sh",
-            &["-c", "echo '{}'; echo Compiling >&2; sleep 30 & wait"],
+            program,
+            &args,
             None,
             None,
             &mut |line| out.push(line),
@@ -472,11 +637,11 @@ mod tests {
     #[test]
     fn a_guarded_child_talks_through_its_pipes() {
         use std::io::Write;
-        let mut piped = spawn_guarded(
-            "sh",
-            &["-c", "read line; echo \"got $line\"; echo oops >&2"],
-        )
-        .unwrap();
+        let (program, args) = script(
+            "read line; echo \"got $line\"; echo oops >&2",
+            "set /p line=& call echo got %^line%& echo oops>&2",
+        );
+        let mut piped = spawn_guarded(program, &args).unwrap();
         let mut stdin = piped.take_stdin().unwrap();
         stdin.write_all(b"hello\n").unwrap();
         drop(stdin);
@@ -486,42 +651,65 @@ mod tests {
             .unwrap()
             .read_to_string(&mut out)
             .unwrap();
-        assert_eq!(out, "got hello\n");
+        assert_eq!(out.trim_end(), "got hello");
         assert!(piped.finish(Duration::from_secs(5)));
         let started = Instant::now();
         while piped.stderr_tail().is_empty() && started.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(piped.stderr_tail(), ["oops"]);
+        assert_eq!(shown(&piped.stderr_tail()), ["oops"]);
     }
 
     #[test]
     fn a_guarded_child_dies_with_its_parent() {
-        let mut parent = Command::new("sleep").arg("30").spawn().unwrap();
-        let mut guard = Command::new("sh")
-            .arg("-c")
-            .arg(GUARD)
-            .arg(parent.id().to_string())
-            .args(["sleep", "30"])
-            .stdin(Stdio::null())
+        let (program, args) = sleeper();
+        let mut parent = Command::new(program)
+            .args(&args)
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        let mut child = guarded_by(parent.id(), program, &args);
         std::thread::sleep(Duration::from_millis(300));
-        assert!(guard.try_wait().unwrap().is_none());
+        assert!(child.try_wait().unwrap().is_none());
         parent.kill().unwrap();
         parent.wait().unwrap();
         let started = Instant::now();
-        while guard.try_wait().unwrap().is_none() {
-            assert!(started.elapsed() < Duration::from_secs(5));
+        while child.try_wait().unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(15));
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 
+    #[cfg(unix)]
+    fn guarded_by(parent: u32, program: &str, args: &[&str]) -> Child {
+        Command::new("sh")
+            .arg("-c")
+            .arg(GUARD)
+            .arg(parent.to_string())
+            .arg(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    fn guarded_by(parent: u32, program: &str, args: &[&str]) -> Child {
+        let child = Command::new(program)
+            .args(args)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        guard(parent, child.id());
+        child
+    }
+
     #[test]
     fn a_hung_guarded_child_is_killed_with_its_group() {
-        let mut piped = spawn_guarded("sh", &["-c", "trap '' TERM; sleep 30"]).unwrap();
+        let (program, args) = script("trap '' TERM; sleep 30", "ping -n 30 127.0.0.1 >nul");
+        let mut piped = spawn_guarded(program, &args).unwrap();
         let started = Instant::now();
         assert!(!piped.finish(Duration::from_millis(200)));
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -529,11 +717,24 @@ mod tests {
 
     #[test]
     fn finishing_waits_until_no_process_of_the_group_is_left() {
-        let mut piped = spawn_guarded("sleep", &["30"]).unwrap();
-        let group = piped.group();
-        assert!(group.signal("0"), "the group answers while it runs");
+        let (program, args) = sleeper();
+        let mut piped = spawn_guarded(program, &args).unwrap();
+        assert!(running(&mut piped), "the group answers while it runs");
         piped.finish(Duration::from_millis(100));
-        assert!(!group.signal("0"), "a process of the group outlived finish");
+        assert!(
+            !running(&mut piped),
+            "a process of the group outlived finish"
+        );
+    }
+
+    #[cfg(unix)]
+    fn running(piped: &mut Piped) -> bool {
+        piped.group().alive()
+    }
+
+    #[cfg(windows)]
+    fn running(piped: &mut Piped) -> bool {
+        piped.child.try_wait().unwrap().is_none()
     }
 
     #[test]

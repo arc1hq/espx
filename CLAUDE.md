@@ -84,6 +84,8 @@ allowed only in `espx-desktop` (`tidy.rs` checks it, like tokio in
 ```
 Cargo.toml             workspace: members = crates/*, default-members = espx-cli,
                        [workspace.package] version, [workspace.dependencies], lints
+.cargo/config.toml     the main thread's stack on Windows (see Windows)
+.gitattributes         LF in every checkout; tests/fixtures byte for byte
 rust-toolchain.toml    the pinned Rust (and so clippy) every agent builds with
 clippy.toml            disallowed-methods: which module may spawn, open ports, read stdin
 scripts/check          the gate: fmt, clippy, tests, the release-index test; run by the hooks below
@@ -96,6 +98,11 @@ scripts/mirror-tools   publishes the tool archives espx setup installs to the sa
 CHANGELOG.md           release notes; scripts/release dates `## Unreleased` into a release heading
 scripts/bundle-desktop builds espx.app around a given espx CLI, signs it ad hoc, and writes
                        the release zip and dmg (see The app bundle)
+scripts/bundle-desktop-windows  builds the Windows app's zip around a given espx.exe, in Git Bash
+                       (see Windows)
+scripts/install.ps1    installs espx on Windows from espx.dev (see Windows)
+scripts/make-icon-windows  regenerates crates/espx-desktop/resources/espx.res, the .exe icon, from
+                       espx.icns
 scripts/make-icon      regenerates crates/espx-desktop/resources/espx.icns from espx.dev's mark
 .githooks/pre-push     runs scripts/check (core.hooksPath, set by the SessionStart hook)
 .claude/settings.json  agent hooks: format.sh, guard.sh, stop.sh in .claude/hooks/
@@ -112,7 +119,9 @@ crates/espx-core/
     boards.rs      board table, pin facts, USB identification, the headers (Header: HeaderPin
                    label and PinRole Gpio, Power, Ground or Other, in physical order)
     deps.rs        Cargo.lock reader for the esp-hal crate family
-    paths.rs       ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
+    paths.rs       program (a tool's file name, .exe on Windows), canonical (without Windows'
+                   verbatim prefix), within (a path inside a root, with slashes), spelled,
+                   ESPX_HOME, bin dir, export file, update cache, boards.toml, agent.log, sessions/,
                    hub.sock, probe_locks (probe/, a lock file per board), cargo_bin and fallback_bins (the bin folders an app launch lacks),
                    resolve_dir
     plot.rs        lines of numbers as data: parse (Sample: a name, a value and a unit, from
@@ -133,11 +142,16 @@ crates/espx-core/
     recover.rs     NeedsHuman and HumanAction: when only a person can get the board talking, RETRY_BAUD,
                    flash_with_retry and Flashed (one retry at RETRY_BAUD, then diagnose;
                    board_flash, the flash size espflash reported)
-    env.rs         the process environment every cargo/rustup call gets
+    env.rs         the process environment every cargo/rustup call gets, LIST_SEPARATOR, join, take
+                   (a variable whatever its case, on Windows), program_in, apply_powershell (espup's
+                   export file on Windows), shell_lines (POSIX, Git Bash or PowerShell)
     exec.rs        capture / run (with a Sink) / spawn_detached / check_status / spawn_guarded
                    (Piped: a long-lived child with its pipes in its own process group, under a
-                   sh watchdog that kills it when this process dies; Group kill; finish)
-    fetch.rs       curl + sha256 + tar + rename, shared by update and tools; sha256_bytes, hex
+                   watchdog, sh or on Windows PowerShell, that kills it when this process dies;
+                   Group kill; finish), exit_code (Interrupted for a signal or Ctrl+C),
+                   hide_console_windows, remove_after_exit
+    fetch.rs       curl + sha256 + tar + rename, shared by update and tools; install and
+                   remove_program (a running .exe is moved aside on Windows); sha256_bytes, hex
     lease.rs       Lease (wire) and Leases, the hub's table of board leases
     tools.rs       Tool enum (ProbeRs on demand), versions, install, esp-generate and espup calls
     rustup.rs      toolchain/target/component lists (targets and components of
@@ -206,7 +220,8 @@ crates/espx-core/
                    self-install, updatable (ManagedByApp, ManagedByCargo), cache, background check
     signature.rs   the release public key (PUBLIC_KEY, KEY_ID), trusted_comment, verify
                    (minisign-verify, streamed, the trusted comment compared exactly)
-    bundle.rs      the macOS app bundle: app_of (the .app an executable runs in), running_app,
+    bundle.rs      the installed app: the macOS bundle, and on Windows the folder MARKER names:
+                   app_of (the .app or folder an executable runs in), running_app,
                    bundled_cli, install (ditto into a staging folder beside the app, codesign
                    verify, swap by rename), relaunch (open the app once this process exits,
                    with RELAUNCH_ENV passed on; relaunch_args), cli_link, link_cli and
@@ -226,6 +241,8 @@ crates/espx-core/
                    files), ring.rs (Ring, Cursor, Batch, Sequenced, Filter), reader.rs (the
                    per-board reader thread), share.rs (Attachment: a reference-counted
                    attach, detached when the last one drops, with its start cursor),
+                   socket.rs (what the server listens on and a client connects to: a Unix
+                   socket, or on Windows a loopback port and a token in hub.sock),
                    wire.rs (the socket protocol: Request, Response, Attached, Filtering,
                    VERSION, MAX_WAIT), serve.rs (serve and Server: the hub on a Unix socket,
                    one thread per connection), remote.rs (Remote: the client of a served
@@ -258,6 +275,7 @@ crates/espx-mcp/
     replay.rs      Recordings: a hub Backend that serves `monitor --record` files as `replay:` ports
     resources.rs   espx:// resources and the three prompts
 crates/espx-desktop/
+  build.rs         links resources/espx.res, the icon, into the Windows executable
   src/
     lib.rs         the design system as the package's library: fuzzy, settings, theme, ui;
                    the app binary and the gallery example use it as `espx_desktop`
@@ -406,6 +424,11 @@ crates/espx-desktop/
                    actions; centred on a scrim that dismisses on outside click, or in place for the
                    gallery), Popover (title, rows, footer), Tooltip (Tooltip::text, the view
                    gpui's `tooltip` builds)
+      titlebar.rs  TitleBar (the menus, a title, the drag area) and WindowControls, for windows whose
+                   title bar the app draws (DRAWN, on Windows); MenuBar (an entity: one menu open at
+                   a time, hover and the arrow keys move between them, OpenMenu opens one by index,
+                   bind_keys: F10 and Alt letters); drag_area (a window drag area everywhere else),
+                   entries (an app menu as MenuEntries)
       toast.rs     Toast (title, description, Severity or loading, an icon, ToastActions that
                    dispatch an Action, a close button, its Expiry), ToastManager (an entity:
                    add, update, close and promise, a Countdown per toast paused while the
@@ -698,6 +721,9 @@ tests/
                    were read, read-flash-c6.txt being espflash's output;
                    read-flash-past-end-c6.txt is read-flash asked for 0x2000 bytes at
                    0x7ff000 on that 8 MB flash;
+                   board-info-busy-windows-c6.txt is espflash board-info on a COM port another
+                   program held;
+                   export-esp.ps1 is espup 0.17.1's export file on Windows, for the ESP32-S3;
                    probe-*.txt are probe-rs 0.32.0 on that C6 over its USB-JTAG: list,
                    info, b32 and b8 reads, the IO_MUX and GPIO blocks while GPIO15 drove
                    and GPIO9 was pulled up, and its errors (no probe, the probe busy,
@@ -1056,6 +1082,16 @@ the same user may drive the boards (it could open the ports itself), nobody
 else can connect. A UI that holds a hub serves it with one call,
 `hub::serve(Arc::clone(&hub), &paths::hub_socket(), "<its name>")`, keeping
 the `Server` as long as the hub.
+
+On Windows std has no Unix sockets, so `hub/socket.rs` listens on a random
+loopback port and writes `<port> <token>` to the same `hub.sock`; a client
+sends the token first and the server answers `espx hub` before either says
+hello, so only a process that can read the file gets in, and a stale file
+whose port another program took fails instead of hanging. The file has the
+folder's permissions (the user's profile by default): an ESPX_HOME on a
+drive other users can read would let them connect. `connect_timeout` keeps a
+stale file cheap, because Windows retries a refused loopback connect for
+two seconds, and both ends set TCP_NODELAY.
 
 The protocol is `hub/wire.rs` (`HubRequest` and `HubResponse` in the
 schema): newline-delimited JSON, each `Request` (tagged `request`) answered
@@ -1758,12 +1794,69 @@ cache; the app keeps its own schedule. For the same reason `espx uninstall
 --self` never deletes a file inside an app bundle: for the app's CLI it
 removes the `~/.espx/bin/espx` link, and the copy goes with the app.
 
+**Windows.** x86_64 MSVC, from source: the same crates, no extra dependency
+of espx's own and no `unsafe`. What differs lives in the module that owns it:
+
+- `exec.rs`: there are no process groups, so a cancelled child is killed with
+  its tree by `taskkill /T /F`, and the guard around probe-rs is a hidden
+  PowerShell that holds handles of both processes (so a reused pid is never
+  killed) and kills the child when the parent is gone. A child killed by
+  Ctrl+C exits with 0xC000013A, which `exit_code` reads as `Interrupted`.
+  `hide_console_windows` (the desktop app and the MCP server call it) spawns
+  every child without a console window.
+- `monitor.rs`: `usbser.sys`, the driver of native USB, sends a change of RTS
+  only with the next write of DTR, so `request_to_send` writes DTR again after
+  each RTS change; without it a reset silently does nothing (seen on a C6).
+  A port another program holds is `NoDevice` with "Access is denied", so it
+  is retried like a busy port; on a Windows in another language it is not.
+- `fetch.rs`: a running `.exe` can be renamed but not replaced or deleted.
+  `install` moves it aside as `<name>.espx-old-<pid>` and the next install
+  sweeps those up; `remove_program` moves it to the temp folder and deletes it
+  once this process exits.
+- `paths.rs`: `canonicalize` gives `\\?\D:\..` paths that no other tool's
+  paths start with, so every canonical path goes through `paths::canonical`.
+- `env.rs`: PATH is `;`-separated and its name may be `Path`. espup writes
+  `export-esp.ps1` and sets the user's environment itself; espx reads the
+  file's assignments and never runs it. `curl` and `tar` are Windows' own:
+  std searches System32 before PATH, and Git's `tar` cannot read `C:` paths.
+- MCP clients installed by npm are `.cmd` files, which `program_in` finds.
+- The main thread has 1 MB of stack on Windows and clap's debug build needs
+  more, so `.cargo/config.toml` links with 8 MB.
+- The desktop app draws its own title bar (`ui::TitleBar`): gpui hides the
+  system's when the titlebar is transparent. A `WindowControlArea::Drag`
+  takes the clicks of everything inside it there, so only the empty part of
+  the title bar is one; `ui::drag_area` is the macOS strip. Shortcuts are
+  `primary!("k")`, Cmd on macOS and Ctrl elsewhere.
+
+The app on Windows is a folder, `espx-desktop.exe`, `espx.exe` and
+`espx-app.txt` (`bundle::MARKER`, which tells an installed folder from
+`target/`). `scripts/bundle-desktop-windows --cli <espx.exe> --out <dir>` zips
+it as `espx-<version>-windows-x64.zip` with `espx/` at its root, and
+`scripts/install.ps1` (for espx.dev to serve) puts the CLI in `~/.espx/bin`,
+on the user's PATH (kept `REG_EXPAND_SZ`), and with `-Desktop` the folder in
+`%LOCALAPPDATA%\Programs\espx` with a Start menu entry. `bundle::install`
+unpacks an update with Windows' `tar` beside the running files and replaces
+each through `fetch::install`; `bundle::relaunch` is a hidden PowerShell that
+waits for this process. The app never links its CLI on Windows (a symlink
+needs a privilege there), so `CliLink` is `Unavailable` and agents connect to
+the `espx.exe` beside the app. The executables are not code-signed, so
+SmartScreen warns about a fresh download.
+
+`espup` 0.17 writes the user's `Path` back as a plain `REG_SZ`, so a `%VAR%`
+in it stops expanding; that is espup's, and espx does not touch the registry.
+espx.dev does not list the Windows tools yet: run `scripts/mirror-tools` for
+each pinned tool at its published version, which adds only the missing
+target, before the first Windows release. `scripts/release` then publishes
+the Windows CLI and app with the rest, from the release workflow's artifacts.
+The e2e suite passes on Windows with a C6; run it without `CARGO_TARGET_DIR`,
+which moves its projects' builds away. Git Bash runs `scripts/check`.
+
 **Releases and the mirror.** `scripts/release` publishes a release from the
 maintainer's Apple silicon Mac to the R2 bucket `espx-releases`, which the
 espx.dev Worker serves: `releases/<version>/<file>` and `<file>.minisig`
 beside it, the indexes `cli.json` and `desktop.json`, and `changelog.md`.
 One version covers both products, `[workspace.package] version`, tagged
-`v<version>`. The files are `espx-<version>-<target>.tar.gz` for the three
+`v<version>`. The files are `espx-<version>-<target>.tar.gz` for the four
 CLI targets (`espx` alone at the archive root) and
 `espx-<version>-macos-arm64.zip` and `.dmg` for the app, which
 `scripts/bundle-desktop` builds around the CLI of the same commit. Each file
@@ -1885,9 +1978,9 @@ size), which the Worker serves as `/v1/tools[.txt]?target=` and
 bumping a tool is a run of `scripts/mirror-tools <tool>=<version>`, not an
 espx release. It runs from the maintainer's Mac like `scripts/release`
 (wrangler logged in, the same pinned wrangler), and for each tool named:
-downloads the upstream release for the three targets (espflash and
+downloads the upstream release for the four targets (espflash and
 cargo-espflash ship `.zip` files, esp-generate and espup bare binaries,
-probe-rs a `.tar.xz` with the binary in a folder beside cargo-flash and
+probe-rs a `.tar.xz`, or for Windows a `.zip`, with the binary in a folder beside cargo-flash and
 cargo-embed, checked against its `.sha256`), strips the Linux builds' debug
 info with rustup's `llvm-strip` (`rustup component add llvm-tools`; most of
 probe-rs's 143 MB is debug info) and never the macOS one, whose code
@@ -1907,7 +2000,7 @@ is how the archives came over from esparc.arc1.io. `--staging` writes the
 `staging/` keys, each one recorded in `~/.espx-release/staging-keys` so
 `scripts/release --staging --clean` deletes them, and `--dry-run` uploads
 nothing. The archives are checked by sha256 over HTTPS, not signed.
-`fetch::target_triple` lists the three targets the mirror ships (no Intel
+`fetch::target_triple` lists the four targets the mirror ships (no Intel
 mac).
 
 **The memory inspector's data.** `core::memory` is the map: one `Region`
@@ -2418,7 +2511,9 @@ closed project, an unplugged board) is skipped and dropped, and so is the
 page already shown; the chevrons are disabled when nothing is left to go
 to. The chevrons sit at the right end of the sidebar's top strip, level with
 the traffic lights, while the sidebar is open on the left, else at the start
-of the crumb bar, which keeps 80 px clear for the traffic lights then. With
+of the crumb bar, which keeps 80 px clear for the traffic lights then. On
+Windows, where the title bar is a row of its own, they always sit at the
+start of the crumb bar and the sidebar has no top strip. With
 the chevrons in the sidebar, the crumb starts at `Page::MARGIN`, in line
 with the page below it. The Cmd-arrow bindings are in the `Workspace` context, so a focused
 `TextInput`, whose context is deeper, keeps them for moving the caret.
@@ -3589,7 +3684,7 @@ flag in `cli.rs` and a prompt line in `ops/uninstall.rs`.
   `toml` for espx's own config files, `gpui` and `gpui_platform` for the
   desktop app, `jiff` for the desktop app's times of day (without default
   features: `std`, `tz-system` and `tzdb-zoneinfo`, so it reads the system's
-  zone and `/usr/share/zoneinfo` and bundles no database; chosen over `time`,
+  zone and `/usr/share/zoneinfo` and bundles no database on Unix; on Windows, which has no zoneinfo, `tzdb-bundle-platform` bundles it; chosen over `time`,
   whose local offset refuses to work in a multi-threaded process), and
   for the owned monitor `serialport` without default features so Linux needs
   no libudev, `defmt-decoder`, `addr2line` and `object`, and `minisign-verify`

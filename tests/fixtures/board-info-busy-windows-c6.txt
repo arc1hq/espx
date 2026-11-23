@@ -1,0 +1,7 @@
+[2026-11-23T05:09:11Z INFO ] 🚀 A new version of espflash is available: v4.7.0
+[2026-11-23T05:09:11Z INFO ] Serial port: 'COM3'
+[2026-11-23T05:09:11Z INFO ] Connecting...
+Error:   × Failed to open serial port COM3
+  ├─▶ Error while connecting to device
+  ╰─▶ Access is denied.
+

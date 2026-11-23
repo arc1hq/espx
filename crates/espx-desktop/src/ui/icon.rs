@@ -4,6 +4,11 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 const CHIP: &str = r#"<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>"#;
+const WRENCH: &str = r#"<path d="M10.2 2.1a3.25 3.25 0 0 0-3.9 4.3L2.4 10.3a1.2 1.2 0 0 0 0 1.7l1.6 1.6a1.2 1.2 0 0 0 1.7 0l3.9-3.9a3.25 3.25 0 0 0 4.3-3.9l-2 2-1.9-.4-.4-1.9z"/>"#;
+const COMMAND: &str = r#"<path d="M5.75 5.75h4.5v4.5h-4.5z"/><path d="M5.75 5.75V4A1.75 1.75 0 1 0 4 5.75h1.75M10.25 5.75V4A1.75 1.75 0 1 1 12 5.75h-1.75M5.75 10.25V12A1.75 1.75 0 1 1 4 10.25h1.75M10.25 10.25V12A1.75 1.75 0 1 0 12 10.25h-1.75"/>"#;
+const WINDOW_RESTORE: &str =
+    r#"<rect x="3" y="5.5" width="7.5" height="7.5"/><path d="M5.5 5.5V3H13v7.5h-2.5"/>"#;
+const ESCAPE: &str = r#"<path d="M8.75 3.4a4.9 4.9 0 1 1-5.35 5.35"/><path d="M7.5 7.5 2.75 2.75M2.75 6.25v-3.5h3.5"/>"#;
 const MEMORY: &str = r#"<rect x="1.5" y="4" width="13" height="6.5" rx="1"/><path d="M4.5 6.5v1.5M7 6.5v1.5M9.5 6.5v1.5M12 6.5v1.5M3 10.5V13M5.5 10.5V12M8 10.5V13M10.5 10.5V12M13 10.5V13"/>"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,11 +61,14 @@ pub enum IconName {
     Trash,
     Usb,
     Warning,
+    WindowMaximize,
+    WindowMinimize,
+    WindowRestore,
     Wrench,
 }
 
 impl IconName {
-    pub const ALL: [IconName; 49] = [
+    pub const ALL: [IconName; 52] = [
         IconName::ArrowDown,
         IconName::ArrowLeft,
         IconName::ArrowRight,
@@ -109,6 +117,9 @@ impl IconName {
         IconName::Trash,
         IconName::Usb,
         IconName::Warning,
+        IconName::WindowMaximize,
+        IconName::WindowMinimize,
+        IconName::WindowRestore,
         IconName::Wrench,
     ];
 
@@ -149,6 +160,9 @@ impl IconName {
             IconName::Trash => "icons/trash.svg",
             IconName::Usb => "icons/usb.svg",
             IconName::Warning => "icons/warning.svg",
+            IconName::WindowMaximize => "icons/window_maximize.svg",
+            IconName::WindowMinimize => "icons/window_minimize.svg",
+            IconName::WindowRestore => "icons/window_restore.svg",
             IconName::Wrench => "icons/wrench.svg",
             IconName::ArrowLeft => "icons/arrow_left.svg",
             IconName::ArrowRight => "icons/arrow_right.svg",
@@ -241,30 +255,27 @@ impl IconName {
                 r#"<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4.25 4.25l.6 9h6.3l.6-9"/>"#
             }
             IconName::Warning => r#"<path d="M8 2.5 14 13H2z"/><path d="M8 7v2.5M8 11.2v.1"/>"#,
+            IconName::WindowMaximize => r#"<rect x="3.5" y="3.5" width="9" height="9"/>"#,
+            IconName::WindowMinimize => r#"<path d="M3.5 8h9"/>"#,
+            IconName::WindowRestore => WINDOW_RESTORE,
             IconName::ArrowLeft => r#"<path d="M13.25 8H2.75M7 3.75 2.75 8 7 12.25"/>"#,
             IconName::ArrowRight => r#"<path d="M2.75 8h10.5M9 3.75 13.25 8 9 12.25"/>"#,
             IconName::ArrowUp => r#"<path d="M8 13.25V2.75M3.75 7 8 2.75 12.25 7"/>"#,
             IconName::Backspace => {
                 r#"<path d="M5.5 3.5H13a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5L1.75 8z"/><path d="M7.75 6.25l3.5 3.5M11.25 6.25l-3.5 3.5"/>"#
             }
-            IconName::Command => {
-                r#"<path d="M5.75 5.75h4.5v4.5h-4.5z"/><path d="M5.75 5.75V4A1.75 1.75 0 1 0 4 5.75h1.75M10.25 5.75V4A1.75 1.75 0 1 1 12 5.75h-1.75M5.75 10.25V12A1.75 1.75 0 1 1 4 10.25h1.75M10.25 10.25V12A1.75 1.75 0 1 0 12 10.25h-1.75"/>"#
-            }
+            IconName::Command => COMMAND,
             IconName::Control => r#"<path d="M4 9.25 8 5.25l4 4"/>"#,
             IconName::Delete => {
                 r#"<path d="M10.5 3.5H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7.5L14.25 8z"/><path d="M4.75 6.25l3.5 3.5M8.25 6.25l-3.5 3.5"/>"#
             }
-            IconName::Escape => {
-                r#"<path d="M8.75 3.4a4.9 4.9 0 1 1-5.35 5.35"/><path d="M7.5 7.5 2.75 2.75M2.75 6.25v-3.5h3.5"/>"#
-            }
+            IconName::Escape => ESCAPE,
             IconName::Option => r#"<path d="M2 4h3.5l5 8H14M10 4h4"/>"#,
             IconName::Return => r#"<path d="M13 3.5V8a1.5 1.5 0 0 1-1.5 1.5H3M6 6.5 3 9.5l3 3"/>"#,
             IconName::Shift => r#"<path d="M8 2.5l5.5 5.75h-3v5.25h-5V8.25h-3z"/>"#,
             IconName::Space => r#"<path d="M2.5 7.5v3h11v-3"/>"#,
             IconName::Tab => r#"<path d="M2 8h10M8.5 4.5 12 8l-3.5 3.5M14 4v8"/>"#,
-            IconName::Wrench => {
-                r#"<path d="M10.2 2.1a3.25 3.25 0 0 0-3.9 4.3L2.4 10.3a1.2 1.2 0 0 0 0 1.7l1.6 1.6a1.2 1.2 0 0 0 1.7 0l3.9-3.9a3.25 3.25 0 0 0 4.3-3.9l-2 2-1.9-.4-.4-1.9z"/>"#
-            }
+            IconName::Wrench => WRENCH,
         }
     }
 

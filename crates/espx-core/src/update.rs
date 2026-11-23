@@ -132,7 +132,7 @@ pub fn updatable(exe: &Path) -> Result<(), Error> {
         });
     }
     let in_cargo = paths::cargo_bin().is_some_and(|bin| {
-        let bin = bin.canonicalize().unwrap_or(bin);
+        let bin = paths::canonical_or(bin);
         exe.parent() == Some(bin.as_path())
     });
     if in_cargo {
@@ -145,7 +145,7 @@ pub fn updatable(exe: &Path) -> Result<(), Error> {
 
 pub fn running_cli() -> Result<PathBuf, Error> {
     let exe = std::env::current_exe()?;
-    Ok(exe.canonicalize().unwrap_or(exe))
+    Ok(paths::canonical_or(exe))
 }
 
 pub fn cached_tool_versions() -> BTreeMap<String, String> {
@@ -173,7 +173,7 @@ pub fn install(check: &UpdateCheck) -> Result<PathBuf, Error> {
     updatable(&exe)?;
     let workdir = workdir(Product::Cli);
     let result = download(check, &workdir)
-        .and_then(|archive| fetch::extract(&archive, &workdir, "espx"))
+        .and_then(|archive| fetch::extract(&archive, &workdir, &paths::program("espx")))
         .and_then(|binary| fetch::install(&binary, &exe));
     let _ = fs::remove_dir_all(&workdir);
     result.map(|()| exe)
@@ -251,10 +251,14 @@ mod tests {
     const TEST_KEY: &str = include_str!("../../../tests/fixtures/release/test-key.pub");
 
     fn release_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/release")
-            .canonicalize()
-            .unwrap()
+        paths::canonical_or(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/release"),
+        )
+    }
+
+    fn file_url(path: &Path) -> String {
+        let path = path.display().to_string().replace('\\', "/");
+        format!("file:///{}", path.trim_start_matches('/'))
     }
 
     fn test_key() -> &'static str {
@@ -266,15 +270,11 @@ mod tests {
         let path = dir.join(file);
         let sha = fetch::sha256_file(&path).unwrap();
         let mut body = format!(
-            "product=cli\nversion=9.9.9\nfile={file}\nsha256={sha}\nurl=file://{}\n",
-            path.display()
+            "product=cli\nversion=9.9.9\nfile={file}\nsha256={sha}\nurl={}\n",
+            file_url(&path)
         );
         if let Some(signature) = signature {
-            let _ = writeln!(
-                body,
-                "signature_url=file://{}",
-                dir.join(signature).display()
-            );
+            let _ = writeln!(body, "signature_url={}", file_url(&dir.join(signature)));
         }
         body.push_str("http_status=200\n");
         body
@@ -387,7 +387,7 @@ mod tests {
         ));
         if let Some(bin) = paths::cargo_bin() {
             assert!(matches!(
-                updatable(&bin.canonicalize().unwrap_or(bin).join("espx")),
+                updatable(&paths::canonical_or(bin).join("espx")),
                 Err(Error::ManagedByCargo { .. })
             ));
         }

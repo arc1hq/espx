@@ -105,7 +105,7 @@ pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn Link>, Error> {
     for _ in 0..OPEN_ATTEMPTS {
         match try_open(path, baud) {
             Ok(port) => return Ok(Box::new(Serial(port))),
-            Err(e) if e.kind() == serialport::ErrorKind::NoDevice => {
+            Err(e) if e.kind() == serialport::ErrorKind::NoDevice && !held(&e) => {
                 last = Some(e);
                 break;
             }
@@ -117,6 +117,10 @@ pub fn open_port(path: &str, baud: u32) -> Result<Box<dyn Link>, Error> {
         port: Some(path.to_string()),
         detail: last.map_or_else(|| "could not open the port".to_string(), |e| e.description),
     })
+}
+
+fn held(error: &serialport::Error) -> bool {
+    cfg!(windows) && error.description.contains("denied")
 }
 
 pub fn try_open_port(path: &str, baud: u32) -> Option<Box<dyn Link>> {
@@ -131,11 +135,19 @@ fn try_open(path: &str, baud: u32) -> serialport::Result<Box<dyn SerialPort>> {
 
 fn reset_board(port: &mut dyn SerialPort) -> serialport::Result<()> {
     port.write_data_terminal_ready(false)?;
-    port.write_request_to_send(false)?;
+    request_to_send(port, false)?;
     thread::sleep(LINES_SETTLE);
-    port.write_request_to_send(true)?;
+    request_to_send(port, true)?;
     thread::sleep(RESET_HOLD);
-    port.write_request_to_send(false)
+    request_to_send(port, false)
+}
+
+fn request_to_send(port: &mut dyn SerialPort, level: bool) -> serialport::Result<()> {
+    port.write_request_to_send(level)?;
+    if cfg!(windows) {
+        port.write_data_terminal_ready(false)?;
+    }
+    Ok(())
 }
 
 pub struct Recorder {

@@ -9,7 +9,7 @@ use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     clock_of, Button, ButtonSize, ButtonStyle, Headline, Icon, IconName, IconSize, Indicator,
     InputEvent, InputField, Label, LabelSize, Mark, Page as PageLayout, SegmentedControl,
-    StatusStrip, TextInput, Timeline,
+    StatusStrip, TextInput, Timeline, REVEAL,
 };
 use gpui::{
     actions, AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, Render,
@@ -369,7 +369,7 @@ impl RecordingView {
                     .items_start()
                     .child(self.title(replay, &now, cx))
                     .child(
-                        Button::new("recording-reveal", "Show in Finder")
+                        Button::new("recording-reveal", REVEAL)
                             .size(ButtonSize::Compact)
                             .style(ButtonStyle::Subtle)
                             .icon(IconName::Folder)

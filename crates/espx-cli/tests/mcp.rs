@@ -9,7 +9,6 @@
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -165,11 +164,101 @@ impl Drop for Server {
     }
 }
 
+#[cfg(unix)]
 fn script(path: &Path, content: &str) {
+    use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, content).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(windows)]
+const FAKE_TOOL: &str = r##"
+use std::path::Path;
+use std::time::Duration;
+fn fixture(name: &str) { print!("{}", std::fs::read_to_string(Path::new(FIXTURES).join(name)).unwrap()); }
+fn sleep(seconds: u64) { std::thread::sleep(Duration::from_secs(seconds)); }
+fn main() {
+    let mut args = std::env::args();
+    let tool = args.next().unwrap_or_default();
+    let tool = Path::new(&tool).file_stem().unwrap().to_string_lossy().into_owned();
+    let verb = args.next().unwrap_or_default();
+    match (tool.as_str(), verb.as_str()) {
+        ("espflash", "--version") => println!("espflash 4.5.0"),
+        ("espflash", "list-ports") => fixture("list-ports-none.txt"),
+        ("cargo-espflash", _) => println!("cargo-espflash 4.5.0"),
+        ("esp-generate", _) => println!("esp-generate 1.3.0"),
+        ("rustup", "--version") => println!("rustup 1.29.0"),
+        ("rustup", "toolchain") => fixture("rustup-toolchain-list.txt"),
+        ("rustup", "target") => fixture("rustup-target-list.txt"),
+        ("rustup", "component") => fixture("rustup-component-list.txt"),
+        ("cargo", "--version") => println!("cargo 1.98.1"),
+        ("cargo", "build") => {
+            eprintln!("   Compiling c6demo v0.1.0");
+            if Path::new("slow").exists() { sleep(30); }
+            sleep(4);
+            if Path::new("broken").exists() {
+                println!("{}", r#"{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425"},"message":"cannot find value `led` in this scope","spans":[{"is_primary":true,"file_name":"src/bin/main.rs","line_start":31,"column_start":5}],"rendered":"error[E0425]: cannot find value `led` in this scope\n  --> src/bin/main.rs:31:5\n"}}"#);
+                println!("{}", r#"{"reason":"compiler-message","message":{"level":"error","code":null,"message":"aborting due to 1 previous error","spans":[],"rendered":"error: aborting due to 1 previous error\n"}}"#);
+                eprintln!("error: could not compile c6demo");
+                std::process::exit(101);
+            }
+            eprintln!("    Finished `release` profile [optimized] target(s)");
+        }
+        _ => std::process::exit(2),
+    }
+}
+"##;
+
+#[cfg(windows)]
+fn fake_tool() -> &'static Path {
+    static TOOL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TOOL.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("espx-mcp-tool-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("tool.rs");
+        let fixtures = format!("const FIXTURES: &str = r\"{FIXTURES}\";");
+        std::fs::write(&source, format!("{fixtures}{FAKE_TOOL}")).unwrap();
+        let tool = dir.join("tool.exe");
+        let compiled = Command::new("rustc")
+            .args(["--edition", "2021", "-o"])
+            .arg(&tool)
+            .arg(&source)
+            .status()
+            .expect("run rustc");
+        assert!(compiled.success(), "the fake tool compiles");
+        tool
+    })
+}
+
+#[cfg(windows)]
+fn fake_home(home: &Path) -> PathBuf {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in [
+        "espflash",
+        "cargo-espflash",
+        "cargo",
+        "rustup",
+        "esp-generate",
+    ] {
+        std::fs::copy(fake_tool(), bin.join(format!("{name}.exe"))).unwrap();
+    }
+    home.to_path_buf()
+}
+
+#[cfg(windows)]
+fn reachable(socket: &Path) -> bool {
+    let address = std::fs::read_to_string(socket).unwrap_or_default();
+    let port = address.split(' ').next().and_then(|port| port.parse().ok());
+    port.is_some_and(|port: u16| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok())
+}
+
+#[cfg(unix)]
+fn reachable(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_ok()
+}
+
+#[cfg(unix)]
 fn fake_home(home: &Path) -> PathBuf {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -591,6 +680,7 @@ fn joining_an_open_session_resets_it_reads_from_the_join_and_gives_it_the_firmwa
         joined["structuredContent"]["elf"]
             .as_str()
             .unwrap()
+            .replace('\\', "/")
             .ends_with("release/c6demo"),
         "{joined}"
     );
@@ -741,8 +831,12 @@ fn a_second_server_goes_through_the_first_ones_hub_and_takes_over_when_it_quits(
     let (first, project) = Server::start("share");
     let socket = first.home.join("hub.sock");
     assert!(socket.exists(), "the first espx mcp serves its hub");
-    let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     let mut second = Server::spawn(first.home.clone(), &project);
     let devices = second.call("devices", json!({}));
@@ -763,11 +857,11 @@ fn a_second_server_goes_through_the_first_ones_hub_and_takes_over_when_it_quits(
     );
 
     drop(first);
-    assert!(std::os::unix::net::UnixStream::connect(&socket).is_err());
+    assert!(!reachable(&socket));
     let devices = second.call("devices", json!({}));
     assert_eq!(devices["isError"], false, "{devices}");
     assert!(
-        std::os::unix::net::UnixStream::connect(&socket).is_ok(),
+        reachable(&socket),
         "the second espx mcp replaces the killed one's stale socket and serves"
     );
 }

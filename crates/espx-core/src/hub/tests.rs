@@ -976,13 +976,16 @@ fn eventually(what: &str, done: impl Fn() -> bool) {
 
 #[test]
 fn another_process_reads_writes_and_resets_through_the_served_hub() {
-    use std::os::unix::fs::PermissionsExt;
     let fake = Fake::new();
     let hub = hub(&fake, LIMITS);
     let path = socket("serve");
     let server = serve(Arc::clone(&hub), &path, "espx desktop").unwrap();
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     assert_eq!(server.path(), path);
 
     let remote = Handle::connect_at(&path, "espx monitor", no_hub);
@@ -1303,7 +1306,7 @@ fn a_stale_socket_is_replaced_and_a_live_one_is_left_alone() {
     let fake = Fake::new();
     let hub = hub(&fake, LIMITS);
     let path = socket("stale");
-    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    drop(super::socket::bind(&path).unwrap());
     assert!(path.exists());
     let local = Handle::connect_at(&path, "espx monitor", || Arc::clone(&hub));
     assert!(!local.is_remote());

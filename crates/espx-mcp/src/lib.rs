@@ -11,12 +11,14 @@ mod tools;
 pub use server::Espx;
 
 use espx_core::error::Error;
+use espx_core::exec;
 use rmcp::ServiceExt;
 use std::time::Duration;
 
 const SHUTDOWN: Duration = Duration::from_secs(5);
 
 pub fn run() -> Result<(), Error> {
+    exec::hide_console_windows();
     let cwd = std::env::current_dir()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

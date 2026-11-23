@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Windows
+
+espx builds and runs on Windows (x86_64).
+
+#### Added
+
+- The CLI, the MCP server and the desktop app on Windows: boards on COM ports, the monitor with resets, live memory over USB-JTAG and one board shared between processes
+- `espx setup` and the app know the Windows tools, and the app updates itself in place
+- The desktop app draws its own title bar, menus and window buttons on Windows, and its shortcuts use Ctrl outside macOS
+- `espx env` prints PowerShell lines in PowerShell and Git Bash lines in Git Bash
+
 ## 0.2.0 (2026-11-22) cli, desktop
 
 ### Memory inspector and serial plot

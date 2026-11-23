@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const UI_FONT: &str = ".SystemUIFont";
-pub const MONO_FONT: &str = "Menlo";
+pub const MONO_FONT: &str = if cfg!(windows) { "Consolas" } else { "Menlo" };
 pub const FOLDER: &str = "themes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

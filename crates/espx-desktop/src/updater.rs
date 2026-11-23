@@ -136,7 +136,7 @@ impl CliLink {
         let Some(app) = app else {
             return CliLink::Unavailable;
         };
-        if !bundle::bundled_cli(app).is_file() {
+        if cfg!(windows) || !bundle::bundled_cli(app).is_file() {
             return CliLink::Unavailable;
         }
         if bundle::linked_cli(app) {

@@ -31,7 +31,7 @@ impl Tool {
     }
 
     pub fn path(self) -> PathBuf {
-        paths::bin_dir().join(self.name())
+        paths::bin_dir().join(paths::program(self.name()))
     }
 
     pub fn is_installed(self) -> bool {
@@ -151,7 +151,11 @@ pub fn install(tool: Tool, tools: &Tools) -> Result<(), Error> {
             tool: tool.name(),
             target: fetch::target_triple().unwrap_or("this platform"),
         })?;
-    fetch::fetch_binary(&release.artifact, tool.name(), &tool.path())
+    fetch::fetch_binary(
+        &release.artifact,
+        &paths::program(tool.name()),
+        &tool.path(),
+    )
 }
 
 #[cfg(test)]
@@ -179,13 +183,14 @@ mod tests {
 
     #[test]
     fn tool_paths_live_in_the_bin_dir() {
-        assert_eq!(Tool::Espflash.path(), paths::bin_dir().join("espflash"));
-        assert!(Tool::CargoEspflash.path().ends_with("bin/cargo-espflash"));
+        let installed = |name: &str| paths::bin_dir().join(paths::program(name));
+        assert_eq!(Tool::Espflash.path(), installed("espflash"));
+        assert_eq!(Tool::CargoEspflash.path(), installed("cargo-espflash"));
         assert_eq!(
             Tool::CORE.map(Tool::name),
             ["espflash", "cargo-espflash", "esp-generate"]
         );
-        assert_eq!(Tool::ProbeRs.path(), paths::bin_dir().join("probe-rs"));
+        assert_eq!(Tool::ProbeRs.path(), installed("probe-rs"));
         assert!(!Tool::CORE.contains(&Tool::ProbeRs));
     }
 

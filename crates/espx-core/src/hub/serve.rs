@@ -1,3 +1,4 @@
+use super::socket::{self, Listener, Stream};
 use super::wire::{self, Request, Response};
 use super::{Attachment, Hub, SessionId};
 use crate::board::BoardId;
@@ -8,15 +9,12 @@ use crate::event::{hex, unhex};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-const PRIVATE: u32 = 0o600;
 const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
 pub struct Server {
@@ -30,11 +28,11 @@ pub struct Server {
 #[derive(Default)]
 struct Peers {
     next: AtomicU64,
-    open: Mutex<HashMap<u64, UnixStream>>,
+    open: Mutex<HashMap<u64, Stream>>,
 }
 
 impl Peers {
-    fn lock(&self) -> MutexGuard<'_, HashMap<u64, UnixStream>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<u64, Stream>> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -48,7 +46,7 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _ = UnixStream::connect(&self.path);
+        let _ = socket::connect(&self.path);
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
         }
@@ -63,11 +61,12 @@ fn lock_file(path: &Path) -> PathBuf {
     path.with_extension("lock")
 }
 
-fn staging(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    path.with_file_name(format!("{name}.{}", std::process::id()))
+fn lock_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.create(true).write(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
 }
 
 fn written(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
@@ -82,11 +81,7 @@ pub fn serve(hub: Arc<Hub>, path: &Path, name: &str) -> Result<Server, Error> {
         fs::create_dir_all(dir).map_err(written(dir))?;
     }
     let lock_path = lock_file(path);
-    let lock = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .mode(PRIVATE)
+    let lock = lock_options()
         .open(&lock_path)
         .map_err(written(&lock_path))?;
     match lock.try_lock() {
@@ -94,24 +89,17 @@ pub fn serve(hub: Arc<Hub>, path: &Path, name: &str) -> Result<Server, Error> {
         Err(TryLockError::WouldBlock) => return Err(Error::HubServed(path.display().to_string())),
         Err(TryLockError::Error(source)) => return Err(written(&lock_path)(source)),
     }
-    let staged = staging(path);
-    let _ = fs::remove_file(&staged);
-    let listener = UnixListener::bind(&staged).map_err(written(&staged))?;
-    let bound = fs::set_permissions(&staged, fs::Permissions::from_mode(PRIVATE))
-        .and_then(|()| fs::rename(&staged, path));
-    if let Err(source) = bound {
-        let _ = fs::remove_file(&staged);
-        return Err(written(path)(source));
-    }
+    let listener = socket::bind(path).map_err(written(path))?;
     let stop = Arc::new(AtomicBool::new(false));
     let peers = Arc::new(Peers::default());
     let name: Arc<str> = Arc::from(name);
     let accept = {
         let stop = Arc::clone(&stop);
         let peers = Arc::clone(&peers);
+        let path = path.to_path_buf();
         thread::Builder::new()
             .name("espx hub server".to_string())
-            .spawn(move || accept(&listener, &hub, &name, &stop, &peers))
+            .spawn(move || accept(&listener, &path, &hub, &name, &stop, &peers))
             .map_err(Error::Io)?
     };
     Ok(Server {
@@ -124,7 +112,8 @@ pub fn serve(hub: Arc<Hub>, path: &Path, name: &str) -> Result<Server, Error> {
 }
 
 fn accept(
-    listener: &UnixListener,
+    listener: &Listener,
+    path: &Path,
     hub: &Arc<Hub>,
     name: &Arc<str>,
     stop: &AtomicBool,
@@ -134,7 +123,7 @@ fn accept(
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        let Ok(stream) = stream else {
+        let Ok(mut stream) = stream else {
             thread::sleep(ACCEPT_RETRY);
             continue;
         };
@@ -146,10 +135,13 @@ fn accept(
         let hub = Arc::clone(hub);
         let name = Arc::clone(name);
         let peers = Arc::clone(peers);
+        let path = path.to_path_buf();
         let spawned = thread::Builder::new()
             .name("espx hub client".to_string())
             .spawn(move || {
-                Peer::default().run(&hub, &name, stream);
+                if socket::welcome(&mut stream, &path) {
+                    Peer::default().run(&hub, &name, stream);
+                }
                 peers.lock().remove(&id);
             });
         if spawned.is_err() {
@@ -165,8 +157,8 @@ struct Peer {
 }
 
 struct Wire {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<Stream>,
+    writer: Stream,
 }
 
 impl Wire {
@@ -193,7 +185,7 @@ impl Wire {
 }
 
 impl Peer {
-    fn run(mut self, hub: &Arc<Hub>, name: &str, stream: UnixStream) {
+    fn run(mut self, hub: &Arc<Hub>, name: &str, stream: Stream) {
         let Ok(reader) = stream.try_clone() else {
             return;
         };

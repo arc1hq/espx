@@ -1,4 +1,5 @@
 use crate::event::{Event, Level};
+use crate::paths;
 use defmt_decoder::{Encoding, Locations, Table};
 use std::path::Path;
 
@@ -114,9 +115,9 @@ impl Frames {
             module: location.map(|l| l.module.clone()),
             location: location.map(|l| {
                 let file = root
-                    .and_then(|root| l.file.strip_prefix(root).ok())
-                    .unwrap_or(&l.file);
-                format!("{}:{}", file.display(), l.line)
+                    .and_then(|root| paths::within(&l.file, root))
+                    .unwrap_or_else(|| paths::spelled(&l.file));
+                format!("{file}:{}", l.line)
             }),
         })
     }

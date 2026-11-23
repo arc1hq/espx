@@ -3,10 +3,10 @@ use crate::live::Setup;
 use crate::store::Store;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
-    ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize, Indicator, Label,
-    LabelSize,
+    drag_area, ButtonLike, ButtonSize, ButtonStyle, Icon, IconButton, IconName, IconSize,
+    Indicator, Label, LabelSize, DRAWN_TITLE_BAR,
 };
-use gpui::{Entity, MouseButton, MouseUpEvent, Pixels, WindowControlArea};
+use gpui::{Entity, MouseButton, MouseUpEvent, Pixels};
 
 const RECENT_ACTIVITY_MS: u64 = 60_000;
 
@@ -246,14 +246,19 @@ impl RenderOnce for Sidebar {
         let page = &self.page;
         let projects = project_items(store, page, cx);
         let boards = board_items(store, page);
-        v_flex()
+        drag_area(v_flex())
             .w(self.width)
             .flex_none()
             .pb(Spacing::Medium.px())
             .pl(Spacing::Medium.px())
             .pr(Spacing::Small.px())
-            .window_control_area(WindowControlArea::Drag)
-            .child(titlebar_strip(travel))
+            .map(|sidebar| {
+                if DRAWN_TITLE_BAR {
+                    sidebar.pt(Spacing::Small.px())
+                } else {
+                    sidebar.child(titlebar_strip(travel))
+                }
+            })
             .child(
                 item("home", IconName::Home, "Home", *page == Page::Home, false)
                     .on_click(navigate(Page::Home)),

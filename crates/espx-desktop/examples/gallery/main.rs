@@ -10,8 +10,8 @@ use espx_desktop::ui::{
     EmptyState, Headline, HeadlineSize, HighlightedLabel, Icon, IconButton, IconName, IconSize,
     Indicator, KeyHint, Label, LabelSize, List, ListItem, Mark, Page, Picker, PickerDelegate,
     Popover, ProgressBar, RecordingBadge, Section, SegmentedControl, Select, SettingGroup,
-    SettingRow, StatusStrip, Switch, Tab, TabBar, Tag, Timeline, Toast, ToastAction, ToastManager,
-    TOAST_WIDTH,
+    SettingRow, StatusStrip, Switch, Tab, TabBar, Tag, Timeline, TitleBar, Toast, ToastAction,
+    ToastManager, TOAST_WIDTH,
 };
 use espx_desktop::ui::{
     Callout, Checklist, ChecklistItem, ContextMenu, DropdownMenu, Expiry, FocusToasts, FormField,
@@ -1108,6 +1108,8 @@ impl GalleryView {
                 Label::new("Every design-system component in the theme chosen above. Cmd-Shift-D switches between its light and dark versions.")
                     .color(Color::Muted),
             ))
+            .child(Section::new("Title bar").description("TitleBar and WindowControls, for windows whose title bar the app draws (Windows)."))
+            .child(TitleBar::new().title("espx"))
             .child(Section::new("Colors"))
             .child(colors_section(cx))
             .child(Section::new("Text input").description("TextInput inside an InputField: IME, selection, word movement, clipboard."))

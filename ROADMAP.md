@@ -16,9 +16,11 @@ dependency rule) apply to every workstream.
    project's `Cargo.toml`) and a global `~/.espx/boards.toml`. Flags override
    both. Parsed with the `toml` crate through serde; it is the one new parser
    dependency, added to `[workspace.dependencies]`.
-2. **No Windows before phase 2 ships.** Everything that opens or enumerates
-   ports stays behind `monitor.rs`, `board.rs` and `hub/` so a port later is
-   contained.
+2. **Windows is a port, not a rewrite.** Everything that opens or enumerates
+   ports stays behind `monitor.rs`, `board.rs` and `hub/`, every process
+   behind `exec.rs`, and the hub's transport behind `hub/socket.rs`, so each
+   difference between Windows and Unix lives in one module. Windows adds no
+   dependency of espx's own and no `unsafe`.
 3. **`espx-daemon` is deleted in phase 1.** Leases move into the hub. Its
    protocol returns when the desktop app needs a local socket.
 4. **MCP uses `rmcp` over stdio.** tokio is allowed only inside

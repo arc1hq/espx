@@ -11,7 +11,7 @@ use espx_desktop::ui::bytes_text;
 use espx_desktop::ui::prelude::*;
 use espx_desktop::ui::{
     Button, ButtonSize, ButtonStyle, DropdownMenu, EmptyState, Headline, IconName, Indicator,
-    Label, LabelSize, List, ListItem, MenuEntry, Page as PageLayout, Section, Tag,
+    Label, LabelSize, List, ListItem, MenuEntry, Page as PageLayout, Section, Tag, REVEAL,
 };
 use gpui::{AnyElement, App, Entity, Window};
 use std::collections::HashMap;
@@ -187,10 +187,7 @@ fn row(index: usize, file: &Saved, store: &Store, now: &Now, open: Option<&Page>
             MenuEntry::action("Rename…", RenameRecording { path: path.clone() })
                 .icon(IconName::Pencil),
         )
-        .entry(
-            MenuEntry::new("Show in Finder", move |_, cx| cx.reveal_path(&reveal))
-                .icon(IconName::Folder),
-        )
+        .entry(MenuEntry::new(REVEAL, move |_, cx| cx.reveal_path(&reveal)).icon(IconName::Folder))
         .entry(
             MenuEntry::action("Delete…", ConfirmDeleteRecording { path: path.clone() })
                 .icon(IconName::Trash)

@@ -5,6 +5,7 @@ mod remote;
 mod ring;
 mod serve;
 mod share;
+mod socket;
 pub mod wire;
 
 #[cfg(test)]

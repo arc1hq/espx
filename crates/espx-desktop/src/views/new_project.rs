@@ -15,7 +15,7 @@ use gpui::{
     actions, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     PathPromptOptions, Subscription, Task, WeakEntity,
 };
-use std::path::{Path, PathBuf};
+use std::path::{is_separator, Path, PathBuf, MAIN_SEPARATOR};
 
 actions!(new_project, [FocusNext, FocusPrevious]);
 
@@ -36,7 +36,7 @@ fn expand(text: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     }
     let path = match (text.strip_prefix('~'), home) {
         (Some(""), Some(home)) => home.to_path_buf(),
-        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(&rest[1..]),
+        (Some(rest), Some(home)) if rest.starts_with(is_separator) => home.join(&rest[1..]),
         _ => PathBuf::from(text),
     };
     if path.is_absolute() {
@@ -458,9 +458,14 @@ impl NewProjectDialog {
         if name.is_empty() || self.name_error.is_some() || self.location_error.is_some() {
             return None;
         }
-        let location = self.location.read(cx).text().trim().trim_end_matches('/');
+        let location = self
+            .location
+            .read(cx)
+            .text()
+            .trim()
+            .trim_end_matches(is_separator);
         Some(
-            Label::new(format!("{location}/{name}"))
+            Label::new(format!("{location}{MAIN_SEPARATOR}{name}"))
                 .mono()
                 .size(LabelSize::XSmall)
                 .color(Color::Placeholder)
@@ -576,16 +581,15 @@ mod tests {
 
     #[test]
     fn locations_expand_the_home_folder_and_must_be_full_paths() {
-        let home = Path::new("/Users/me");
-        assert_eq!(
-            expand("~/code", Some(home)),
-            Ok(PathBuf::from("/Users/me/code"))
-        );
-        assert_eq!(expand(" ~ ", Some(home)), Ok(PathBuf::from("/Users/me")));
-        assert_eq!(
-            expand("/tmp/work", Some(home)),
-            Ok(PathBuf::from("/tmp/work"))
-        );
+        let (root, work) = if cfg!(windows) {
+            ("C:/Users/me", "D:/work")
+        } else {
+            ("/Users/me", "/tmp/work")
+        };
+        let home = Path::new(root);
+        assert_eq!(expand("~/code", Some(home)), Ok(home.join("code")));
+        assert_eq!(expand(" ~ ", Some(home)), Ok(home.to_path_buf()));
+        assert_eq!(expand(work, Some(home)), Ok(PathBuf::from(work)));
         assert!(expand("code", Some(home)).is_err());
         assert!(expand("~other/code", Some(home)).is_err());
         assert!(expand("~/code", None).is_err());

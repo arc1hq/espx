@@ -19,7 +19,7 @@ colored = "2"
 defmt-decoder = "1.1.0"
 dirs = "6"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "58e29b637c8670770817245e05e08bd9bd19b408" }
-jiff = { version = "0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "58e29b637c8670770817245e05e08bd9bd19b408", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 minisign-verify = "0.3.0"
 object = { version = "0.40.0", default-features = false, features = ["read", "compression"] }

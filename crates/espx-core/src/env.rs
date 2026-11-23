@@ -18,21 +18,24 @@ pub fn get() -> Result<&'static EnvMap, Error> {
 
 fn build() -> Result<EnvMap, String> {
     let export = paths::export_file();
-    let base = if export.is_file() {
-        capture_sourced_env(&export)?
-    } else {
+    let base = if !export.is_file() {
         std::env::vars().collect()
+    } else if cfg!(windows) {
+        let content = std::fs::read_to_string(&export).map_err(|e| e.to_string())?;
+        apply_powershell(std::env::vars().collect(), &content)
+    } else {
+        capture_sourced_env(&export)?
     };
     Ok(compose(base, &paths::bin_dir(), &paths::fallback_bins()))
 }
 
 pub fn compose(mut env: EnvMap, bin: &Path, fallbacks: &[PathBuf]) -> EnvMap {
-    env.remove("RUSTUP_TOOLCHAIN");
+    take(&mut env, "RUSTUP_TOOLCHAIN");
     let bin = bin.display().to_string();
-    let path = env.remove("PATH").unwrap_or_default();
+    let path = take(&mut env, "PATH").unwrap_or_default();
     let mut dirs: Vec<String> = vec![bin.clone()];
     dirs.extend(
-        path.split(':')
+        path.split(LIST_SEPARATOR)
             .filter(|dir| !dir.is_empty() && *dir != bin)
             .map(str::to_string),
     );
@@ -42,16 +45,86 @@ pub fn compose(mut env: EnvMap, bin: &Path, fallbacks: &[PathBuf]) -> EnvMap {
             dirs.push(fallback);
         }
     }
-    env.insert("PATH".to_string(), dirs.join(":"));
+    env.insert("PATH".to_string(), join(&dirs));
     env
 }
 
+pub const LIST_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+
+pub fn join(dirs: &[String]) -> String {
+    dirs.join(&LIST_SEPARATOR.to_string())
+}
+
+fn key_of(env: &EnvMap, name: &str) -> Option<String> {
+    if cfg!(windows) {
+        env.keys()
+            .find(|key| key.eq_ignore_ascii_case(name))
+            .cloned()
+    } else {
+        env.contains_key(name).then(|| name.to_string())
+    }
+}
+
+pub fn take(env: &mut EnvMap, name: &str) -> Option<String> {
+    let key = key_of(env, name)?;
+    env.remove(&key)
+}
+
+fn powershell_assignment(line: &str) -> Option<(&str, &str, bool)> {
+    let (variable, value) = line.split_once('=')?;
+    let variable = variable.trim();
+    let name = variable
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("$env:"))
+        .and_then(|_| variable.get(5..))?;
+    let (literal, rest) = value.trim().strip_prefix('"')?.split_once('"')?;
+    let rest = rest.trim();
+    let appended = rest
+        .strip_prefix('+')
+        .is_some_and(|tail| tail.trim().eq_ignore_ascii_case(variable));
+    (appended || rest.is_empty()).then_some((name, literal, appended))
+}
+
+pub fn apply_powershell(mut env: EnvMap, content: &str) -> EnvMap {
+    for line in export_lines(content) {
+        let Some((name, literal, appended)) = powershell_assignment(&line) else {
+            continue;
+        };
+        let before = take(&mut env, name).unwrap_or_default();
+        let value = if appended {
+            format!("{literal}{before}")
+        } else {
+            literal.to_string()
+        };
+        env.insert(name.to_string(), value);
+    }
+    env
+}
+
+fn msys(path: &str) -> String {
+    let slashes = path.replace('\\', "/");
+    match slashes.split_once(":/") {
+        Some((drive, rest)) if drive.len() == 1 => {
+            format!("/{}/{rest}", drive.to_ascii_lowercase())
+        }
+        _ => slashes,
+    }
+}
+
 pub fn shell_lines() -> Result<Vec<String>, Error> {
-    let mut lines = vec![format!(
-        "export PATH=\"{}:$PATH\"",
-        paths::bin_dir().display()
-    )];
+    let bin = paths::bin_dir().display().to_string();
     let export = paths::export_file();
+    if cfg!(windows) {
+        if std::env::var_os("SHELL").is_some() {
+            return Ok(vec![format!("export PATH=\"{}:$PATH\"", msys(&bin))]);
+        }
+        let mut lines = vec![format!("$env:PATH = \"{bin};$env:PATH\"")];
+        if export.is_file() {
+            lines.extend(export_lines(&std::fs::read_to_string(&export)?));
+        }
+        return Ok(lines);
+    }
+    let mut lines = vec![format!("export PATH=\"{bin}:$PATH\"")];
     if export.is_file() {
         let content = std::fs::read_to_string(&export)?;
         lines.extend(export_lines(&content));
@@ -105,13 +178,26 @@ pub fn parse_env0(bytes: &[u8]) -> EnvMap {
 }
 
 pub fn find_on_path(env: &EnvMap, program: &str) -> Option<PathBuf> {
-    env.get("PATH")?
-        .split(':')
+    key_of(env, "PATH")
+        .and_then(|key| env.get(&key))?
+        .split(LIST_SEPARATOR)
         .filter(|dir| !dir.is_empty())
-        .map(|dir| Path::new(dir).join(program))
+        .find_map(|dir| program_in(Path::new(dir), program))
+}
+
+pub fn program_in(dir: &Path, program: &str) -> Option<PathBuf> {
+    let suffixes: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    suffixes
+        .iter()
+        .map(|suffix| dir.join(format!("{program}{suffix}")))
         .find(|candidate| is_executable(candidate))
 }
 
+#[cfg(unix)]
 pub fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     match std::fs::metadata(path) {
@@ -120,12 +206,21 @@ pub fn is_executable(path: &Path) -> bool {
     }
 }
 
+#[cfg(windows)]
+pub fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn env_with_path(path: &str) -> EnvMap {
-        EnvMap::from([("PATH".to_string(), path.to_string())])
+        EnvMap::from([("PATH".to_string(), listed(path))])
+    }
+
+    fn listed(path: &str) -> String {
+        path.replace(':', &LIST_SEPARATOR.to_string())
     }
 
     #[test]
@@ -135,7 +230,7 @@ mod tests {
         base.insert("HOME".to_string(), "/home/me".to_string());
 
         let env = compose(base, Path::new("/home/me/.espx/bin"), &[]);
-        assert_eq!(env["PATH"], "/home/me/.espx/bin:/usr/bin:/bin");
+        assert_eq!(env["PATH"], listed("/home/me/.espx/bin:/usr/bin:/bin"));
         assert!(!env.contains_key("RUSTUP_TOOLCHAIN"));
         assert_eq!(env["HOME"], "/home/me");
 
@@ -156,7 +251,7 @@ mod tests {
         );
         assert_eq!(
             app["PATH"],
-            "/home/me/.espx/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/me/.cargo/bin:/opt/homebrew/bin"
+            listed("/home/me/.espx/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/me/.cargo/bin:/opt/homebrew/bin")
         );
         let shell = compose(
             env_with_path("/opt/homebrew/bin:/home/me/.cargo/bin:/usr/bin"),
@@ -165,7 +260,7 @@ mod tests {
         );
         assert_eq!(
             shell["PATH"],
-            "/home/me/.espx/bin:/opt/homebrew/bin:/home/me/.cargo/bin:/usr/bin"
+            listed("/home/me/.espx/bin:/opt/homebrew/bin:/home/me/.cargo/bin:/usr/bin")
         );
     }
 
@@ -186,6 +281,36 @@ mod tests {
         assert_eq!(env["GOOD"], "1");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_path_variable_is_found_whatever_its_case() {
+        let base = EnvMap::from([("Path".to_string(), r"C:\Windows".to_string())]);
+        let env = compose(base, Path::new(r"D:\espx\bin"), &[]);
+        assert_eq!(env["PATH"], r"D:\espx\bin;C:\Windows");
+        assert_eq!(env.len(), 1);
+    }
+
+    #[test]
+    fn an_espup_powershell_export_sets_and_prepends_variables() {
+        let content = include_str!("../../../tests/fixtures/export-esp.ps1");
+        let base = EnvMap::from([("PATH".to_string(), r"C:\Windows".to_string())]);
+        let env = apply_powershell(base, content);
+        let esp = r"D:\coding\.espx-target\rustup\toolchains\esp";
+        let gcc = format!(r"{esp}\xtensa-esp-elf\bin");
+        let clang = format!(r"{esp}\xtensa-esp32-elf-clang\esp-clang\bin");
+        assert_eq!(env["PATH"], format!(r"{gcc};{clang};C:\Windows"));
+        assert_eq!(env["LIBCLANG_PATH"], format!(r"{clang}\libclang.dll"));
+        assert_eq!(env.len(), 2);
+        assert!(apply_powershell(EnvMap::new(), "Write-Host hi\n").is_empty());
+    }
+
+    #[test]
+    fn a_windows_path_is_spelled_for_git_bash() {
+        assert_eq!(msys(r"C:\Users\me\.espx\bin"), "/c/Users/me/.espx/bin");
+        assert_eq!(msys("/home/me"), "/home/me");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn sources_a_real_export_file() {
         let dir = std::env::temp_dir().join(format!("espx-env-test-{}", std::process::id()));
@@ -213,9 +338,24 @@ mod tests {
 
     #[test]
     fn finds_an_executable_on_the_env_path() {
-        let found = find_on_path(&env_with_path("/nonexistent::/bin:/usr/bin"), "sh").unwrap();
-        assert!(found.ends_with("sh"));
-        assert!(find_on_path(&env_with_path("/bin"), "espx-not-a-real-tool").is_none());
-        assert!(find_on_path(&EnvMap::new(), "sh").is_none());
+        let dir = std::env::temp_dir().join(format!("espx-env-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join(paths::program("espx-sample"));
+        std::fs::write(&program, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = join(&[
+            "/nonexistent".into(),
+            String::new(),
+            dir.display().to_string(),
+        ]);
+        let env = EnvMap::from([("PATH".to_string(), path)]);
+        assert_eq!(find_on_path(&env, "espx-sample"), Some(program));
+        assert!(find_on_path(&env, "espx-not-a-real-tool").is_none());
+        assert!(find_on_path(&EnvMap::new(), "espx-sample").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

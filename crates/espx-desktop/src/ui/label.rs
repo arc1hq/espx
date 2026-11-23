@@ -660,28 +660,68 @@ fn parse_keys(source: &'static str) -> Vec<Vec<Key>> {
         .collect()
 }
 
+const MAC: bool = cfg!(target_os = "macos");
+
 fn keystroke_keys(modifiers: Modifiers, key: &str) -> Vec<Key> {
+    keys_on(MAC, modifiers, key)
+}
+
+fn keys_on(mac: bool, modifiers: Modifiers, key: &str) -> Vec<Key> {
     let held = [
-        (modifiers.function, Key::Text("fn".into())),
-        (modifiers.control, Key::Icon(IconName::Control)),
-        (modifiers.alt, Key::Icon(IconName::Option)),
-        (modifiers.shift, Key::Icon(IconName::Shift)),
-        (modifiers.platform, Key::Icon(IconName::Command)),
+        (modifiers.function, IconName::Keyboard, "Fn"),
+        (modifiers.control, IconName::Control, "Ctrl"),
+        (modifiers.alt, IconName::Option, "Alt"),
+        (modifiers.shift, IconName::Shift, "Shift"),
+        (modifiers.platform, IconName::Command, SUPER),
     ];
     let mut keys: Vec<Key> = held
         .into_iter()
-        .filter_map(|(down, key)| down.then_some(key))
+        .filter(|(down, _, _)| *down)
+        .map(|(_, icon, name)| match (mac, name) {
+            (true, "Fn") => Key::Text("fn".into()),
+            (true, _) => Key::Icon(icon),
+            (false, _) => Key::Text(format!("{name}+").into()),
+        })
         .collect();
-    keys.push(key_cap(key));
-    keys
+    keys.push(key_cap(mac, key));
+    if mac {
+        keys
+    } else {
+        joined(keys)
+    }
 }
 
-fn key_cap(key: &str) -> Key {
+fn joined(keys: Vec<Key>) -> Vec<Key> {
+    let mut joined: Vec<Key> = Vec::new();
+    for key in keys {
+        match (joined.last_mut(), key) {
+            (Some(Key::Text(before)), Key::Text(text)) => {
+                *before = format!("{before}{text}").into();
+            }
+            (_, key) => joined.push(key),
+        }
+    }
+    joined
+}
+
+const SUPER: &str = if cfg!(windows) { "Win" } else { "Super" };
+
+fn key_cap(mac: bool, key: &str) -> Key {
+    let named = match key {
+        "cmd" | "platform" => Some((IconName::Command, SUPER)),
+        "shift" => Some((IconName::Shift, "Shift")),
+        "alt" => Some((IconName::Option, "Alt")),
+        "control" => Some((IconName::Control, "Ctrl")),
+        _ => None,
+    };
+    if let Some((icon, name)) = named {
+        return if mac {
+            Key::Icon(icon)
+        } else {
+            Key::Text(name.into())
+        };
+    }
     let icon = match key {
-        "cmd" | "platform" => IconName::Command,
-        "shift" => IconName::Shift,
-        "alt" => IconName::Option,
-        "control" => IconName::Control,
         "enter" => IconName::Return,
         "escape" => IconName::Escape,
         "backspace" => IconName::Backspace,
@@ -790,7 +830,7 @@ mod tests {
             function: false,
         };
         assert_eq!(
-            keystroke_keys(everything, "p"),
+            keys_on(true, everything, "p"),
             [
                 icon(IconName::Control),
                 icon(IconName::Option),
@@ -800,33 +840,51 @@ mod tests {
             ]
         );
         assert_eq!(
-            keystroke_keys(command, "o"),
+            keys_on(true, command, "o"),
             [icon(IconName::Command), text("O")]
         );
         assert_eq!(
-            keystroke_keys(command, "."),
+            keys_on(true, command, "."),
             [icon(IconName::Command), text(".")]
         );
         assert_eq!(
-            keystroke_keys(Modifiers::default(), "escape"),
+            keys_on(true, Modifiers::default(), "escape"),
             [icon(IconName::Escape)]
         );
         assert_eq!(
-            keystroke_keys(command, "up"),
+            keys_on(true, command, "up"),
             [icon(IconName::Command), icon(IconName::ArrowUp)]
         );
     }
 
     #[test]
-    fn named_keys_are_capitalised() {
-        assert_eq!(key_cap("f12"), text("F12"));
-        assert_eq!(key_cap("home"), text("Home"));
-        assert_eq!(key_cap("pageup"), text("PgUp"));
-        assert_eq!(key_cap("é"), text("É"));
-        assert_eq!(key_cap("enter"), icon(IconName::Return));
-        assert_eq!(key_cap("space"), icon(IconName::Space));
+    fn keystrokes_read_like_a_windows_menu() {
+        let held = Modifiers {
+            control: true,
+            shift: true,
+            alt: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(keys_on(false, held, "p"), [text("Ctrl+Alt+Shift+P")]);
+        assert_eq!(
+            keys_on(false, held, "enter"),
+            [text("Ctrl+Alt+Shift+"), icon(IconName::Return)]
+        );
+        assert_eq!(key_cap(false, "control"), text("Ctrl"));
+        assert_eq!(key_cap(false, "enter"), icon(IconName::Return));
     }
 
+    #[test]
+    fn named_keys_are_capitalised() {
+        assert_eq!(key_cap(true, "f12"), text("F12"));
+        assert_eq!(key_cap(true, "home"), text("Home"));
+        assert_eq!(key_cap(true, "pageup"), text("PgUp"));
+        assert_eq!(key_cap(true, "é"), text("É"));
+        assert_eq!(key_cap(true, "enter"), icon(IconName::Return));
+        assert_eq!(key_cap(true, "space"), icon(IconName::Space));
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn sources_parse_like_the_keymap() {
         assert_eq!(

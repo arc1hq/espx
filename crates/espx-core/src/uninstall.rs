@@ -1,11 +1,12 @@
 use crate::bundle;
 use crate::chips;
 use crate::error::Error;
+use crate::fetch;
 use crate::paths;
 use crate::rustup;
 use crate::shell;
 use crate::tools::{self, Tool};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
@@ -108,7 +109,7 @@ pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Res
     if chosen.contains(&Item::Probe) {
         match &found.probe {
             Some(path) => {
-                std::fs::remove_file(path).map_err(|source| Error::InstallFailed {
+                fetch::remove_program(path).map_err(|source| Error::InstallFailed {
                     path: path.display().to_string(),
                     source,
                 })?;
@@ -129,7 +130,7 @@ pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Res
     if chosen.contains(&Item::Home) {
         match &found.home {
             Some(home) => {
-                std::fs::remove_dir_all(home)?;
+                remove_home(home)?;
                 progress(Progress::HomeRemoved { path: home.clone() });
             }
             None => progress(Progress::HomeAbsent {
@@ -141,7 +142,7 @@ pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Res
         let exe = found.binary.clone().ok_or_else(|| {
             Error::CommandFailed("could not locate the espx binary; remove it yourself".to_string())
         })?;
-        let exe = match bundle::app_of(&exe.canonicalize().unwrap_or_else(|_| exe.clone())) {
+        let exe = match bundle::app_of(&paths::canonical_or(exe.clone())) {
             Some(app) if bundle::linked_cli(&app) => bundle::cli_link(),
             Some(_) if chosen.contains(&Item::Home) => {
                 progress(Progress::BinaryRemoved {
@@ -157,12 +158,29 @@ pub fn remove(chosen: &[Item], found: &Inventory, progress: ProgressSink) -> Res
             }
             None => exe,
         };
-        std::fs::remove_file(&exe).map_err(|source| Error::InstallFailed {
-            path: exe.display().to_string(),
-            source,
-        })?;
+        let removed_with_home = chosen.contains(&Item::Home) && !exe.exists();
+        if !removed_with_home {
+            fetch::remove_program(&exe).map_err(|source| Error::InstallFailed {
+                path: exe.display().to_string(),
+                source,
+            })?;
+        }
         progress(Progress::BinaryRemoved { path: exe });
     }
+    Ok(())
+}
+
+fn remove_home(home: &Path) -> Result<(), Error> {
+    if cfg!(windows) {
+        let running = std::env::current_exe().map(paths::canonical_or);
+        let inside = paths::canonical_or(home.to_path_buf());
+        if let Ok(exe) = running.as_ref().map(PathBuf::as_path) {
+            if exe.starts_with(&inside) {
+                fetch::remove_program_from(exe, inside.parent().unwrap_or(&inside))?;
+            }
+        }
+    }
+    std::fs::remove_dir_all(home)?;
     Ok(())
 }
 

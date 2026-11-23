@@ -1,4 +1,5 @@
 use crate::event::Frame;
+use crate::paths;
 use addr2line::Loader;
 use std::borrow::Cow;
 use std::path::Path;
@@ -49,8 +50,8 @@ impl Symbols {
 }
 
 pub fn relative(file: &str, root: Option<&Path>) -> String {
-    root.and_then(|root| Path::new(file).strip_prefix(root).ok())
-        .map_or_else(|| file.to_string(), |p| p.display().to_string())
+    root.and_then(|root| paths::within(Path::new(file), root))
+        .unwrap_or_else(|| file.to_string())
 }
 
 #[derive(Debug, PartialEq, Eq)]

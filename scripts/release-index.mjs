@@ -3,7 +3,12 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const PRODUCTS = ["cli", "desktop"];
-const CLI_TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
+const CLI_TARGETS = [
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+];
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 
 function fail(message) {
@@ -96,10 +101,12 @@ function describe(name, wanted, path) {
     target = match[2];
     format = "tar.gz";
   } else {
-    const match = file.match(/^espx-(.+)-macos-arm64\.(zip|dmg)$/);
-    if (!match || match[1] !== wanted) fail(`${file} is not named espx-${wanted}-macos-arm64.zip or .dmg`);
-    target = "aarch64-apple-darwin";
-    format = match[2];
+    const match = file.match(/^espx-(.+)-(macos-arm64|windows-x64)\.(zip|dmg)$/);
+    if (!match || match[1] !== wanted || (match[2] === "windows-x64" && match[3] !== "zip")) {
+      fail(`${file} is not named espx-${wanted}-macos-arm64.zip or .dmg, or espx-${wanted}-windows-x64.zip`);
+    }
+    target = match[2] === "macos-arm64" ? "aarch64-apple-darwin" : "x86_64-pc-windows-msvc";
+    format = match[3];
   }
   if (!existsSync(`${path}.minisig`)) fail(`${file} has no signature beside it (${file}.minisig)`);
   const bytes = readFileSync(path);

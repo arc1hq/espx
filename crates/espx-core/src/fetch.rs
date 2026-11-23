@@ -4,7 +4,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_BASE_URL: &str = "https://www.espx.dev";
@@ -39,6 +38,7 @@ pub fn target_triple() -> Option<&'static str> {
         ("aarch64", "macos") => Some("aarch64-apple-darwin"),
         ("aarch64", "linux") => Some("aarch64-unknown-linux-gnu"),
         ("x86_64", "linux") => Some("x86_64-unknown-linux-gnu"),
+        ("x86_64", "windows") => Some("x86_64-pc-windows-msvc"),
         _ => None,
     }
 }
@@ -99,9 +99,7 @@ pub fn get(url: &str, dest: &Path) -> Result<(), Error> {
     if output.status.success() {
         return Ok(());
     }
-    if output.status.code().is_none() {
-        return Err(Error::Interrupted);
-    }
+    exec::exit_code(output.status)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     Err(Error::Fetch {
         url: url.to_string(),
@@ -166,11 +164,90 @@ pub fn install(binary: &Path, dest: &Path) -> Result<(), Error> {
         fs::create_dir_all(parent).map_err(fail)?;
     }
     fs::copy(binary, &staged).map_err(fail)?;
-    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).map_err(fail)?;
-    if let Err(e) = fs::rename(&staged, dest) {
+    executable(&staged).map_err(fail)?;
+    if let Err(e) = replace(&staged, dest) {
         let _ = fs::remove_file(&staged);
         return Err(fail(e));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(windows)]
+fn executable(path: &Path) -> std::io::Result<()> {
+    fs::metadata(path).map(|_| ())
+}
+
+const ASIDE: &str = ".espx-old-";
+
+fn aside(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{name}{ASIDE}{}", std::process::id()))
+}
+
+fn sweep_aside(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}{ASIDE}", name.to_string_lossy());
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn replace(staged: &Path, dest: &Path) -> std::io::Result<()> {
+    if cfg!(windows) {
+        sweep_aside(dest);
+    }
+    let Err(error) = fs::rename(staged, dest) else {
+        return Ok(());
+    };
+    if !cfg!(windows) || !dest.is_file() {
+        return Err(error);
+    }
+    let old = aside(dest);
+    fs::rename(dest, &old)?;
+    if let Err(error) = fs::rename(staged, dest) {
+        let _ = fs::rename(&old, dest);
+        return Err(error);
+    }
+    let _ = fs::remove_file(&old);
+    Ok(())
+}
+
+pub fn remove_program(path: &Path) -> std::io::Result<()> {
+    let beside = path.parent().unwrap_or(path);
+    remove_program_from(path, beside)
+}
+
+pub fn remove_program_from(path: &Path, same_drive: &Path) -> std::io::Result<()> {
+    let Err(error) = fs::remove_file(path) else {
+        return Ok(());
+    };
+    if !cfg!(windows) || !path.is_file() {
+        return Err(error);
+    }
+    let name = aside(path);
+    let name = name.file_name().unwrap_or_default();
+    let elsewhere = std::env::temp_dir().join(name);
+    let old = if fs::rename(path, &elsewhere).is_ok() {
+        elsewhere
+    } else {
+        let near = same_drive.join(name);
+        fs::rename(path, &near)?;
+        near
+    };
+    exec::remove_after_exit(&old);
     Ok(())
 }
 
@@ -233,6 +310,45 @@ mod tests {
         assert!(output.status.success());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_running_program_is_replaced_and_removed() {
+        let dir = scratch("running");
+        let root = std::env::var_os("SystemRoot").unwrap();
+        let ping = Path::new(&root).join("System32").join("ping.exe");
+        let program = dir.join("espx-test-tool.exe");
+        fs::copy(&ping, &program).unwrap();
+        let arguments = ["-n", "30", "127.0.0.1"];
+        let run = |program: PathBuf| {
+            std::thread::spawn(move || exec::capture(&program, &arguments, None, None));
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        };
+        run(program.clone());
+        let newer = dir.join("newer");
+        fs::write(&newer, b"newer").unwrap();
+        install(&newer, &program).unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"newer");
+
+        let other = dir.join("espx-test-other.exe");
+        fs::copy(&ping, &other).unwrap();
+        run(other.clone());
+        remove_program(&other).unwrap();
+        assert!(!other.exists());
+        let _ = exec::capture(
+            "taskkill",
+            &["/IM", "espx-test-tool.exe*", "/F"],
+            None,
+            None,
+        );
+        let _ = exec::capture(
+            "taskkill",
+            &["/IM", "espx-test-other.exe*", "/F"],
+            None,
+            None,
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn hashes_a_file_off_disk() {
         let dir = scratch("sha");
@@ -272,8 +388,12 @@ mod tests {
         fs::write(&binary, b"bin").unwrap();
         let dest = dir.join("bin").join("tool");
         install(&binary, &dest).unwrap();
-        let mode = fs::metadata(&dest).unwrap().permissions().mode();
-        assert_eq!(mode & 0o755, 0o755);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&dest).unwrap().permissions().mode();
+            assert_eq!(mode & 0o755, 0o755);
+        }
         assert!(!dir.join("bin").join("tool.new").exists());
         let _ = fs::remove_dir_all(&dir);
     }
